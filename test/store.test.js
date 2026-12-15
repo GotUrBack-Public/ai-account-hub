@@ -24,6 +24,10 @@ const {
   buildGoogleSignInUrl,
   buildSignInUrls
 } = require('../src/browser-auth');
+const {
+  ContextEngine,
+  extractPartialToolJsonFields
+} = require('../src/context-engine');
 
 let nodeSqlite = null;
 try {
@@ -378,4 +382,186 @@ test('listFirefoxProfiles parses profiles.ini and resolves cross-platform Firefo
 
   fs.rmSync(root, { recursive: true, force: true });
   fs.rmSync(externalRoot, { recursive: true, force: true });
+});
+
+test('extractPartialToolJsonFields recovers truncated mid-stream Python script when rate limit cuts off tool_use JSON', () => {
+  const truncatedJson = '{"command":"create","path":"scripts/process_metrics.py","language":"python","file_text":"import csv\\nimport statistics\\n\\ndef summarize(rows):\\n    totals = [float(r[\\"amount\\"]) for r in rows]\\n    return sum(totals)';
+
+  const parsed = extractPartialToolJsonFields(truncatedJson, 'create_file');
+  assert.equal(parsed.isTruncatedJson, true);
+  assert.equal(parsed.title, 'scripts/process_metrics.py');
+  assert.equal(parsed.language, 'python');
+  assert.match(parsed.inputScript, /import csv\nimport statistics/);
+  assert.match(parsed.inputScript, /totals = \[float\(r\["amount"\]\) for r in rows\]/);
+  assert.match(parsed.inputScript, /return sum\(totals\)/);
+});
+
+test('ContextEngine persists interrupted tool calls on rate-limit cutoff and resumes cleanly on next account or AI', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-ctx-int-'));
+  const engine = new ContextEngine(tmpDir);
+
+  engine.recordUserTurn({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    text: 'Build an HTML dashboard and a Python script export_data.py to compute weekly revenue. Never use external CSS frameworks.'
+  });
+
+  engine.updateInFlightStream({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    partialText: 'I created the base layout and started writing the revenue aggregation script:\n```html index.html\n<!DOCTYPE html>\n<html><body><main id="app">Dashboard</main></body></html>\n```',
+    toolCalls: [
+      {
+        id: 'toolu_01',
+        toolName: 'repl',
+        title: 'export_data.py',
+        language: 'python',
+        inputScript: 'import json\nfrom pathlib import Path\n\ndef export_weekly(records):\n    grouped = {}\n    for rec in records:',
+        status: 'interrupted'
+      }
+    ]
+  });
+
+  engine.markInFlightInterrupted({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    reason: 'HTTP 429 rate limit reached'
+  });
+
+  const snap = engine.getSnapshot();
+  assert.equal(snap.unsavedEphemeral.hasData, true);
+  assert.equal(snap.activeContext.artifactCount, 2);
+  assert.ok(snap.activeContext.lastInterruptedTurn, 'Expected lastInterruptedTurn to be recorded');
+  assert.equal(snap.activeContext.lastInterruptedTurn.partialToolCalls.length, 1);
+
+  const handoff = engine.compileHandoffForView({
+    providerId: 'gpt',
+    accountId: 'acct_2',
+    userPrompt: 'Finish export_data.py and wire the JSON output into index.html'
+  });
+
+  assert.equal(handoff.needed, true);
+  assert.equal(handoff.isDelta, false);
+  assert.match(handoff.handoffText, /INTERRUPTED STATE/);
+  assert.match(handoff.handoffText, /def export_weekly\(records\):/);
+  assert.match(handoff.handoffText, /<main id="app">Dashboard<\/main>/);
+  assert.match(handoff.handoffText, /Never use external CSS frameworks/);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('Smart Context Compiler deduplicates artifact revisions, skips already-synced views, sends deltas, and compacts unreferenced files', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-ctx-smart-'));
+  const engine = new ContextEngine(tmpDir);
+
+  engine.createProject({
+    name: 'Portfolio App',
+    objective: 'Build a responsive portfolio site with a Python static generator'
+  });
+
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_1', text: 'Create initial index.html, styles.css, and build.py' });
+  const bigCss = Array.from({ length: 140 }, (_, i) => `.card-${i} { padding: 12px; color: #e4e4e7; background: #18181b; }`).join('\n');
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    text: [
+      'Sure! I would be happy to help you with that!',
+      '```html index.html',
+      '<!DOCTYPE html>\n<html><body><h1>Draft v1</h1></body></html>',
+      '```',
+      '```css styles.css',
+      bigCss,
+      '```',
+      '```python build.py',
+      'import os\nimport pathlib\n\ndef build_site():\n    print("building v1")\n',
+      '```',
+      'Let me know if you have any questions!'
+    ].join('\n')
+  });
+
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_1', text: 'Update index.html heading to v2 Production' });
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    text: '```html index.html\n<!DOCTYPE html>\n<html>\n<body>\n  <h1>v2 Production</h1>\n</body>\n</html>\n```'
+  });
+
+  const sameViewHandoff = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    userPrompt: 'Add a footer'
+  });
+  assert.equal(sameViewHandoff.needed, false);
+
+  const ctx = engine.getActiveContext();
+  assert.equal(ctx.artifacts['index.html'].version, 2);
+  assert.doesNotMatch(ctx.artifacts['index.html'].content, /Draft v1/);
+
+  const geminiHandoff = engine.compileHandoffForView({
+    providerId: 'gemini',
+    accountId: 'acct_2',
+    userPrompt: 'Modify build.py so build_site writes output to dist/'
+  });
+  assert.equal(geminiHandoff.needed, true);
+  assert.doesNotMatch(geminiHandoff.handoffText, /Draft v1/);
+  assert.match(geminiHandoff.handoffText, /def build_site\(\):/);
+  engine.markViewSynced('gemini', 'acct_2');
+
+  engine.recordUserTurn({ providerId: 'gemini', accountId: 'acct_2', text: 'Modify build.py to output to dist/' });
+  engine.recordAssistantTurn({
+    providerId: 'gemini',
+    accountId: 'acct_2',
+    text: '```python build.py\nimport pathlib\n\ndef build_site():\n    out = pathlib.Path("dist")\n    out.mkdir(exist_ok=True)\n```'
+  });
+
+  const deltaBackToClaude = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    userPrompt: 'Now add sitemap generation'
+  });
+  assert.equal(deltaBackToClaude.needed, true);
+  assert.equal(deltaBackToClaude.isDelta, true);
+  assert.match(deltaBackToClaude.handoffText, /Context Update/);
+  assert.match(deltaBackToClaude.handoffText, /pathlib\.Path\("dist"\)/);
+  assert.doesNotMatch(deltaBackToClaude.handoffText, /\.card-0/);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('Unsaved ephemeral session warns on data presence, promotes cleanly to a Project, or resets on explicit discard', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-ctx-eph-'));
+  const engine = new ContextEngine(tmpDir);
+
+  assert.equal(engine.hasUnsavedEphemeralData(), false);
+
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'a1', text: 'Draft landing.html' });
+  engine.recordAsset({
+    filename: 'data.csv',
+    mimeType: 'text/csv',
+    textContent: 'id,name\n1,Alpha\n2,Beta\n',
+    providerId: 'claude',
+    accountId: 'a1'
+  });
+
+  assert.equal(engine.hasUnsavedEphemeralData(), true);
+  assert.equal(engine.getUnsavedEphemeralSummary().assetCount, 1);
+
+  const proj = engine.createProject({
+    name: 'Saved Landing Project',
+    adoptCurrentEphemeral: true
+  });
+  assert.equal(engine.state.activeMode, 'project');
+  assert.equal(engine.state.activeProjectId, proj.id);
+  assert.equal(proj.assets.length, 1);
+  assert.equal(engine.hasUnsavedEphemeralData(), false);
+
+  engine.activateEphemeralSession({ resetEphemeral: false });
+  engine.recordUserTurn({ providerId: 'gpt', accountId: 'a2', text: 'Scratchpad calculation' });
+  assert.equal(engine.hasUnsavedEphemeralData(), true);
+
+  engine.activateEphemeralSession({ resetEphemeral: true });
+  assert.equal(engine.hasUnsavedEphemeralData(), false);
+  assert.equal(engine.getProjectById(proj.id).assets.length, 1);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 });

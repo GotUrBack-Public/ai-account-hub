@@ -12,13 +12,17 @@
     clock: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>`,
     rotateCcw: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></svg>`,
     pencil: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>`,
-    trash: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`
+    trash: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`,
+    fileText: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg>`,
+    plus: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`
   };
 
   let snapshot = null;
   let currentFilter = 'all';
   let searchQuery = '';
   let activeModalId = null;
+  let activeSidebarTab = 'accounts'; // 'accounts' | 'projects'
+  let activeInspectorTab = 'artifacts'; // 'artifacts' | 'tools' | 'assets' | 'preview'
 
   let rapidMode = {
     active: false,
@@ -45,6 +49,23 @@
   const topUsageBadgeEl = document.getElementById('top-usage-badge');
   const topGoogleSsoBtn = document.getElementById('top-google-sso');
   const topGoogleSsoLabelEl = document.getElementById('top-google-sso-label');
+  const topProjectPillBtn = document.getElementById('top-project-pill');
+  const topProjectDotEl = document.getElementById('top-project-dot');
+  const topProjectNameEl = document.getElementById('top-project-name');
+  const topProjectMetaEl = document.getElementById('top-project-meta');
+
+  const tabBtnAccounts = document.getElementById('tab-btn-accounts');
+  const tabBtnProjects = document.getElementById('tab-btn-projects');
+  const tabAccountsCountEl = document.getElementById('tab-accounts-count');
+  const tabProjectsCountEl = document.getElementById('tab-projects-count');
+  const sidebarPaneAccounts = document.getElementById('sidebar-pane-accounts');
+  const sidebarPaneProjects = document.getElementById('sidebar-pane-projects');
+  const activeContextCardEl = document.getElementById('active-context-card');
+  const projectsSidebarListEl = document.getElementById('projects-sidebar-list');
+
+  const interruptedBannerEl = document.getElementById('interrupted-banner');
+  const interruptedBannerTitleEl = document.getElementById('interrupted-banner-title');
+  const interruptedBannerDescEl = document.getElementById('interrupted-banner-desc');
 
   const rapidBannerEl = document.getElementById('rapid-banner');
   const rapidBannerTitleEl = document.getElementById('rapid-banner-title');
@@ -219,6 +240,7 @@
     // Show search box automatically once user has >= 6 accounts
     searchWrapEl.classList.toggle('hidden', snapshot.accounts.length < 6 && !searchQuery);
     accountsCountLabelEl.innerHTML = `Accounts <span class="count-chip mono-num">${snapshot.accounts.length}</span>`;
+    tabAccountsCountEl.textContent = String(snapshot.accounts.length);
 
     const filtered = snapshot.accounts.filter((acct) => {
       if (acct.enabledProviders && acct.enabledProviders[pid] === false) return false;
@@ -336,6 +358,123 @@
       topGoogleSsoBtn.style.borderColor = anySignedIn ? 'rgba(16, 185, 129, 0.35)' : '';
       topGoogleSsoBtn.style.color = anySignedIn ? 'var(--status-ready-text)' : '';
     }
+
+    // Active Project / Shared Context pill
+    const ctxSnap = snapshot.context;
+    if (ctxSnap && ctxSnap.activeContext) {
+      const activeCtx = ctxSnap.activeContext;
+      const isProject = ctxSnap.activeMode === 'project';
+      const hasEphemeralData = activeCtx.turnCount > 0 || activeCtx.artifactCount > 0 || activeCtx.toolCallCount > 0;
+      topProjectDotEl.style.background = isProject ? (activeCtx.color || '#475569') : '#f59e0b';
+      topProjectNameEl.textContent = isProject ? activeCtx.name : 'Unsaved Session';
+      topProjectMetaEl.textContent = (activeCtx.artifactCount || activeCtx.toolCallCount)
+        ? `${activeCtx.artifactCount} files, ${activeCtx.toolCallCount} tools`
+        : `${activeCtx.turnCount || 0} turns`;
+      topProjectPillBtn.style.borderColor = isProject
+        ? 'rgba(59, 130, 246, 0.35)'
+        : (hasEphemeralData ? 'rgba(245, 158, 11, 0.35)' : '');
+    }
+  }
+
+  function renderInterruptedBanner() {
+    const interrupted = snapshot?.context?.activeContext?.lastInterruptedTurn;
+    if (!interrupted) {
+      interruptedBannerEl.classList.add('hidden');
+      return;
+    }
+    interruptedBannerEl.classList.remove('hidden');
+    const provLabel = snapshot?.providers?.[interrupted.providerId]?.name || interrupted.providerId || 'AI';
+    const tcCount = Array.isArray(interrupted.partialToolCalls) ? interrupted.partialToolCalls.length : 0;
+    interruptedBannerTitleEl.textContent = tcCount > 0
+      ? `Interrupted tool script captured from ${provLabel}`
+      : `Interrupted response captured from ${provLabel}`;
+    const promptPreview = interrupted.userPrompt
+      ? ` ("${interrupted.userPrompt.slice(0, 72)}${interrupted.userPrompt.length > 72 ? '...' : ''}")`
+      : '';
+    interruptedBannerDescEl.textContent =
+      `Partial output${tcCount > 0 ? ` and ${tcCount} script(s)` : ''} saved before the rate limit${promptPreview}. Resume Here continues on the current account.`;
+  }
+
+  function renderProjectsTab() {
+    if (!snapshot || !snapshot.context) return;
+    const ctxSnap = snapshot.context;
+    const activeCtx = ctxSnap.activeContext;
+    const projects = ctxSnap.projects || [];
+
+    tabProjectsCountEl.textContent = String(projects.length);
+    tabBtnAccounts.classList.toggle('active', activeSidebarTab === 'accounts');
+    tabBtnAccounts.setAttribute('aria-selected', String(activeSidebarTab === 'accounts'));
+    tabBtnProjects.classList.toggle('active', activeSidebarTab === 'projects');
+    tabBtnProjects.setAttribute('aria-selected', String(activeSidebarTab === 'projects'));
+    sidebarPaneAccounts.classList.toggle('hidden', activeSidebarTab !== 'accounts');
+    sidebarPaneProjects.classList.toggle('hidden', activeSidebarTab !== 'projects');
+
+    const isProject = ctxSnap.activeMode === 'project';
+    const activeAcct = getActiveAccount();
+    const viewKey = activeAcct ? `${snapshot.activeProvider}::${activeAcct.id}` : '';
+    const viewSyncedRev = (viewKey && activeCtx.syncedViews && activeCtx.syncedViews[viewKey]) || 0;
+    const syncLabel = activeCtx.revision === 0
+      ? 'Ready'
+      : (viewSyncedRev >= activeCtx.revision ? 'View in sync' : 'Handoff armed');
+
+    activeContextCardEl.className = `active-context-box ${!isProject && ctxSnap.unsavedEphemeral?.hasData ? 'ephemeral-unsaved' : ''}`;
+    activeContextCardEl.innerHTML = `
+      <div class="active-ctx-top">
+        <div class="active-ctx-title">
+          <span class="provider-dot" style="background:${isProject ? escapeHtml(activeCtx.color || '#475569') : '#f59e0b'}"></span>
+          <span>${escapeHtml(isProject ? activeCtx.name : 'Single Active Session')}</span>
+        </div>
+        <span class="sso-pill ${isProject ? 'provider-ok' : ''}">${isProject ? 'Project' : 'Unsaved'}</span>
+      </div>
+      <div class="active-ctx-metrics mono-num">
+        <span>${activeCtx.artifactCount} files</span>
+        <span>${activeCtx.toolCallCount} scripts</span>
+        <span>${activeCtx.turnCount} turns</span>
+        <span>${escapeHtml(syncLabel)}</span>
+      </div>
+      <div class="active-ctx-actions">
+        ${isProject
+          ? '<button class="banner-btn primary" data-ctx-card-action="new-chat" type="button">New Chat</button>'
+          : '<button class="banner-btn primary" data-ctx-card-action="promote" type="button">Turn Into Project</button>'}
+        <button class="banner-btn" data-ctx-card-action="inspect" type="button">Inspect Memory</button>
+      </div>
+    `;
+
+    if (projects.length === 0) {
+      projectsSidebarListEl.innerHTML = `
+        <div style="padding: 20px 12px; text-align: center; color: var(--text-muted); font-size: 12px; line-height: 1.5;">
+          No saved projects yet.<br/>Create one to keep artifacts, tool scripts, and conversation memory permanently.
+        </div>
+      `;
+      return;
+    }
+
+    projectsSidebarListEl.innerHTML = projects.map((proj) => {
+      const isActive = isProject && ctxSnap.activeProjectId === proj.id;
+      return `
+        <div class="account-card ${isActive ? 'active' : ''}"
+             data-select-project-id="${proj.id}"
+             title="${escapeHtml(proj.name)}${proj.objective ? `: ${escapeHtml(proj.objective)}` : ''}">
+          <span class="acct-dot" style="background:${escapeHtml(proj.color || '#475569')}" aria-hidden="true"></span>
+          <span class="acct-rail-chip" aria-hidden="true">${escapeHtml(getInitials(proj.name))}</span>
+          <div class="acct-main">
+            <div class="acct-top-line">
+              <span class="acct-name">${escapeHtml(proj.name)}</span>
+              ${proj.hasInterruptedTurn ? '<span class="sso-pill" style="color:#fcd34d;">Interrupted</span>' : ''}
+            </div>
+            <div class="acct-usage-line mono-num">
+              <span class="status-tag ${isActive ? 'fresh' : 'used'}">${proj.artifactCount} files, ${proj.toolCallCount} tools</span>
+              <span class="today-meta">${proj.turnCount} turns</span>
+            </div>
+          </div>
+          <div class="acct-actions">
+            <button class="mini-action-btn" data-proj-action="inspect" data-id="${proj.id}" title="Inspect and edit project memory">${LUCIDE.fileText}</button>
+            <button class="mini-action-btn" data-proj-action="new-chat" data-id="${proj.id}" title="Start a fresh chat in this project">${LUCIDE.plus}</button>
+            <button class="mini-action-btn danger" data-proj-action="delete" data-id="${proj.id}" title="Delete project">${LUCIDE.trash}</button>
+          </div>
+        </div>
+      `;
+    }).join('');
   }
 
   function renderBrowserAuthBanner() {
@@ -468,10 +607,15 @@
     if (!snapshot) return;
     renderProviders();
     renderAccounts();
+    renderProjectsTab();
     renderTopBar();
     renderBrowserAuthBanner();
     renderRapidBanner();
+    renderInterruptedBanner();
     renderUsageModal();
+    if (activeModalId === 'modal-project-inspector') {
+      renderProjectInspectorContent();
+    }
     requestAnimationFrame(syncStageBounds);
   }
 
@@ -525,10 +669,10 @@
     window.aiHub.selectAccount(card.dataset.accountId, snapshot.activeProvider);
   });
 
-  // Filter pills & search
-  document.querySelectorAll('.filter-pill').forEach((btn) => {
+  // Filter pills & search (scoped to account filters only)
+  document.querySelectorAll('.filter-pill[data-filter]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.filter-pill').forEach((b) => b.classList.remove('active'));
+      document.querySelectorAll('.filter-pill[data-filter]').forEach((b) => b.classList.remove('active'));
       btn.classList.add('active');
       currentFilter = btn.dataset.filter;
       renderAccounts();
@@ -555,7 +699,8 @@
   document.getElementById('nav-back').addEventListener('click', () => window.aiHub.navigateView('back'));
   document.getElementById('nav-forward').addEventListener('click', () => window.aiHub.navigateView('forward'));
   document.getElementById('nav-reload').addEventListener('click', () => window.aiHub.navigateView('reload'));
-  document.getElementById('nav-new-chat').addEventListener('click', () => window.aiHub.navigateView('new-chat'));
+  document.getElementById('nav-new-chat').addEventListener('click', () => openNewConversationModal());
+  topProjectPillBtn.addEventListener('click', () => openProjectInspectorModal());
   topGoogleSsoBtn.addEventListener('click', () => {
     const acct = getActiveAccount();
     openFirefoxProfileModal({
@@ -1022,6 +1167,377 @@
 
   window.aiHub.onViewLoading((state) => {
     stageStatusTextEl.textContent = state.loading ? 'Loading session...' : 'Session active';
+  });
+
+  window.aiHub.onOpenNewChatModal(() => {
+    openNewConversationModal();
+  });
+
+  /* Projects tab, new conversation modal, and context inspector */
+
+  function setSidebarTab(tab) {
+    activeSidebarTab = tab === 'projects' ? 'projects' : 'accounts';
+    renderProjectsTab();
+  }
+
+  tabBtnAccounts.addEventListener('click', () => setSidebarTab('accounts'));
+  tabBtnProjects.addEventListener('click', () => setSidebarTab('projects'));
+
+  document.getElementById('btn-inline-new-project').addEventListener('click', () => openNewConversationModal());
+  document.getElementById('btn-sidebar-new-project').addEventListener('click', () => openNewConversationModal());
+  document.getElementById('btn-sidebar-inspect-context').addEventListener('click', () => openProjectInspectorModal());
+
+  activeContextCardEl.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-ctx-card-action]');
+    if (!btn) return;
+    const act = btn.dataset.ctxCardAction;
+    if (act === 'promote') openNewConversationModal({ prefillPromoteCurrent: true });
+    else if (act === 'inspect') openProjectInspectorModal();
+    else if (act === 'new-chat') openNewConversationModal();
+  });
+
+  projectsSidebarListEl.addEventListener('click', async (e) => {
+    const actionBtn = e.target.closest('[data-proj-action]');
+    if (actionBtn) {
+      e.stopPropagation();
+      const act = actionBtn.dataset.projAction;
+      const projectId = actionBtn.dataset.id;
+      if (act === 'inspect') {
+        await window.aiHub.selectProject({ projectId, startNewChat: false });
+        openProjectInspectorModal();
+      } else if (act === 'new-chat') {
+        await window.aiHub.selectProject({ projectId, startNewChat: true });
+        showToast('Started a new chat linked to this project', 'success');
+      } else if (act === 'delete') {
+        await window.aiHub.deleteProject(projectId);
+        showToast('Deleted project', 'info');
+      }
+      return;
+    }
+
+    const card = e.target.closest('[data-select-project-id]');
+    if (!card) return;
+    const res = await window.aiHub.selectProject({ projectId: card.dataset.selectProjectId, startNewChat: false });
+    if (res && res.project) {
+      showToast(`Active project: ${res.project.name}. Context is shared across all accounts and AIs.`, 'success');
+    }
+  });
+
+  document.getElementById('btn-resume-interrupted').addEventListener('click', async () => {
+    const res = await window.aiHub.resumeInterruptedTurn();
+    if (res && res.ok) {
+      showToast('Injected context and resuming the interrupted task', 'success');
+    } else {
+      showToast('Load an AI chat view before resuming', 'warning');
+    }
+  });
+
+  document.getElementById('btn-dismiss-interrupted').addEventListener('click', async () => {
+    await window.aiHub.dismissInterruptedTurn();
+  });
+
+  function openNewConversationModal({ prefillPromoteCurrent = false } = {}) {
+    if (!snapshot) return;
+    const ctxSnap = snapshot.context || {};
+    const unsaved = ctxSnap.unsavedEphemeral || { hasData: false };
+    const projects = ctxSnap.projects || [];
+
+    const warnBox = document.getElementById('unsaved-session-warning');
+    const warnDesc = document.getElementById('unsaved-warning-desc');
+    const wrapAdopt = document.getElementById('wrap-adopt-ephemeral');
+    const chkAdopt = document.getElementById('chk-adopt-current-session');
+    const nameInput = document.getElementById('new-conv-project-name');
+    const objInput = document.getElementById('new-conv-project-objective');
+    const createBtn = document.getElementById('btn-create-project-start');
+    const ephBtn = document.getElementById('btn-start-ephemeral-chat');
+    const existingSection = document.getElementById('new-conv-projects-section');
+    const existingList = document.getElementById('new-conv-projects-list');
+
+    nameInput.value = '';
+    objInput.value = prefillPromoteCurrent && ctxSnap.activeContext?.objective ? ctxSnap.activeContext.objective : '';
+
+    if (unsaved.hasData) {
+      warnBox.classList.remove('hidden');
+      warnDesc.textContent =
+        `Your current temporary session contains ${unsaved.turnCount} turn(s), ${unsaved.artifactCount} file(s), ` +
+        `and ${unsaved.toolCallCount} tool script(s). Starting another temporary session without saving it as a project will permanently discard this data.`;
+      wrapAdopt.classList.remove('hidden');
+      chkAdopt.checked = Boolean(prefillPromoteCurrent);
+      ephBtn.className = 'banner-btn warning';
+      ephBtn.textContent = 'Discard Unsaved Data & Start New Session';
+    } else {
+      warnBox.classList.add('hidden');
+      wrapAdopt.classList.add('hidden');
+      chkAdopt.checked = false;
+      ephBtn.className = 'banner-btn';
+      ephBtn.textContent = 'Track Single Active Session Only';
+    }
+
+    createBtn.textContent = prefillPromoteCurrent ? 'Save Current Session as Project' : 'Create Project & Start Chat';
+    createBtn.dataset.promoteOnly = prefillPromoteCurrent ? '1' : '0';
+
+    if (projects.length === 0) {
+      existingSection.classList.add('hidden');
+      existingList.innerHTML = '';
+    } else {
+      existingSection.classList.remove('hidden');
+      existingList.innerHTML = projects.map((p) => `
+        <div class="ff-item project-row-clickable" data-pick-existing-project="${p.id}">
+          <div class="ff-item-left">
+            <span class="provider-dot" style="margin-top:5px;background:${escapeHtml(p.color || '#475569')}"></span>
+            <div class="ff-profile-info">
+              <div class="ff-title-row">
+                <span class="ff-profile-name">${escapeHtml(p.name)}</span>
+                ${ctxSnap.activeMode === 'project' && ctxSnap.activeProjectId === p.id ? '<span class="sso-pill provider-ok">Current</span>' : ''}
+                ${p.hasInterruptedTurn ? '<span class="sso-pill" style="color:#fcd34d;">Interrupted Script</span>' : ''}
+              </div>
+              <div class="ff-meta-line">${p.artifactCount} files, ${p.toolCallCount} tool scripts, ${p.turnCount} turns${p.objective ? `, ${escapeHtml(p.objective)}` : ''}</div>
+            </div>
+          </div>
+          <div class="ff-actions">
+            <button class="banner-btn primary" type="button" data-pick-existing-project="${p.id}">Use Project</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    openModal('modal-new-conversation');
+    setTimeout(() => nameInput.focus(), 40);
+  }
+
+  document.getElementById('btn-promote-unsaved-first').addEventListener('click', () => {
+    const nameInput = document.getElementById('new-conv-project-name');
+    const createBtn = document.getElementById('btn-create-project-start');
+    document.getElementById('chk-adopt-current-session').checked = true;
+    createBtn.textContent = 'Save Current Session as Project';
+    createBtn.dataset.promoteOnly = '1';
+    if (!nameInput.value.trim()) {
+      const hint = snapshot?.context?.activeContext?.objective || '';
+      if (hint) nameInput.value = hint.slice(0, 42);
+    }
+    nameInput.focus();
+    nameInput.select();
+  });
+
+  document.getElementById('btn-create-project-start').addEventListener('click', async () => {
+    const createBtn = document.getElementById('btn-create-project-start');
+    const name = document.getElementById('new-conv-project-name').value.trim() ||
+      `Project ${(snapshot?.context?.projects?.length || 0) + 1}`;
+    const objective = document.getElementById('new-conv-project-objective').value.trim();
+    const adoptCurrentEphemeral = document.getElementById('chk-adopt-current-session').checked;
+    const promoteOnly = createBtn.dataset.promoteOnly === '1';
+
+    const res = await window.aiHub.createProject({
+      name,
+      objective,
+      adoptCurrentEphemeral,
+      startNewChat: !promoteOnly
+    });
+    closeModal();
+    setSidebarTab('projects');
+    showToast(
+      adoptCurrentEphemeral
+        ? `Saved current session into project "${res.project.name}"`
+        : `Created project "${res.project.name}"`,
+      'success'
+    );
+  });
+
+  document.getElementById('new-conv-projects-list').addEventListener('click', async (e) => {
+    const row = e.target.closest('[data-pick-existing-project]');
+    if (!row) return;
+    const res = await window.aiHub.selectProject({ projectId: row.dataset.pickExistingProject, startNewChat: true });
+    closeModal();
+    if (res && res.project) {
+      showToast(`Attached new conversation to project "${res.project.name}"`, 'success');
+    }
+  });
+
+  document.getElementById('btn-start-ephemeral-chat').addEventListener('click', async () => {
+    await window.aiHub.startEphemeralSession({ resetEphemeral: true, startNewChat: true });
+    closeModal();
+    showToast('Tracking a single active session across accounts and AIs', 'info');
+  });
+
+  function openProjectInspectorModal() {
+    if (!snapshot || !snapshot.context) return;
+    renderProjectInspectorContent({ populateInputs: true });
+    openModal('modal-project-inspector');
+    if (activeInspectorTab === 'preview') refreshHandoffPreview();
+  }
+
+  function renderProjectInspectorContent({ populateInputs = false } = {}) {
+    const activeCtx = snapshot?.context?.activeContext;
+    if (!activeCtx) return;
+
+    const isProject = activeCtx.type === 'project';
+    document.getElementById('inspect-context-id').value = activeCtx.id;
+    document.getElementById('inspector-modal-title').textContent = isProject
+      ? `Project Memory: ${activeCtx.name}`
+      : 'Single Active Session Memory (Unsaved)';
+    document.getElementById('inspector-modal-subtitle').textContent =
+      `Revision ${activeCtx.revision}, ${activeCtx.artifactCount} file(s), ${activeCtx.toolCallCount} tool script(s), ${activeCtx.assetCount} asset(s) shared across Claude, ChatGPT, and Gemini.`;
+
+    const nameEl = document.getElementById('inspect-project-name');
+    nameEl.disabled = !isProject;
+    if (populateInputs) {
+      nameEl.value = activeCtx.name || '';
+      document.getElementById('inspect-project-objective').value = activeCtx.objective || '';
+      document.getElementById('inspect-project-constraints').value = (activeCtx.pinnedConstraints || []).join('\n');
+    }
+    document.getElementById('btn-promote-from-inspector').classList.toggle('hidden', isProject);
+
+    document.querySelectorAll('[data-inspector-tab]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.inspectorTab === activeInspectorTab);
+    });
+    for (const tab of ['artifacts', 'tools', 'assets', 'preview']) {
+      document.getElementById(`inspector-pane-${tab}`).classList.toggle('hidden', activeInspectorTab !== tab);
+    }
+
+    const emptyCard = (msg) => `<div class="inspector-item-card" style="color:var(--text-muted);">${msg}</div>`;
+
+    const artPane = document.getElementById('inspector-pane-artifacts');
+    artPane.innerHTML = (activeCtx.artifacts && activeCtx.artifacts.length > 0)
+      ? activeCtx.artifacts.map((art) => `
+        <div class="inspector-item-card">
+          <div class="inspector-item-header">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong>${escapeHtml(art.filename)}</strong>
+              <span class="sso-pill">${escapeHtml(art.language)}, v${art.version}</span>
+              <span class="mono-num" style="font-size:11px;color:var(--text-muted);">${art.lineCount} lines via ${escapeHtml(art.providerId)}</span>
+              ${art.status === 'interrupted' ? '<span class="sso-pill" style="color:#fcd34d;">INTERRUPTED</span>' : ''}
+            </div>
+            <div style="display:flex;gap:6px;">
+              <button class="banner-btn" style="height:25px;font-size:11px;padding:0 9px;" data-copy-artifact="${escapeHtml(art.key)}" type="button">Copy</button>
+              <button class="banner-btn warning" style="height:25px;font-size:11px;padding:0 9px;" data-remove-artifact="${escapeHtml(art.key)}" type="button">Remove</button>
+            </div>
+          </div>
+          <pre class="inspector-code-block">${escapeHtml(art.content || '')}</pre>
+        </div>
+      `).join('')
+      : emptyCard('No files captured yet. As any AI generates HTML, CSS, JS, Python, or other code, the latest deduplicated version appears here.');
+
+    const toolsPane = document.getElementById('inspector-pane-tools');
+    toolsPane.innerHTML = (activeCtx.toolCalls && activeCtx.toolCalls.length > 0)
+      ? activeCtx.toolCalls.map((tc) => `
+        <div class="inspector-item-card">
+          <div class="inspector-item-header">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <strong>${escapeHtml(tc.toolName)}${tc.title ? `: ${escapeHtml(tc.title)}` : ''}</strong>
+              <span class="sso-pill ${tc.status === 'complete' ? 'provider-ok' : ''}">${escapeHtml(String(tc.status).toUpperCase())}</span>
+              <span class="mono-num" style="font-size:11px;color:var(--text-muted);">via ${escapeHtml(tc.providerId)}</span>
+            </div>
+          </div>
+          ${tc.inputScript ? `<pre class="inspector-code-block">${escapeHtml(tc.inputScript)}</pre>` : ''}
+          ${tc.output ? `<div class="mono-num" style="font-size:11px;color:var(--text-secondary);">Output: ${escapeHtml(tc.output.slice(0, 500))}</div>` : ''}
+        </div>
+      `).join('')
+      : emptyCard('No tool calls yet. Python/JS REPL scripts, file-creation tool calls, and scripts interrupted by a rate limit are kept here.');
+
+    const assetsHtml = (activeCtx.assets && activeCtx.assets.length > 0)
+      ? activeCtx.assets.map((a) => `
+        <div class="inspector-item-card">
+          <div class="inspector-item-header">
+            <strong>${escapeHtml(a.filename)}</strong>
+            <span class="sso-pill">${escapeHtml(a.kind)}, ${Math.max(1, Math.round((a.sizeBytes || 0) / 1024))} KB</span>
+          </div>
+          ${a.textPreview ? `<pre class="inspector-code-block">${escapeHtml(a.textPreview)}</pre>` : ''}
+        </div>
+      `).join('')
+      : emptyCard('No uploaded or generated files yet. Files uploaded or dropped into any AI chat are captured here.');
+
+    const turnsHtml = (activeCtx.recentTurns && activeCtx.recentTurns.length > 0)
+      ? `<div class="inspector-item-card">
+          <strong>Distilled Turn Milestones</strong>
+          <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;font-size:12px;color:var(--text-secondary);">
+            ${activeCtx.recentTurns.map((t) => `<div><span class="sso-pill">${escapeHtml(t.providerId)}</span> ${escapeHtml(t.rawSummary || t.text || '')}</div>`).join('')}
+          </div>
+        </div>`
+      : '';
+    document.getElementById('inspector-pane-assets').innerHTML = assetsHtml + turnsHtml;
+  }
+
+  async function refreshHandoffPreview() {
+    const samplePrompt = document.getElementById('preview-test-prompt').value.trim();
+    const res = await window.aiHub.previewContextHandoff({
+      userPrompt: samplePrompt,
+      providerId: 'preview',
+      accountId: 'fresh_target'
+    });
+    const statsBar = document.getElementById('preview-stats-bar');
+    const outEl = document.getElementById('preview-compiled-output');
+
+    if (!res || !res.handoffText) {
+      statsBar.textContent = '0 tokens. No context captured yet in this session.';
+      outEl.textContent = 'Start chatting on any account or AI to see how the Smart Context Compiler prunes and structures handoffs.';
+      return;
+    }
+
+    const st = res.stats || {};
+    statsBar.textContent =
+      `Est. ~${st.estimatedTokens || 0} tokens (${st.savedPercent || 0}% smaller than raw transcript), ` +
+      `${st.includedArtifactCount || 0} relevant file(s) included, ${st.omittedArtifactCount || 0} unchanged file(s) compacted to manifest`;
+    outEl.textContent = samplePrompt ? res.combinedPrompt : res.handoffText;
+  }
+
+  document.querySelectorAll('[data-inspector-tab]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeInspectorTab = btn.dataset.inspectorTab;
+      renderProjectInspectorContent({ populateInputs: false });
+      if (activeInspectorTab === 'preview') refreshHandoffPreview();
+    });
+  });
+
+  document.getElementById('btn-refresh-handoff-preview').addEventListener('click', refreshHandoffPreview);
+  document.getElementById('preview-test-prompt').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') refreshHandoffPreview();
+  });
+
+  document.getElementById('inspector-pane-artifacts').addEventListener('click', async (e) => {
+    const copyBtn = e.target.closest('[data-copy-artifact]');
+    if (copyBtn) {
+      const art = snapshot?.context?.activeContext?.artifacts?.find((a) => a.key === copyBtn.dataset.copyArtifact);
+      if (art && art.content) {
+        await navigator.clipboard.writeText(art.content);
+        showToast(`Copied ${art.filename} to clipboard`, 'success');
+      }
+      return;
+    }
+    const rmBtn = e.target.closest('[data-remove-artifact]');
+    if (rmBtn) {
+      await window.aiHub.removeContextArtifact(
+        document.getElementById('inspect-context-id').value,
+        rmBtn.dataset.removeArtifact
+      );
+      showToast('Removed file from active memory', 'info');
+    }
+  });
+
+  document.getElementById('btn-save-project-details').addEventListener('click', async () => {
+    const pinnedConstraints = document.getElementById('inspect-project-constraints').value
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    await window.aiHub.updateProject(document.getElementById('inspect-context-id').value, {
+      name: document.getElementById('inspect-project-name').value.trim(),
+      objective: document.getElementById('inspect-project-objective').value.trim(),
+      pinnedConstraints
+    });
+    showToast('Saved context rules and details', 'success');
+  });
+
+  document.getElementById('btn-promote-from-inspector').addEventListener('click', () => {
+    openNewConversationModal({ prefillPromoteCurrent: true });
+  });
+
+  document.getElementById('btn-copy-context-brief').addEventListener('click', async () => {
+    const bundle = await window.aiHub.exportProjectBundle(document.getElementById('inspect-context-id').value);
+    if (bundle && bundle.markdownBrief) {
+      await navigator.clipboard.writeText(bundle.markdownBrief);
+      showToast('Copied compiled context brief to clipboard', 'success');
+    } else {
+      showToast('No context captured to copy yet', 'warning');
+    }
   });
 
   // Keep WebContentsView bounds pixel-aligned on every resize / banner toggle

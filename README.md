@@ -58,6 +58,8 @@ Grab the latest prebuilt binary from [GitHub Releases](https://github.com/Venomo
 - **Zero-delay provider switching.** Keep Claude, ChatGPT, and Gemini open in a fullscreen-first shell with per-provider active account memory or optional synchronized switching.
 - **Usage & availability matrix.** View rolling-window message counts, scraped usage meters, SSO badges, daily totals, and live cooldown timers side by side, and jump to any cell in one click.
 - **Smart cooldown rotation.** Tracks outgoing completions, HTTP `429` responses, and in-page limit banners against each provider's window (`5h` Claude, `5h` ChatGPT, `24h` Gemini), rotating to the next available account on `Alt+N`.
+- **Cross-account & cross-AI shared context.** Captures prompts, responses, canonical code artifacts, tool-call scripts (including mid-stream Python/JS scripts interrupted by a rate limit), and uploaded files across Claude, ChatGPT, and Gemini so you can rotate accounts or switch providers and continue prompting without losing state.
+- **Projects & token-pruned handoffs.** Organize persistent workspaces in the **Projects** tab (or track a single active session with unsaved-data warnings before starting a new chat). On switch, a just-in-time Smart Context Compiler injects only relevance-scored files and revision deltas rather than dumping raw transcripts.
 - **Out-of-band Firefox OAuth & WAL sync.** Intercepts embedded Google sign-ins before Chromium blocks them, completes login in Firefox, and live-syncs SQLite WAL cookies back into Electron.
 - **Fast account onboarding.**
   - **Rapid Stream Mode**: Creates a slot, opens login immediately, detects the signed-in email, and advances to the next slot automatically.
@@ -102,6 +104,7 @@ flowchart LR
 - **Non-Locking SQLite WAL Sync**: Copies `cookies.sqlite` and `webappsstore.sqlite` along with `-wal` and `-shm` sidecars into a temp directory before reading, normalizing expiry units, Mozilla `SameSite` flags, and `__Host-`/`__Secure-` rules while stripping Cloudflare bot tokens (`cf_clearance`, `__cf_bm`).
 - **Dual-Layer Telemetry**: Pairs debounced `session.webRequest.onCompleted` listeners with a preload DOM observer (`preload-ai.js`) that parses both relative durations and wall-clock reset times.
 - **Three-Tier Rotation**: `findNextAvailableAccount` checks `fresh` accounts (zero usage in the active window, round-robin), falls back to `least_used` (lowest count and oldest `lastUsedAt`), and surfaces the earliest reset timestamp under `all_cooldown`.
+- **Smart Context Compiler & Interrupted Tool-Call Recovery**: Deduplicates generated files to their latest canonical revision, strips superseded code blocks from historical turns, recovers truncated mid-limit `tool_use` scripts, and compiles per-view revision deltas just-in-time on prompt submission.
 - **SPA-Safe Login Pre-Fill**: Sets email fields through `HTMLInputElement.prototype.value` and dispatches synthetic `input`/`change` events so React and SPA forms pick up pre-filled values.
 
 ---
@@ -214,6 +217,7 @@ ai-account-hub/
 ├── src/
 │   ├── main.js               # Electron main process, LRU WebContentsView pool, IPC, webRequest hooks
 │   ├── store.js              # Persistent state, rolling-window math, reset parser, rotation engine
+│   ├── context-engine.js     # Projects, ephemeral session guard, tool-call recovery, smart context compiler
 │   ├── browser-auth.js       # Out-of-band Firefox OAuth lifecycle manager and cookie polling
 │   ├── firefox-importer.js   # profiles.ini parser, container mapper, WAL-safe SQLite importer
 │   ├── preload-shell.js      # Context-isolated IPC bridge for the shell UI

@@ -183,9 +183,14 @@ function parseDetectedResetTime(text, now = Date.now()) {
 }
 
 class AccountStore {
-  constructor(filePath) {
+  constructor(filePath, contextEngine = null) {
     this.filePath = filePath;
+    this.contextEngine = contextEngine;
     this.state = this._loadOrInitialize();
+  }
+
+  setContextEngine(contextEngine) {
+    this.contextEngine = contextEngine;
   }
 
   _defaultState() {
@@ -850,7 +855,8 @@ class AccountStore {
       activeAccountByProvider: { ...this.state.activeAccountByProvider },
       preferences: { ...this.state.preferences },
       providerSettings: { ...this.state.providerSettings },
-      accounts: accountsWithStats
+      accounts: accountsWithStats,
+      context: this.contextEngine ? this.contextEngine.getSnapshot() : null
     };
   }
 }

@@ -31,6 +31,17 @@ contextBridge.exposeInMainWorld('aiHub', {
   setLayoutMetrics: (metrics) => ipcRenderer.invoke('hub:set-layout-metrics', metrics),
   windowControl: (action) => ipcRenderer.invoke('hub:window-control', action),
 
+  createProject: (payload) => ipcRenderer.invoke('hub:create-project', payload),
+  selectProject: (payload) => ipcRenderer.invoke('hub:select-project', payload),
+  startEphemeralSession: (payload) => ipcRenderer.invoke('hub:start-ephemeral-session', payload),
+  updateProject: (projectId, patch) => ipcRenderer.invoke('hub:update-project', { projectId, patch }),
+  deleteProject: (projectId) => ipcRenderer.invoke('hub:delete-project', projectId),
+  removeContextArtifact: (contextId, artifactKey) => ipcRenderer.invoke('hub:remove-context-artifact', { contextId, artifactKey }),
+  previewContextHandoff: (payload = {}) => ipcRenderer.invoke('hub:preview-context-handoff', payload),
+  resumeInterruptedTurn: () => ipcRenderer.invoke('hub:resume-interrupted-turn'),
+  dismissInterruptedTurn: () => ipcRenderer.invoke('hub:dismiss-interrupted-turn'),
+  exportProjectBundle: (contextId) => ipcRenderer.invoke('hub:export-project-bundle', contextId),
+
   onSnapshot: (callback) => {
     const listener = (_event, snapshot) => callback(snapshot);
     ipcRenderer.on('hub:snapshot', listener);
@@ -66,5 +77,10 @@ contextBridge.exposeInMainWorld('aiHub', {
     const listener = (_event, state) => callback(state);
     ipcRenderer.on('hub:view-loading', listener);
     return () => ipcRenderer.removeListener('hub:view-loading', listener);
+  },
+  onOpenNewChatModal: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('hub:open-new-chat-modal', listener);
+    return () => ipcRenderer.removeListener('hub:open-new-chat-modal', listener);
   }
 });

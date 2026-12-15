@@ -24,6 +24,9 @@ const {
 const {
   BrowserAuthManager
 } = require('./browser-auth');
+const {
+  ContextEngine
+} = require('./context-engine');
 
 const IS_TEST_SMOKE = process.argv.includes('--smoke-test');
 const CLI_DATA_DIR_ARG = process.argv.find((a) => a.startsWith('--data-dir='));
@@ -43,6 +46,7 @@ app.userAgentFallback = cleanUserAgent;
 const MAX_WARM_VIEWS = 8;
 
 let store = null;
+let contextEngine = null;
 let mainWindow = null;
 let browserAuth = null;
 let restoreFullscreenAfterAuth = false;
@@ -68,8 +72,35 @@ function broadcast(channel, payload) {
   }
 }
 
+function syncViewContextMeta(webContents, providerId, accountId) {
+  if (!contextEngine || !webContents || webContents.isDestroyed() || !providerId || !accountId) return;
+  const ctx = contextEngine.getActiveContext();
+  const viewKey = `${providerId}::${accountId}`;
+  const syncedRevision = (ctx.syncedViews && ctx.syncedViews[viewKey]) || 0;
+  const needsHandoff = ctx.revision > 0 && syncedRevision < ctx.revision;
+  const interceptInPageNewChat =
+    contextEngine.state.activeMode === 'ephemeral' && contextEngine.hasUnsavedEphemeralData();
+
+  webContents.send('ai-view:context-sync', {
+    contextId: ctx.id,
+    contextName: ctx.name,
+    contextType: ctx.type,
+    revision: ctx.revision,
+    syncedRevision,
+    needsHandoff,
+    interceptInPageNewChat
+  });
+}
+
+function syncAllViewsContextMeta() {
+  for (const entry of viewPool.values()) {
+    syncViewContextMeta(entry.view.webContents, entry.providerId, entry.accountId);
+  }
+}
+
 function broadcastSnapshot() {
   if (!store) return;
+  syncAllViewsContextMeta();
   broadcast('hub:snapshot', store.getSnapshot());
 }
 
@@ -336,13 +367,16 @@ function attachShortcutHandler(webContents) {
   });
 }
 
-function sendAccountConfigToView(webContents, account) {
+function sendAccountConfigToView(webContents, account, providerId = null) {
   if (!webContents || webContents.isDestroyed()) return;
   webContents.send('ai-view:config', {
     accountId: account.id,
     email: account.email || '',
     autoFillLoginEmail: Boolean(store.state.preferences.autoFillLoginEmail)
   });
+  if (providerId) {
+    syncViewContextMeta(webContents, providerId, account.id);
+  }
 }
 
 function getOrCreateView(providerId, account, initialUrl = null) {
@@ -353,7 +387,7 @@ function getOrCreateView(providerId, account, initialUrl = null) {
     if (initialUrl) {
       entry.view.webContents.loadURL(initialUrl);
     }
-    sendAccountConfigToView(entry.view.webContents, account);
+    sendAccountConfigToView(entry.view.webContents, account, providerId);
     return entry;
   }
 
@@ -480,7 +514,7 @@ function getOrCreateView(providerId, account, initialUrl = null) {
   });
 
   view.webContents.on('did-stop-loading', () => {
-    sendAccountConfigToView(view.webContents, account);
+    sendAccountConfigToView(view.webContents, account, providerId);
     refreshAccountAuthStatus(account.id);
     if (activeViewKey === key) {
       broadcast('hub:view-loading', {
@@ -581,6 +615,13 @@ function switchProviderAndShow(providerId) {
 function performSmartSwitch({ providerId = null, markCurrentLimitHit = false, resetText = null, reason = 'Limit reached' } = {}) {
   const pid = providerId || store.getActiveProvider();
   const prevAccount = store.getActiveAccount(pid);
+  if (markCurrentLimitHit && prevAccount && contextEngine) {
+    contextEngine.markInFlightInterrupted({
+      providerId: pid,
+      accountId: prevAccount.id,
+      reason: resetText || reason || 'Limit reached'
+    });
+  }
   const result = store.switchToNextAvailable(pid, {
     markCurrentLimitHit,
     resetText,
@@ -613,6 +654,14 @@ function performSmartSwitch({ providerId = null, markCurrentLimitHit = false, re
 function handleDetectedRateLimit({ accountId, providerId, bannerText }) {
   const acct = store.getAccountById(accountId);
   if (!acct || !PROVIDER_IDS.includes(providerId)) return;
+
+  if (contextEngine) {
+    contextEngine.markInFlightInterrupted({
+      accountId,
+      providerId,
+      reason: bannerText || 'Rate limit detected'
+    });
+  }
 
   if (store.state.preferences.autoSwitchOnLimitDetected) {
     store.markCooldown(accountId, providerId, {
@@ -1052,11 +1101,189 @@ function registerIpcHandlers() {
     return mainWindow.isFullScreen();
   });
 
-  ipcMain.on('ai-view:ready', (event, { accountId }) => {
+  ipcMain.on('ai-view:ready', (event, { accountId, providerId }) => {
     const acct = store.getAccountById(accountId);
     if (acct) {
-      sendAccountConfigToView(event.sender, acct);
+      sendAccountConfigToView(event.sender, acct, providerId || store.getActiveProvider());
     }
+  });
+
+  ipcMain.on('ai-view:user-turn', (_e, { accountId, providerId, text }) => {
+    if (!contextEngine || !accountId || !PROVIDER_IDS.includes(providerId)) return;
+    const recorded = contextEngine.recordUserTurn({ providerId, accountId, text });
+    if (recorded) {
+      broadcastSnapshot();
+    }
+  });
+
+  ipcMain.on('ai-view:stream-progress', (_e, { accountId, providerId, partialText, toolCalls, artifacts }) => {
+    if (!contextEngine || !accountId || !PROVIDER_IDS.includes(providerId)) return;
+    contextEngine.updateInFlightStream({
+      providerId,
+      accountId,
+      partialText,
+      toolCalls,
+      artifacts
+    });
+  });
+
+  ipcMain.on('ai-view:assistant-turn', (_e, { accountId, providerId, text, toolCalls, artifacts, status, interruptReason }) => {
+    if (!contextEngine || !accountId || !PROVIDER_IDS.includes(providerId)) return;
+    const recorded = contextEngine.recordAssistantTurn({
+      providerId,
+      accountId,
+      text,
+      toolCalls,
+      artifacts,
+      status: status || 'complete',
+      interruptReason: interruptReason || null
+    });
+    if (recorded) {
+      broadcastSnapshot();
+    }
+  });
+
+  ipcMain.on('ai-view:asset-captured', (_e, payload) => {
+    if (!contextEngine || !payload || !payload.filename) return;
+    contextEngine.recordAsset(payload);
+    broadcastSnapshot();
+  });
+
+  ipcMain.on('ai-view:new-chat-requested', (_e, payload) => {
+    broadcast('hub:open-new-chat-modal', {
+      source: 'in-page',
+      ...(payload || {})
+    });
+  });
+
+  ipcMain.handle('ai-view:compile-handoff', (_e, { accountId, providerId, userPrompt }) => {
+    if (!contextEngine) return { needed: false, combinedPrompt: userPrompt, attachments: [] };
+    const pid = providerId || store.getActiveProvider();
+    const aid = accountId || store.getActiveAccount(pid)?.id;
+    const compiled = contextEngine.compileHandoffForView({
+      providerId: pid,
+      accountId: aid,
+      userPrompt
+    });
+    if (compiled && compiled.needed && pid && aid) {
+      contextEngine.markViewSynced(pid, aid);
+      broadcastSnapshot();
+    }
+    return compiled;
+  });
+
+  ipcMain.handle('hub:create-project', (_e, { name, objective = '', color = null, adoptCurrentEphemeral = false, startNewChat = false } = {}) => {
+    const project = contextEngine.createProject({
+      name,
+      objective,
+      color,
+      adoptCurrentEphemeral,
+      activate: true
+    });
+    if (startNewChat && activeViewKey && viewPool.has(activeViewKey)) {
+      const { view, providerId } = viewPool.get(activeViewKey);
+      view.webContents.loadURL(PROVIDERS[providerId].url);
+    }
+    broadcastSnapshot();
+    return { project, snapshot: store.getSnapshot() };
+  });
+
+  ipcMain.handle('hub:select-project', (_e, { projectId, startNewChat = false } = {}) => {
+    const project = contextEngine.selectProject(projectId);
+    if (startNewChat && activeViewKey && viewPool.has(activeViewKey)) {
+      const { view, providerId } = viewPool.get(activeViewKey);
+      view.webContents.loadURL(PROVIDERS[providerId].url);
+    }
+    broadcastSnapshot();
+    return { project, snapshot: store.getSnapshot() };
+  });
+
+  ipcMain.handle('hub:start-ephemeral-session', (_e, { resetEphemeral = false, startNewChat = true } = {}) => {
+    contextEngine.activateEphemeralSession({ resetEphemeral });
+    if (startNewChat && activeViewKey && viewPool.has(activeViewKey)) {
+      const { view, providerId } = viewPool.get(activeViewKey);
+      view.webContents.loadURL(PROVIDERS[providerId].url);
+    }
+    broadcastSnapshot();
+    return { snapshot: store.getSnapshot() };
+  });
+
+  ipcMain.handle('hub:update-project', (_e, { projectId, patch }) => {
+    const updated = contextEngine.updateProject(projectId, patch);
+    broadcastSnapshot();
+    return { project: updated, snapshot: store.getSnapshot() };
+  });
+
+  ipcMain.handle('hub:delete-project', (_e, projectId) => {
+    const deleted = contextEngine.deleteProject(projectId);
+    broadcastSnapshot();
+    return { deleted, snapshot: store.getSnapshot() };
+  });
+
+  ipcMain.handle('hub:remove-context-artifact', (_e, { contextId, artifactKey }) => {
+    contextEngine.removeArtifact(contextId, artifactKey);
+    broadcastSnapshot();
+    return store.getSnapshot();
+  });
+
+  ipcMain.handle('hub:preview-context-handoff', (_e, { userPrompt = '', providerId = null, accountId = null } = {}) => {
+    const pid = providerId || store.getActiveProvider();
+    const aid = accountId || store.getActiveAccount(pid)?.id || '';
+    return contextEngine.compileHandoffForView({
+      providerId: pid,
+      accountId: aid,
+      userPrompt
+    });
+  });
+
+  ipcMain.handle('hub:resume-interrupted-turn', () => {
+    if (!contextEngine || !activeViewKey || !viewPool.has(activeViewKey)) {
+      return { ok: false, snapshot: store.getSnapshot() };
+    }
+    const { view, providerId, accountId } = viewPool.get(activeViewKey);
+    const compiled = contextEngine.compileHandoffForView({
+      providerId,
+      accountId,
+      resumeInterrupted: true
+    });
+    if (compiled && compiled.combinedPrompt) {
+      contextEngine.markViewSynced(providerId, accountId);
+      contextEngine.clearInterruptedBanner();
+      broadcastSnapshot();
+      view.webContents.send('ai-view:inject-and-send', {
+        combinedPrompt: compiled.combinedPrompt,
+        attachments: compiled.attachments || [],
+        badgeLabel: 'AI Hub: resuming interrupted turn with context'
+      });
+      return { ok: true, stats: compiled.stats, snapshot: store.getSnapshot() };
+    }
+    return { ok: false, snapshot: store.getSnapshot() };
+  });
+
+  ipcMain.handle('hub:dismiss-interrupted-turn', () => {
+    if (contextEngine) {
+      contextEngine.clearInterruptedBanner();
+      broadcastSnapshot();
+    }
+    return store.getSnapshot();
+  });
+
+  ipcMain.handle('hub:export-project-bundle', (_e, contextId) => {
+    if (!contextEngine) return null;
+    const ctx = contextId === 'ephemeral_active'
+      ? contextEngine.state.ephemeralSession
+      : (contextEngine.getProjectById(contextId) || contextEngine.getActiveContext());
+    if (!ctx) return null;
+    const compiledPreview = contextEngine.compileHandoffForView({
+      providerId: 'export',
+      accountId: 'preview',
+      userPrompt: ''
+    });
+    return {
+      name: ctx.name,
+      markdownBrief: compiledPreview.handoffText || '',
+      rawContext: ctx
+    };
   });
 
   ipcMain.on('ai-view:detected-email', (_e, { accountId, email }) => {
@@ -1119,7 +1346,8 @@ function createMainWindow() {
 }
 
 app.whenReady().then(() => {
-  store = new AccountStore(path.join(DATA_DIR, 'state.json'));
+  contextEngine = new ContextEngine(path.join(DATA_DIR, 'context'));
+  store = new AccountStore(path.join(DATA_DIR, 'state.json'), contextEngine);
   initBrowserAuthManager();
   registerIpcHandlers();
   createMainWindow();

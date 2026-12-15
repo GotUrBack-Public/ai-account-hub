@@ -55,41 +55,79 @@
         </div>
       </div>
 
-      <div class="accounts-header">
-        <div class="accounts-title-row">
-          <span id="accounts-count-label" class="section-label no-pad">Accounts <span class="count-chip mono-num">1</span></span>
-          <div class="filter-pills" role="tablist">
-            <button class="filter-pill active" data-filter="all">All</button>
-            <button class="filter-pill" data-filter="fresh">Ready</button>
-            <button class="filter-pill" data-filter="cooldown">Cooldown</button>
+      <div class="sidebar-mode-tabs" role="tablist">
+        <button id="tab-btn-accounts" class="sidebar-mode-tab active" role="tab" aria-selected="true">
+          <span>Accounts</span>
+          <span id="tab-accounts-count" class="count-chip mono-num">1</span>
+        </button>
+        <button id="tab-btn-projects" class="sidebar-mode-tab" role="tab" aria-selected="false">
+          <span>Projects</span>
+          <span id="tab-projects-count" class="count-chip mono-num">0</span>
+        </button>
+      </div>
+
+      <div id="sidebar-pane-accounts" class="sidebar-pane">
+        <div class="accounts-header">
+          <div class="accounts-title-row">
+            <span id="accounts-count-label" class="section-label no-pad">Accounts <span class="count-chip mono-num">1</span></span>
+            <div class="filter-pills" role="tablist">
+              <button class="filter-pill active" data-filter="all">All</button>
+              <button class="filter-pill" data-filter="fresh">Ready</button>
+              <button class="filter-pill" data-filter="cooldown">Cooldown</button>
+            </div>
+          </div>
+          <div id="search-wrap" class="search-wrap hidden">
+            <svg class="search-icon" viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <path d="m21 21-4.3-4.3"></path>
+            </svg>
+            <input id="account-search" type="text" placeholder="Filter accounts..." autocomplete="off" />
           </div>
         </div>
-        <div id="search-wrap" class="search-wrap hidden">
-          <svg class="search-icon" viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="11" cy="11" r="8"></circle>
-            <path d="m21 21-4.3-4.3"></path>
-          </svg>
-          <input id="account-search" type="text" placeholder="Filter accounts..." autocomplete="off" />
+
+        <div id="accounts-list" class="accounts-list"></div>
+
+        <div class="sidebar-footer">
+          <div class="onboarding-title">Add an account</div>
+          <div class="onboarding-grid">
+            <button id="btn-rapid-add" class="onboard-btn" title="Create a new account slot and open sign-in">
+              <span>New Account</span>
+            </button>
+            <button id="btn-bulk-add" class="onboard-btn" title="Add multiple accounts from an email list">
+              <span>Bulk Paste</span>
+            </button>
+            <button id="btn-firefox-import" class="onboard-btn" title="Sync or import profiles from Firefox">
+              <span>Firefox Sync</span>
+            </button>
+            <button id="btn-open-settings" class="onboard-btn" title="Configure reset windows and preferences">
+              <span>Limits</span>
+            </button>
+          </div>
         </div>
       </div>
 
-      <div id="accounts-list" class="accounts-list"></div>
+      <div id="sidebar-pane-projects" class="sidebar-pane hidden">
+        <div id="active-context-card" class="active-context-box"></div>
 
-      <div class="sidebar-footer">
-        <div class="onboarding-title">Add an account</div>
-        <div class="onboarding-grid">
-          <button id="btn-rapid-add" class="onboard-btn" title="Create a new account slot and open sign-in">
-            <span>New Account</span>
-          </button>
-          <button id="btn-bulk-add" class="onboard-btn" title="Add multiple accounts from an email list">
-            <span>Bulk Paste</span>
-          </button>
-          <button id="btn-firefox-import" class="onboard-btn" title="Sync or import profiles from Firefox">
-            <span>Firefox Sync</span>
-          </button>
-          <button id="btn-open-settings" class="onboard-btn" title="Configure reset windows and preferences">
-            <span>Limits</span>
-          </button>
+        <div class="accounts-header">
+          <div class="accounts-title-row">
+            <span class="section-label no-pad">Saved Projects</span>
+            <button id="btn-inline-new-project" class="filter-pill active" type="button" title="Create or switch project">+ New</button>
+          </div>
+        </div>
+
+        <div id="projects-sidebar-list" class="accounts-list"></div>
+
+        <div class="sidebar-footer">
+          <div class="onboarding-title">Context &amp; Projects</div>
+          <div class="onboarding-grid">
+            <button id="btn-sidebar-new-project" class="onboard-btn" type="button" title="Start a new conversation or project">
+              <span>New Project</span>
+            </button>
+            <button id="btn-sidebar-inspect-context" class="onboard-btn" type="button" title="Inspect artifacts, tool scripts, assets, and smart handoff preview">
+              <span>Inspector</span>
+            </button>
+          </div>
         </div>
       </div>
     </aside>
@@ -132,6 +170,12 @@
               <span id="top-account-name" class="top-account-name">Account 1</span>
               <span id="top-usage-badge" class="top-usage-badge fresh mono-num">Ready</span>
             </div>
+
+            <button id="top-project-pill" class="chip-btn" type="button" title="Shared context across all accounts and AIs. Click to inspect files, tool scripts, and memory.">
+              <span id="top-project-dot" class="provider-dot"></span>
+              <span id="top-project-name">Active Session</span>
+              <span id="top-project-meta" class="mono-num" style="color:var(--text-muted);font-size:11px;">0 files</span>
+            </button>
           </div>
 
           <div class="topbar-right">
@@ -215,6 +259,19 @@
           <div class="banner-actions">
             <button id="btn-limit-banner-switch" class="banner-btn warning">Mark Limit &amp; Switch Next</button>
             <button id="btn-limit-banner-dismiss" class="banner-btn">Dismiss</button>
+          </div>
+        </div>
+
+        <div id="interrupted-banner" class="context-banner auth-sync hidden">
+          <div class="banner-left">
+            <div class="banner-text-group">
+              <strong id="interrupted-banner-title">Interrupted generation captured</strong>
+              <span id="interrupted-banner-desc" class="banner-sub">Partial code, tool scripts, and context were saved before the rate-limit cutoff.</span>
+            </div>
+          </div>
+          <div class="banner-actions">
+            <button id="btn-resume-interrupted" class="banner-btn primary" type="button">Resume Here</button>
+            <button id="btn-dismiss-interrupted" class="banner-btn" type="button">Dismiss</button>
           </div>
         </div>
 
@@ -385,6 +442,122 @@
       <div class="modal-footer">
         <button class="banner-btn" data-close-modal>Cancel</button>
         <button id="btn-save-account-edit" class="banner-btn primary">Save</button>
+      </div>
+    </div>
+
+    <div id="modal-new-conversation" class="modal-card modal-lg hidden">
+      <div class="modal-header">
+        <div>
+          <h2>Start New Conversation</h2>
+          <p class="modal-subtitle">Turn this conversation into a persistent Project so artifacts, tool-call scripts, and context follow you across accounts and AIs, pick an existing Project, or track only the single active session.</p>
+        </div>
+        <button class="icon-btn modal-close" data-close-modal aria-label="Close">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18"></path>
+            <path d="m6 6 12 12"></path>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div id="unsaved-session-warning" class="unsaved-warning-box hidden">
+          <div class="unsaved-warning-top">
+            <div class="unsaved-warning-title">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path>
+                <path d="M12 9v4"></path>
+                <path d="M12 17h.01"></path>
+              </svg>
+              <strong>Unsaved Active Session Data Will Be Lost</strong>
+            </div>
+            <button id="btn-promote-unsaved-first" class="banner-btn primary" type="button">Save Current Session as Project</button>
+          </div>
+          <p id="unsaved-warning-desc">Your current temporary session has captured context that is not saved in a project. Starting another temporary session will overwrite and discard it.</p>
+        </div>
+
+        <div class="project-create-box">
+          <div class="project-section-heading">Turn Into a New Project</div>
+          <div class="project-form-grid">
+            <label class="field-label">Project Name
+              <input type="text" id="new-conv-project-name" placeholder="Interactive Landing Page" autocomplete="off" />
+            </label>
+            <label class="field-label">Objective / Stack Rules (Optional)
+              <input type="text" id="new-conv-project-objective" placeholder="Vanilla HTML/CSS/JS and Python build script" autocomplete="off" />
+            </label>
+          </div>
+          <div class="project-create-actions">
+            <label id="wrap-adopt-ephemeral" class="inline-toggle hidden">
+              <input type="checkbox" id="chk-adopt-current-session" />
+              <span>Carry over current unsaved session files and history into this project</span>
+            </label>
+            <button id="btn-create-project-start" class="banner-btn primary" type="button">Create Project &amp; Start Chat</button>
+          </div>
+        </div>
+
+        <div id="new-conv-projects-section" class="project-existing-box">
+          <div class="project-section-heading">Or Continue an Existing Project</div>
+          <div id="new-conv-projects-list" class="firefox-list"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <span class="shortcuts-hint">Temporary sessions still sync across accounts and AIs until replaced by a new session</span>
+        <button class="banner-btn" data-close-modal>Cancel</button>
+        <button id="btn-start-ephemeral-chat" class="banner-btn" type="button">Track Single Active Session Only</button>
+      </div>
+    </div>
+
+    <div id="modal-project-inspector" class="modal-card modal-xl hidden">
+      <div class="modal-header">
+        <div>
+          <h2 id="inspector-modal-title">Shared Context &amp; Project Memory</h2>
+          <p id="inspector-modal-subtitle" class="modal-subtitle">Canonical artifacts, tool-call scripts, uploaded assets, and smart token-pruned handoff preview shared across Claude, ChatGPT, and Gemini.</p>
+        </div>
+        <button class="icon-btn modal-close" data-close-modal aria-label="Close">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 6 6 18"></path>
+            <path d="m6 6 12 12"></path>
+          </svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="inspect-context-id" />
+
+        <div class="inspector-meta-grid">
+          <label class="field-label">Name
+            <input type="text" id="inspect-project-name" placeholder="Project name" />
+          </label>
+          <label class="field-label">Objective
+            <input type="text" id="inspect-project-objective" placeholder="Core goal shared with every AI" />
+          </label>
+          <label class="field-label" style="grid-column: 1 / -1;">Pinned Constraints &amp; Decisions (one per line, prioritized in smart handoffs)
+            <textarea id="inspect-project-constraints" class="mono-input" rows="2" placeholder="Use semantic HTML and vanilla CSS&#10;Keep Python scripts compatible with standard library"></textarea>
+          </label>
+        </div>
+
+        <div class="inspector-toolbar">
+          <div class="filter-pills" role="tablist">
+            <button class="filter-pill active" data-inspector-tab="artifacts" type="button">Artifacts &amp; Files</button>
+            <button class="filter-pill" data-inspector-tab="tools" type="button">Tool Calls &amp; Scripts</button>
+            <button class="filter-pill" data-inspector-tab="assets" type="button">Assets &amp; History</button>
+            <button class="filter-pill" data-inspector-tab="preview" type="button">Smart Handoff Preview</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <button id="btn-promote-from-inspector" class="banner-btn hidden" type="button">Turn Into Saved Project</button>
+            <button id="btn-copy-context-brief" class="banner-btn" type="button">Copy Context Brief</button>
+            <button id="btn-save-project-details" class="banner-btn primary" type="button">Save Details</button>
+          </div>
+        </div>
+
+        <div id="inspector-pane-artifacts" class="inspector-tab-pane"></div>
+        <div id="inspector-pane-tools" class="inspector-tab-pane hidden"></div>
+        <div id="inspector-pane-assets" class="inspector-tab-pane hidden"></div>
+        <div id="inspector-pane-preview" class="inspector-tab-pane hidden">
+          <div class="preview-controls-row">
+            <input type="text" id="preview-test-prompt" placeholder="Type a sample next prompt (e.g. 'update the python export script') to test relevance pruning..." />
+            <button id="btn-refresh-handoff-preview" class="banner-btn" type="button">Compile Preview</button>
+          </div>
+          <div id="preview-stats-bar" class="preview-stats-bar mono-num"></div>
+          <pre id="preview-compiled-output" class="inspector-code-block"></pre>
+        </div>
       </div>
     </div>
   </div>
