@@ -43,12 +43,12 @@
 
 ## Download
 
-Grab the latest prebuilt binary from [GitHub Releases](https://github.com/Venomous-pie/ai-account-hub/releases/latest):
+Grab the latest prebuilt binary from [GitHub Releases](https://github.com/Venomous-pie/ai-account-hub/releases/latest) (all release assets are verified in `SHA256SUMS.txt`):
 
 | Platform | Package | Notes |
 | :--- | :--- | :--- |
 | **Linux** | `.AppImage` / `.tar.gz` | Standalone bundle; supports Firefox WAL sync and `.desktop` integration |
-| **Windows** | `.exe` (Installer) | Setup wizard with Desktop and Start Menu shortcuts |
+| **Windows** | `.exe` (Installer / Portable) | NSIS installer with Desktop/Start Menu shortcuts, or standalone portable executable |
 
 ---
 
@@ -108,10 +108,36 @@ flowchart LR
 
 ## Installation Guide
 
-### Prerequisites
+### Prebuilt Binaries
+
+Prebuilt packages bundle the Electron `33.4.11` runtime and require no separate Node.js, npm, or Python installation.
+
+#### Windows
+
+- **Installer**: Run `AI Account Hub Setup <version>.exe` to install with Start Menu and Desktop shortcuts.
+- **Portable**: Run `AI Account Hub <version>.exe` directly without installing.
+
+#### Linux
+
+- **AppImage**: Make executable and run:
+
+```bash
+chmod +x <package>.AppImage
+./<package>.AppImage
+```
+
+- **Archive (`.tar.gz`)**: Verify checksums, extract, and launch:
+
+```bash
+sha256sum -c SHA256SUMS.txt
+tar -xzf <package>.tar.gz
+cd <extracted-dir>
+./ai-hub
+```
+
+### Prerequisites (From Source)
 
 - **Node.js**: v18.0 or newer
-- **Python 3**: Standard library `sqlite3` module (used for WAL-safe Firefox SQLite extraction)
 - **Firefox**: Optional, required only for Firefox profile sync and out-of-band Google OAuth
 
 ### Run from Source
@@ -122,7 +148,7 @@ flowchart LR
 git clone https://github.com/Venomous-pie/ai-account-hub.git
 cd ai-account-hub
 npm install
-npx electron .
+npm start
 ```
 
 #### Linux
@@ -142,12 +168,22 @@ Install a `.desktop` launcher into `~/.local/share/applications` and `~/Desktop`
 
 ### Custom Data Directory
 
-State, Chromium partitions, and managed auth profiles default to `~/.config/ai-account-hub`. Override the path with a flag or environment variable:
+State, Chromium partitions, and managed auth profiles default to:
+
+- **Windows**: `%APPDATA%\ai-account-hub`
+- **Linux**: `~/.config/ai-account-hub`
+- **macOS**: `~/Library/Application Support/ai-account-hub`
+
+Override the path with a flag or environment variable:
 
 ```bash
 ./ai-hub --data-dir=/path/to/custom-data-dir
 # or
 AI_HUB_DATA_DIR=/path/to/custom-data-dir ./ai-hub
+```
+
+```powershell
+$env:AI_HUB_DATA_DIR="C:\path\to\custom-data-dir"; npm start
 ```
 
 ---
@@ -194,7 +230,7 @@ ai-account-hub/
 
 ## Testing
 
-The test suite uses Node's built-in `node:test` runner (requires `python3` and POSIX symlinks for Firefox importer specs):
+The test suite uses Node's built-in `node:test` runner:
 
 ```bash
 npm test
