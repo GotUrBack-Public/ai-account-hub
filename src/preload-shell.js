@@ -1,0 +1,70 @@
+'use strict';
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('aiHub', {
+  getSnapshot: () => ipcRenderer.invoke('hub:get-snapshot'),
+  selectProvider: (providerId) => ipcRenderer.invoke('hub:select-provider', providerId),
+  selectAccount: (accountId, providerId) => ipcRenderer.invoke('hub:select-account', { accountId, providerId }),
+
+  switchNextAvailable: (options = {}) => ipcRenderer.invoke('hub:switch-next-available', options),
+  markCooldown: (payload) => ipcRenderer.invoke('hub:mark-cooldown', payload),
+  clearCooldown: (payload) => ipcRenderer.invoke('hub:clear-cooldown', payload),
+
+  addAccount: (payload) => ipcRenderer.invoke('hub:add-account', payload),
+  addBulkAccounts: (rawText) => ipcRenderer.invoke('hub:add-bulk-accounts', rawText),
+  updateAccount: (accountId, patch) => ipcRenderer.invoke('hub:update-account', { accountId, patch }),
+  removeAccount: (accountId) => ipcRenderer.invoke('hub:remove-account', accountId),
+
+  listFirefoxProfiles: () => ipcRenderer.invoke('hub:list-firefox-profiles'),
+  useFirefoxProfileForAccount: (payload) => ipcRenderer.invoke('hub:use-firefox-profile', payload),
+  importFirefoxProfilesAsAccounts: (selectedKeys) => ipcRenderer.invoke('hub:import-firefox-profiles', selectedKeys),
+
+  openGoogleSignIn: (accountId, options = {}) => ipcRenderer.invoke('hub:open-google-signin', { accountId, ...options }),
+  finishBrowserSignIn: () => ipcRenderer.invoke('hub:finish-browser-signin'),
+  getBrowserAuthStatus: () => ipcRenderer.invoke('hub:get-browser-auth-status'),
+
+  updatePreferences: (patch) => ipcRenderer.invoke('hub:update-preferences', patch),
+  updateProviderSettings: (providerId, patch) => ipcRenderer.invoke('hub:update-provider-settings', { providerId, patch }),
+
+  navigateView: (action) => ipcRenderer.invoke('hub:navigate-view', action),
+  setLayoutMetrics: (metrics) => ipcRenderer.invoke('hub:set-layout-metrics', metrics),
+  windowControl: (action) => ipcRenderer.invoke('hub:window-control', action),
+
+  onSnapshot: (callback) => {
+    const listener = (_event, snapshot) => callback(snapshot);
+    ipcRenderer.on('hub:snapshot', listener);
+    return () => ipcRenderer.removeListener('hub:snapshot', listener);
+  },
+  onToast: (callback) => {
+    const listener = (_event, toast) => callback(toast);
+    ipcRenderer.on('hub:toast', listener);
+    return () => ipcRenderer.removeListener('hub:toast', listener);
+  },
+  onLimitAlert: (callback) => {
+    const listener = (_event, alert) => callback(alert);
+    ipcRenderer.on('hub:limit-alert', listener);
+    return () => ipcRenderer.removeListener('hub:limit-alert', listener);
+  },
+  onAuthChanged: (callback) => {
+    const listener = (_event, eventData) => callback(snapshotOrData(eventData));
+    function snapshotOrData(d) { return d; }
+    ipcRenderer.on('hub:auth-changed', listener);
+    return () => ipcRenderer.removeListener('hub:auth-changed', listener);
+  },
+  onBrowserAuthState: (callback) => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('hub:browser-auth-state', listener);
+    return () => ipcRenderer.removeListener('hub:browser-auth-state', listener);
+  },
+  onPromptFirefoxProfile: (callback) => {
+    const listener = (_event, data) => callback(data);
+    ipcRenderer.on('hub:prompt-firefox-profile', listener);
+    return () => ipcRenderer.removeListener('hub:prompt-firefox-profile', listener);
+  },
+  onViewLoading: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('hub:view-loading', listener);
+    return () => ipcRenderer.removeListener('hub:view-loading', listener);
+  }
+});

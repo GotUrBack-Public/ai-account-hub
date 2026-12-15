@@ -1,0 +1,20 @@
+{
+  "name": "ai-account-hub",
+  "productName": "AI Account Hub",
+  "version": "1.0.0",
+  "description": "Multi-account workspace for Claude, ChatGPT, and Gemini with usage tracking, 1-click account switching, smart cooldown rotation, and rapid onboarding.",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "./ai-hub",
+    "test": "node --test test/store.test.js"
+  },
+  "devDependencies": {
+    "electron": "^33.4.11"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Venomous-pie/ai-account-hub.git"
+  },
+  "author": "Claire",
+  "license": "MIT"
+}
