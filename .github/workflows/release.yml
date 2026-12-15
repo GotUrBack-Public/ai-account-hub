@@ -1,0 +1,85 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    name: Build Linux Packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build Linux AppImage and tarball
+        run: |
+          npx --yes electron-builder --linux AppImage tar.gz --publish never \
+            -c.appId=com.aiaccounthub.app \
+            -c.directories.output=dist \
+            -c.files="src/**/*" \
+            -c.files="package.json" \
+            -c.files="icon.png" \
+            -c.files="ai-hub" \
+            -c.linux.icon=icon.png
+
+      - name: Upload Linux artifacts to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*.AppImage
+            dist/*.tar.gz
+
+  build-windows:
+    name: Build Windows Executable
+    runs-on: windows-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Build Windows portable executable
+        run: |
+          npx --yes electron-builder --win portable --publish never `
+            -c.appId=com.aiaccounthub.app `
+            -c.directories.output=dist `
+            -c.files="src/**/*" `
+            -c.files="package.json" `
+            -c.files="icon.png" `
+            -c.win.icon=icon.png
+
+      - name: Upload Windows executable to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.exe
+

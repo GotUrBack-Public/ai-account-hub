@@ -1,0 +1,117 @@
+name: Auto-create issue on failing tests
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "src/**"
+      - "test/**"
+      - "package.json"
+      - "ai-hub"
+  workflow_dispatch:
+
+concurrency:
+  group: auto-create-failing-test-issues
+  cancel-in-progress: false
+
+permissions:
+  issues: write
+  contents: read
+
+jobs:
+  check-tests:
+    name: Run tests and report failures on main
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: npm install
+
+      - name: Run unit tests
+        id: run_tests
+        run: |
+          set +e
+          npm test > test-output.log 2>&1
+          EXIT_CODE=$?
+          cat test-output.log
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Open issue on test failure
+        if: steps.run_tests.outputs.exit_code != '0'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const sha = context.sha.slice(0, 7);
+            const title = 'CI: Unit tests failing on main';
+
+            const openIssues = await github.paginate(github.rest.issues.listForRepo, {
+              owner,
+              repo,
+              state: 'open',
+              per_page: 100
+            });
+
+            const existing = openIssues.find(
+              (item) => !item.pull_request && item.title === title
+            );
+
+            const rawLog = fs.existsSync('test-output.log')
+              ? fs.readFileSync('test-output.log', 'utf8')
+              : 'No test output captured.';
+            const trimmedLog = rawLog.slice(-4000);
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+
+            const body = [
+              `Unit tests failed on \`main\` at commit \`${sha}\`.`,
+              ``,
+              `**Workflow Run:** ${runUrl}`,
+              ``,
+              `<details>`,
+              `<summary>Test output</summary>`,
+              ``,
+              '```text',
+              trimmedLog,
+              '```',
+              `</details>`
+            ].join('\n');
+
+            if (existing) {
+              await github.rest.issues.createComment({
+                owner,
+                repo,
+                issue_number: existing.number,
+                body
+              });
+              console.log(`Updated existing issue #${existing.number}.`);
+              return;
+            }
+
+            const { data: created } = await github.rest.issues.create({
+              owner,
+              repo,
+              title,
+              body,
+              labels: ['bug']
+            });
+            console.log(`Created issue #${created.number}.`);
+

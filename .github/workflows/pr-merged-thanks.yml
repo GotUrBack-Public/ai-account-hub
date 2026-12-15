@@ -1,0 +1,103 @@
+name: Celebrate Merged PR
+
+on:
+  pull_request_target:
+    types: [closed]
+    branches: [main]
+
+concurrency:
+  group: celebrate-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+permissions:
+  pull-requests: write
+
+jobs:
+  celebrate:
+    if: github.event.pull_request.merged == true
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: React and post thank-you comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const prObj = context.payload.pull_request;
+            if (!prObj || !prObj.user || !prObj.user.login) {
+              console.log('No valid pull request user found.');
+              return;
+            }
+
+            const author = prObj.user.login;
+            const pr = prObj.number;
+            const { owner, repo } = context.repo;
+
+            const isBot = (user) => {
+              const login = user?.login || '';
+              return user?.type === 'Bot' || /\[bot\]|(-bot$)|(^bot-)/i.test(login);
+            };
+
+            if (isBot(prObj.user)) {
+              console.log(`Author @${author} is a bot. Skipping reactions and thank-you comment.`);
+              return;
+            }
+
+            for (const content of ['+1', 'hooray', 'rocket']) {
+              try {
+                await github.rest.reactions.createForIssue({
+                  owner,
+                  repo,
+                  issue_number: pr,
+                  content
+                });
+              } catch (err) {
+                console.log(`Could not add ${content} reaction:`, err.message);
+              }
+            }
+
+            let mergedCount = 0;
+            let page = 1;
+            const maxPages = 20;
+
+            while (page <= maxPages) {
+              const { data } = await github.rest.pulls.list({
+                owner,
+                repo,
+                state: 'closed',
+                per_page: 100,
+                page
+              });
+              if (!data || data.length === 0) break;
+
+              for (const p of data) {
+                if (!p.merged_at || !p.user) continue;
+                if (p.user.login === author) {
+                  mergedCount++;
+                }
+              }
+
+              if (data.length < 100 || mergedCount > 1) break;
+              page++;
+            }
+
+            if (mergedCount !== 1) {
+              console.log(`Author @${author} has ${mergedCount} merged PRs. Skipping thank-you comment.`);
+              return;
+            }
+
+            const body = [
+              `### Congratulations @${author}, your first PR has been merged!`,
+              ``,
+              `Thank you for contributing to [${repo}](https://github.com/${owner}/${repo}).`,
+              ``,
+              `If you want to pick up another task, check the [open issues](https://github.com/${owner}/${repo}/issues).`
+            ].join('\n');
+
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number: pr,
+              body
+            });
+
