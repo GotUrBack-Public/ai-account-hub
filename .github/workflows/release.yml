@@ -31,15 +31,17 @@ jobs:
       - name: Build Linux AppImage and tarball
         run: npx electron-builder --linux AppImage tar.gz --publish never
 
-      - name: Upload Linux artifacts to GitHub Release
-        uses: softprops/action-gh-release@v2
+      - name: Stage Linux artifacts
+        uses: actions/upload-artifact@v4
         with:
-          files: |
+          name: linux-dist
+          path: |
             dist/*.AppImage
             dist/*.tar.gz
+          if-no-files-found: error
 
   build-windows:
-    name: Build Windows Installer
+    name: Build Windows Installer and Portable
     runs-on: windows-latest
     timeout-minutes: 20
 
@@ -58,10 +60,35 @@ jobs:
       - name: Run unit tests
         run: npm test
 
-      - name: Build Windows setup installer
-        run: npx electron-builder --win nsis --publish never
+      - name: Build Windows installer and portable executable
+        run: npx electron-builder --win nsis portable --publish never
 
-      - name: Upload Windows installer to GitHub Release
+      - name: Stage Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-dist
+          path: dist/*.exe
+          if-no-files-found: error
+
+  publish-release:
+    name: Generate Checksums and Upload Assets
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+
+      - name: Upload release assets and checksums
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*Setup*.exe
+          files: release-assets/*
