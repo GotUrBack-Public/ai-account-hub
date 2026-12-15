@@ -1,0 +1,44 @@
+name: Feature Request
+description: Suggest a new feature or improvement for AI Account Hub
+title: "[FEATURE] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve?
+      description: Describe what you are trying to do or what feels missing.
+      placeholder: Right now I have to manually...
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: What would you like AI Account Hub to do?
+      description: Describe the feature or behavior you want.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Account Rotation / Cooldowns
+        - Provider Support (Claude / ChatGPT / Gemini)
+        - Firefox Sync / OAuth
+        - UI / Keyboard Shortcuts
+        - Packaging / Release
+        - Other
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Screenshots, mockups, or examples from other tools (optional).
+    validations:
+      required: false
+

@@ -1,0 +1,88 @@
+name: Bug Report
+description: Report a bug or unexpected behavior in AI Account Hub
+title: "[BUG] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: A short description of the problem.
+      placeholder: Switching accounts on Claude resets the active session...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: How can we reproduce this?
+      placeholder: |
+        1. Open AI Account Hub
+        2. Click ...
+        3. See error
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: false
+
+  - type: dropdown
+    id: provider
+    attributes:
+      label: Affected provider
+      options:
+        - All / App Shell
+        - Claude
+        - ChatGPT
+        - Gemini
+        - Firefox Importer / OAuth
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Linux (X11)
+        - Linux (Wayland)
+        - Windows
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Installation method
+      options:
+        - Linux AppImage
+        - Linux tar.gz
+        - Windows Portable (.exe)
+        - From Source (npm start / ./ai-hub)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Version from package.json or GitHub Release tag (e.g. 1.0.0)
+      placeholder: "1.0.0"
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or error output
+      description: Paste any terminal or DevTools console output here.
+      render: text
+    validations:
+      required: false
+
