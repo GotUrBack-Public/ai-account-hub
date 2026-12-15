@@ -3,16 +3,12 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data:;" />
-  <title>AI Account Hub — Claude · ChatGPT · Gemini</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:;" />
+  <title>AI Account Hub</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
   <div id="app-shell">
-    <!-- DEEP OBSIDIAN SIDEBAR -->
     <aside id="sidebar">
       <div class="sidebar-header">
         <div class="brand">
@@ -25,7 +21,6 @@
           </div>
           <div class="brand-text">
             <span class="brand-title">AI Account Hub</span>
-            <span class="brand-sub">Workspace Switcher</span>
           </div>
         </div>
         <button id="btn-collapse-sidebar" class="icon-btn" title="Toggle Sidebar (Alt+B)">
@@ -36,49 +31,30 @@
         </button>
       </div>
 
-      <!-- AI PLATFORMS -->
       <div class="sidebar-section">
         <div class="section-label">Platforms</div>
-        <div id="provider-list" class="provider-list">
-          <!-- Populated dynamically: Claude, ChatGPT, Gemini -->
-        </div>
+        <div id="provider-list" class="provider-list"></div>
       </div>
 
-      <!-- SMART ROTATION CONTROLS -->
       <div class="smart-switch-box">
-        <button id="btn-smart-next" class="btn-primary-switch" title="Switch to next account unused for this AI's limit duration (Alt+N)">
-          <span class="switch-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"></path>
-            </svg>
-          </span>
+        <button id="btn-smart-next" class="btn-primary-switch" title="Switch to next unused account (Alt+N)">
           <span class="switch-copy">
             <span class="switch-main">Next Unused Account</span>
-            <span id="smart-switch-sub" class="switch-sub mono-num">1 unused · 5h window</span>
+            <span id="smart-switch-sub" class="switch-sub mono-num">1 unused, 5h window</span>
           </span>
-          <kbd class="switch-kbd mono-num">Alt N</kbd>
+          <kbd class="switch-kbd mono-num">Alt+N</kbd>
         </button>
 
         <div class="smart-switch-secondary-row">
-          <button id="btn-limit-hit-next" class="btn-secondary-action" title="Mark current account on cooldown for this AI's limit duration and switch to next unused account (Alt+L)">
-            <svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="10"></circle>
-              <polyline points="12 6 12 12 16 14"></polyline>
-            </svg>
-            <span>Limit Hit · Rotate</span>
+          <button id="btn-limit-hit-next" class="btn-secondary-action" title="Mark current account on cooldown and rotate (Alt+L)">
+            <span>Limit Hit, Switch</span>
           </button>
-          <button id="btn-open-usage-dashboard" class="btn-secondary-action compact" title="View usage &amp; cooldown matrix across all accounts &amp; AIs">
-            <svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="18" x2="18" y1="20" y2="10"></line>
-              <line x1="12" x2="12" y1="20" y2="4"></line>
-              <line x1="6" x2="6" y1="20" y2="14"></line>
-            </svg>
+          <button id="btn-open-usage-dashboard" class="btn-secondary-action compact" title="Usage and cooldown matrix">
             <span>Usage</span>
           </button>
         </div>
       </div>
 
-      <!-- ACCOUNTS HEADER & FILTER -->
       <div class="accounts-header">
         <div class="accounts-title-row">
           <span id="accounts-count-label" class="section-label no-pad">Accounts <span class="count-chip mono-num">1</span></span>
@@ -97,64 +73,29 @@
         </div>
       </div>
 
-      <!-- ACCOUNTS LIST (SINGLE-CLICK INSTANT SWITCH) -->
-      <div id="accounts-list" class="accounts-list">
-        <!-- Populated dynamically -->
-      </div>
+      <div id="accounts-list" class="accounts-list"></div>
 
-      <!-- SEAMLESS ONBOARDING FOOTER -->
       <div class="sidebar-footer">
-        <div class="onboarding-title">Add &amp; Sync Accounts</div>
+        <div class="onboarding-title">Add an account</div>
         <div class="onboarding-grid">
-          <button id="btn-rapid-add" class="onboard-btn" title="Zero-form continuous account onboarding: sign into Google once to unlock Gemini + 1-click Claude &amp; GPT">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-              <circle cx="9" cy="7" r="4"></circle>
-              <line x1="19" x2="19" y1="8" y2="14"></line>
-              <line x1="22" x2="16" y1="11" y2="11"></line>
-            </svg>
-            <span>Rapid Add</span>
+          <button id="btn-rapid-add" class="onboard-btn" title="Create a new account slot and open sign-in">
+            <span>New Account</span>
           </button>
-          <button id="btn-bulk-add" class="onboard-btn" title="Paste a list of emails to create unlimited accounts at once with automatic login email pre-fill">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M11 12H3"></path>
-              <path d="M16 6H3"></path>
-              <path d="M16 18H3"></path>
-              <path d="M18 9v6"></path>
-              <path d="M21 12h-6"></path>
-            </svg>
+          <button id="btn-bulk-add" class="onboard-btn" title="Add multiple accounts from an email list">
             <span>Bulk Paste</span>
           </button>
-          <button id="btn-firefox-import" class="onboard-btn" title="Import already-signed-in sessions &amp; containers directly from Firefox in 1 click">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-              <polyline points="7 10 12 15 17 10"></polyline>
-              <line x1="12" x2="12" y1="15" y2="3"></line>
-            </svg>
+          <button id="btn-firefox-import" class="onboard-btn" title="Sync or import profiles from Firefox">
             <span>Firefox Sync</span>
           </button>
-          <button id="btn-open-settings" class="onboard-btn" title="Configure AI limit durations, message caps, and automation preferences">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="21" x2="14" y1="4" y2="4"></line>
-              <line x1="10" x2="3" y1="4" y2="4"></line>
-              <line x1="21" x2="12" y1="12" y2="12"></line>
-              <line x1="8" x2="3" y1="12" y2="12"></line>
-              <line x1="21" x2="16" y1="20" y2="20"></line>
-              <line x1="12" x2="3" y1="20" y2="20"></line>
-              <line x1="14" x2="14" y1="2" y2="6"></line>
-              <line x1="8" x2="8" y1="10" y2="14"></line>
-              <line x1="16" x2="16" y1="18" y2="22"></line>
-            </svg>
+          <button id="btn-open-settings" class="onboard-btn" title="Configure reset windows and preferences">
             <span>Limits</span>
           </button>
         </div>
       </div>
     </aside>
 
-    <!-- ARC-STYLE UNIFIED VIEWPORT WORKSPACE -->
     <main id="workspace">
       <div class="viewport-frame">
-        <!-- SEAMLESS INTEGRATED VIEWPORT BAR -->
         <header id="topbar">
           <div class="topbar-left">
             <div class="nav-cluster">
@@ -176,7 +117,7 @@
               </button>
             </div>
 
-            <button id="nav-new-chat" class="chip-btn ghost" title="Start fresh chat on active AI">
+            <button id="nav-new-chat" class="chip-btn ghost" title="Start a new chat">
               <svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M5 12h14"></path>
                 <path d="M12 5v14"></path>
@@ -194,18 +135,11 @@
           </div>
 
           <div class="topbar-right">
-            <button id="top-google-sso" class="chip-btn subtle" title="Sign in securely via isolated Firefox window — unlocks Gemini, Claude &amp; ChatGPT and syncs back automatically">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                <path d="m9 12 2 2 4-4"></path>
-              </svg>
+            <button id="top-google-sso" class="chip-btn" title="Open Firefox sign-in and sync cookies">
               <span id="top-google-sso-label">Browser Sign-In</span>
             </button>
 
-            <button id="top-next-unused" class="chip-btn monochrome" title="Switch to Next Unused Account (Alt+N)">
-              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"></path>
-              </svg>
+            <button id="top-next-unused" class="chip-btn monochrome" title="Switch to next unused account (Alt+N)">
               <span>Next Unused</span>
             </button>
 
@@ -223,7 +157,7 @@
                   <path d="M5 12h14"></path>
                 </svg>
               </button>
-              <button id="win-close" class="icon-btn danger" title="Quit AI Account Hub">
+              <button id="win-close" class="icon-btn danger" title="Quit">
                 <svg viewBox="0 0 24 24" width="14.5" height="14.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M18 6 6 18"></path>
                   <path d="m6 6 12 12"></path>
@@ -233,33 +167,29 @@
           </div>
         </header>
 
-        <!-- LIVE FIREFOX SECURE SIGN-IN SYNC BANNER -->
         <div id="browser-auth-banner" class="context-banner auth-sync hidden">
           <div class="banner-left">
-            <span class="pulse-dot"></span>
             <div class="banner-text-group">
-              <strong id="browser-auth-title">Secure Sign-In Active in Firefox</strong>
-              <span class="banner-sub">Sign in within the Firefox window — sessions sync back live automatically.</span>
+              <strong id="browser-auth-title">Firefox Sign-In Active</strong>
+              <span class="banner-sub">Sign in inside the Firefox window. Sessions sync automatically.</span>
             </div>
           </div>
           <div class="banner-actions">
             <div id="browser-auth-pills" class="auth-sync-pills"></div>
             <button id="btn-switch-browser-profile" class="banner-btn">Switch Profile</button>
-            <button id="btn-finish-browser-auth" class="banner-btn primary">Sync &amp; Return to Hub</button>
+            <button id="btn-finish-browser-auth" class="banner-btn primary">Sync &amp; Return</button>
           </div>
         </div>
 
-        <!-- RAPID CONTINUOUS ONBOARDING BANNER -->
         <div id="rapid-banner" class="context-banner rapid hidden">
           <div class="banner-left">
-            <span class="pulse-dot"></span>
             <div class="banner-text-group">
-              <strong id="rapid-banner-title">Rapid Account Onboarding</strong>
-              <span id="rapid-banner-desc" class="banner-sub">Sign into Google once — unlocks Gemini immediately + 1-click Google login on Claude &amp; ChatGPT.</span>
+              <strong id="rapid-banner-title">Adding account</strong>
+              <span id="rapid-banner-desc" class="banner-sub">Signing in to Google also enables Gemini and Google login on Claude and ChatGPT.</span>
             </div>
           </div>
           <div class="banner-actions">
-            <label class="inline-toggle" title="Automatically open the next fresh account slot 1.4s after Google sign-in succeeds">
+            <label class="inline-toggle" title="Open the next account slot 1.4s after sign-in succeeds">
               <input type="checkbox" id="chk-rapid-autoadvance" />
               <span>Auto-next on sign-in</span>
             </label>
@@ -268,7 +198,6 @@
           </div>
         </div>
 
-        <!-- RATE LIMIT DETECTED ALERT BANNER -->
         <div id="limit-banner" class="context-banner limit hidden">
           <div class="banner-left">
             <span class="banner-icon-warn">
@@ -280,7 +209,7 @@
             </span>
             <div class="banner-text-group">
               <strong id="limit-banner-title">Rate limit detected</strong>
-              <span id="limit-banner-desc" class="banner-sub">Switch automatically to your next unused account.</span>
+              <span id="limit-banner-desc" class="banner-sub">Switch to your next unused account.</span>
             </div>
           </div>
           <div class="banner-actions">
@@ -289,34 +218,22 @@
           </div>
         </div>
 
-        <!-- EMBEDDED AI WEBCONTENTSVIEW STAGE -->
         <div id="webview-stage">
           <div class="stage-placeholder">
             <div class="spinner"></div>
-            <p id="stage-status-text">Initializing workspace...</p>
+            <p id="stage-status-text">Loading workspace...</p>
           </div>
         </div>
       </div>
     </main>
   </div>
 
-  <!-- MODAL / FULL-OVERLAY CONTAINER (WebContentsView hides automatically while open) -->
   <div id="overlay-backdrop" class="overlay-backdrop hidden">
-    <!-- 1. USAGE MATRIX DASHBOARD MODAL -->
     <div id="modal-usage" class="modal-card modal-xl hidden">
       <div class="modal-header">
-        <div class="modal-title-wrap">
-          <div class="modal-icon-box">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="18" x2="18" y1="20" y2="10"></line>
-              <line x1="12" x2="12" y1="20" y2="4"></line>
-              <line x1="6" x2="6" y1="20" y2="14"></line>
-            </svg>
-          </div>
-          <div>
-            <h2>Usage &amp; Availability Matrix</h2>
-            <p class="modal-subtitle">Rolling-window message counts, detected usage percentages, and cooldown timers across Claude, ChatGPT, and Gemini. Click any cell to switch straight to it.</p>
-          </div>
+        <div>
+          <h2>Usage &amp; Availability</h2>
+          <p class="modal-subtitle">Message counts, detected usage percentages, and cooldown timers. Click any cell to switch.</p>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -345,23 +262,11 @@
       </div>
     </div>
 
-    <!-- 2. BULK PASTE EMAILS MODAL -->
     <div id="modal-bulk" class="modal-card hidden">
       <div class="modal-header">
-        <div class="modal-title-wrap">
-          <div class="modal-icon-box">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M11 12H3"></path>
-              <path d="M16 6H3"></path>
-              <path d="M16 18H3"></path>
-              <path d="M18 9v6"></path>
-              <path d="M21 12h-6"></path>
-            </svg>
-          </div>
-          <div>
-            <h2>Bulk Add Accounts</h2>
-            <p class="modal-subtitle">Paste emails or account names (one per line or comma-separated). Accounts are added across Claude, ChatGPT, and Gemini simultaneously with automatic login email pre-fill.</p>
-          </div>
+        <div>
+          <h2>Bulk Add Accounts</h2>
+          <p class="modal-subtitle">Paste one email or account per line, or separate with commas.</p>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -371,12 +276,12 @@
         </button>
       </div>
       <div class="modal-body">
-        <textarea id="bulk-textarea" class="mono-input" rows="8" placeholder="account1@gmail.com&#10;account2@gmail.com&#10;account3@gmail.com&#10;Work Team <team4@gmail.com>"></textarea>
+        <textarea id="bulk-textarea" class="mono-input" rows="8" placeholder="account1@gmail.com&#10;account2@gmail.com&#10;Work Team &lt;team@gmail.com&gt;"></textarea>
         <div class="bulk-preview-row">
           <span id="bulk-preview-count" class="mono-num">0 accounts detected</span>
           <label class="inline-toggle">
             <input type="checkbox" id="chk-bulk-walkthrough" checked />
-            <span>Start rapid sign-in stepper after adding</span>
+            <span>Open sign-in queue after adding</span>
           </label>
         </div>
       </div>
@@ -386,22 +291,11 @@
       </div>
     </div>
 
-    <!-- 3. SELECT FIREFOX PROFILE MODAL -->
     <div id="modal-firefox" class="modal-card modal-lg hidden">
       <div class="modal-header">
-        <div class="modal-title-wrap">
-          <div class="modal-icon-box">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-              <circle cx="9" cy="7" r="4"></circle>
-              <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
-              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-            </svg>
-          </div>
-          <div>
-            <h2 id="firefox-modal-title">Select Firefox Profile</h2>
-            <p id="firefox-modal-subtitle" class="modal-subtitle">Choose which of your Firefox profiles to sync or open for sign-in, or import multiple profiles as separate accounts.</p>
-          </div>
+        <div>
+          <h2 id="firefox-modal-title">Select Firefox Profile</h2>
+          <p id="firefox-modal-subtitle" class="modal-subtitle">Sync cookies from an existing Firefox profile, open a profile to sign in, or import profiles as accounts.</p>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -414,33 +308,17 @@
         <div id="firefox-list" class="firefox-list"></div>
       </div>
       <div class="modal-footer">
-        <span class="shortcuts-hint">Checked profiles can be imported together as separate accounts</span>
+        <span class="shortcuts-hint">Checked profiles import as separate accounts</span>
         <button class="banner-btn" data-close-modal>Cancel</button>
-        <button id="btn-confirm-firefox" class="banner-btn">Import Selected as Accounts</button>
+        <button id="btn-confirm-firefox" class="banner-btn">Import Selected</button>
       </div>
     </div>
 
-    <!-- 4. SETTINGS & LIMIT DURATIONS MODAL -->
     <div id="modal-settings" class="modal-card hidden">
       <div class="modal-header">
-        <div class="modal-title-wrap">
-          <div class="modal-icon-box">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <line x1="21" x2="14" y1="4" y2="4"></line>
-              <line x1="10" x2="3" y1="4" y2="4"></line>
-              <line x1="21" x2="12" y1="12" y2="12"></line>
-              <line x1="8" x2="3" y1="12" y2="12"></line>
-              <line x1="21" x2="16" y1="20" y2="20"></line>
-              <line x1="12" x2="3" y1="20" y2="20"></line>
-              <line x1="14" x2="14" y1="2" y2="6"></line>
-              <line x1="8" x2="8" y1="10" y2="14"></line>
-              <line x1="16" x2="16" y1="18" y2="22"></line>
-            </svg>
-          </div>
-          <div>
-            <h2>Limit Durations &amp; Automation</h2>
-            <p class="modal-subtitle">Configure each platform's rolling reset window used by Next Unused Account rotation and cooldown timers.</p>
-          </div>
+        <div>
+          <h2>Limit Windows &amp; Preferences</h2>
+          <p class="modal-subtitle">Set the rolling reset window and behavior for each platform.</p>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -455,21 +333,21 @@
           <label class="setting-row">
             <div>
               <strong>Auto-fill account email on login screens</strong>
-              <p>Pre-fills Google, Claude, and OpenAI email inputs when an account has a saved email address.</p>
+              <p>Fills email inputs on Google, Claude, and ChatGPT when an account has a saved address.</p>
             </div>
             <input type="checkbox" id="pref-autofill-email" />
           </label>
           <label class="setting-row">
             <div>
-              <strong>Auto-switch when rate limit is detected</strong>
-              <p>Automatically marks the current account on cooldown and rotates to the next unused account on HTTP 429 or limit banner.</p>
+              <strong>Auto-switch when a rate limit is detected</strong>
+              <p>Marks the current account on cooldown and switches to the next available one on HTTP 429 or a limit banner.</p>
             </div>
             <input type="checkbox" id="pref-autoswitch-limit" />
           </label>
           <label class="setting-row">
             <div>
-              <strong>Sync active account across Claude, ChatGPT, and Gemini</strong>
-              <p>Off (recommended): each platform remembers its own active account independently.</p>
+              <strong>Sync active account across platforms</strong>
+              <p>When off, each platform remembers its own active account.</p>
             </div>
             <input type="checkbox" id="pref-sync-providers" />
           </label>
@@ -477,25 +355,16 @@
       </div>
       <div class="modal-footer">
         <div class="shortcuts-hint">
-          <kbd class="mono-num">Alt N</kbd> Next · <kbd class="mono-num">Alt L</kbd> Limit Rotate · <kbd class="mono-num">Alt 1-3</kbd> Platform · <kbd class="mono-num">Alt B</kbd> Sidebar · <kbd class="mono-num">F11</kbd> Fullscreen
+          <kbd class="mono-num">Alt+N</kbd> Next, <kbd class="mono-num">Alt+L</kbd> Limit Hit, <kbd class="mono-num">Alt+1-3</kbd> Platform, <kbd class="mono-num">Alt+B</kbd> Sidebar, <kbd class="mono-num">F11</kbd> Fullscreen
         </div>
-        <button id="btn-save-settings" class="banner-btn primary">Save Changes</button>
+        <button id="btn-save-settings" class="banner-btn primary">Save</button>
       </div>
     </div>
 
-    <!-- 5. RENAME / EDIT ACCOUNT MODAL -->
     <div id="modal-edit-account" class="modal-card modal-sm hidden">
       <div class="modal-header">
-        <div class="modal-title-wrap">
-          <div class="modal-icon-box">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"></path>
-              <path d="m15 5 4 4"></path>
-            </svg>
-          </div>
-          <div>
-            <h2>Edit Account</h2>
-          </div>
+        <div>
+          <h2>Edit Account</h2>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
@@ -507,9 +376,9 @@
       <div class="modal-body">
         <input type="hidden" id="edit-account-id" />
         <label class="field-label">Display Name
-          <input type="text" id="edit-account-label" placeholder="e.g. Personal Main" />
+          <input type="text" id="edit-account-label" placeholder="Personal Main" />
         </label>
-        <label class="field-label">Login Email (for automatic login pre-fill)
+        <label class="field-label">Login Email
           <input type="email" id="edit-account-email" class="mono-input" placeholder="name@gmail.com" />
         </label>
       </div>
@@ -520,7 +389,6 @@
     </div>
   </div>
 
-  <!-- TOAST STACK -->
   <div id="toast-container" class="toast-container"></div>
 
   <script src="renderer.js"></script>

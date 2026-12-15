@@ -1,17 +1,18 @@
 'use strict';
 
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
 const {
   extractProfileCookiesAndEmail,
-  getRunningFirefoxPid,
+  inspectFirefoxProfileLock,
   hasAuthenticatedProviderCookies,
   importCookiesIntoElectronSession
 } = require('./firefox-importer');
 
 const FIREFOX_PREFS = `
-// AI Account Hub — minimal zero-clutter sign-in helper profile (only written to app-managed blank profiles)
+// AI Account Hub: isolated sign-in helper profile (app-managed)
 user_pref("browser.shell.checkDefaultBrowser", false);
 user_pref("browser.startup.homepage_override.mstone", "ignore");
 user_pref("browser.startup.firstrunSkipsHomepage", true);
@@ -32,12 +33,45 @@ user_pref("browser.discovery.enabled", false);
 user_pref("browser.messaging-system.whatsNewPanel.enabled", false);
 `.trim() + '\n';
 
-function resolveFirefoxBinary() {
-  if (fs.existsSync('/usr/bin/firefox')) return '/usr/bin/firefox';
+function resolveFirefoxBinary(platform = process.platform) {
+  const candidates = [];
+
+  if (platform === 'win32') {
+    const programFiles = process.env.PROGRAMFILES || 'C:\\Program Files';
+    const programFilesX86 = process.env['PROGRAMFILES(X86)'] || 'C:\\Program Files (x86)';
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
+    candidates.push(
+      path.join(programFiles, 'Mozilla Firefox', 'firefox.exe'),
+      path.join(programFilesX86, 'Mozilla Firefox', 'firefox.exe'),
+      path.join(localAppData, 'Mozilla Firefox', 'firefox.exe'),
+      path.join(programFiles, 'Firefox Developer Edition', 'firefox.exe'),
+      path.join(programFiles, 'Firefox Nightly', 'firefox.exe')
+    );
+  } else if (platform === 'darwin') {
+    candidates.push(
+      '/Applications/Firefox.app/Contents/MacOS/firefox',
+      path.join(os.homedir(), 'Applications', 'Firefox.app', 'Contents', 'MacOS', 'firefox')
+    );
+  } else {
+    candidates.push('/usr/bin/firefox', '/usr/local/bin/firefox', '/snap/bin/firefox');
+  }
+
+  for (const bin of candidates) {
+    if (bin && fs.existsSync(bin)) return bin;
+  }
+
   try {
-    const out = execFileSync('which', ['firefox'], { encoding: 'utf8' }).trim();
-    if (out) return out;
+    if (platform === 'win32') {
+      const out = execFileSync('where.exe', ['firefox.exe'], { encoding: 'utf8' });
+      const lines = out.split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
+      const match = lines.find((p) => !p.includes('WindowsApps') && fs.existsSync(p));
+      if (match) return match;
+    } else {
+      const out = execFileSync('which', ['firefox'], { encoding: 'utf8' }).trim();
+      if (out) return out;
+    }
   } catch (_) {}
+
   return null;
 }
 
@@ -115,7 +149,7 @@ class BrowserAuthManager {
    * into an account's Electron session without needing to launch a Firefox window.
    */
   async syncProfileCookiesOnly({ account, profileDir }) {
-    const { cookies, detectedEmail } = extractProfileCookiesAndEmail(profileDir);
+    const { cookies, detectedEmail } = await extractProfileCookiesAndEmail(profileDir);
     const auth = hasAuthenticatedProviderCookies(cookies);
     const electronSession = this.getElectronSession(account.partition);
     let importedCount = 0;
@@ -144,7 +178,7 @@ class BrowserAuthManager {
   async launchSignIn({ account, targetProvider = 'gemini', mode = 'all', customFirefoxProfile = null }) {
     const firefoxBin = resolveFirefoxBinary();
     if (!firefoxBin) {
-      throw new Error('Firefox binary (/usr/bin/firefox) was not found on this system.');
+      throw new Error('Mozilla Firefox was not found on this system.');
     }
 
     const chosenProfile = customFirefoxProfile || account.firefoxProfile || null;
@@ -170,13 +204,13 @@ class BrowserAuthManager {
     }
 
     const urls = buildSignInUrls({ account, targetProvider, mode });
-    let runningPid = null;
+    let profileLock = { running: false, pid: null };
 
     if (isUserProfile) {
-      runningPid = getRunningFirefoxPid(profileDir);
+      profileLock = inspectFirefoxProfileLock(profileDir);
     } else {
-      // Only remove stale crash lock symlinks on our own app-managed blank profiles
-      for (const lockName of ['lock', '.parentlock']) {
+      // Remove stale crash lock files on app-managed blank profiles
+      for (const lockName of ['lock', '.parentlock', 'parent.lock']) {
         const lockFile = path.join(profileDir, lockName);
         try {
           if (fs.lstatSync(lockFile)) fs.unlinkSync(lockFile);
@@ -184,7 +218,7 @@ class BrowserAuthManager {
       }
     }
 
-    const ownsProcess = runningPid === null;
+    const ownsProcess = !profileLock.running;
     let proc = null;
 
     if (ownsProcess) {
@@ -218,7 +252,7 @@ class BrowserAuthManager {
       profileName,
       isUserProfile,
       ownsProcess,
-      externalPid: runningPid,
+      externalPid: profileLock.pid,
       initialAuth: { ...(account.authStatus || {}) },
       latestAuth: { ...(account.authStatus || {}) },
       mode,
@@ -238,7 +272,7 @@ class BrowserAuthManager {
 
     job.pollTimer = setInterval(() => {
       // If attached to an already-open Firefox that the user later closed, finish cleanly
-      if (!job.ownsProcess && getRunningFirefoxPid(job.profileDir) === null) {
+      if (!job.ownsProcess && !inspectFirefoxProfileLock(job.profileDir).running) {
         this.finishActiveSignIn({ closeBrowser: false });
         return;
       }
@@ -279,7 +313,7 @@ class BrowserAuthManager {
     job.syncing = true;
 
     try {
-      const { cookies, detectedEmail } = extractProfileCookiesAndEmail(job.profileDir);
+      const { cookies, detectedEmail } = await extractProfileCookiesAndEmail(job.profileDir);
       if (cookies.length === 0 && !detectedEmail && !isFinal) {
         return;
       }
@@ -342,14 +376,16 @@ class BrowserAuthManager {
       job.pollTimer = null;
     }
 
-    // NEVER terminate a Firefox process we didn't spawn (i.e. user's own already-open Firefox!)
+    // Never terminate a Firefox process we did not spawn
     const shouldTerminateProcess = Boolean(closeBrowser && job.ownsProcess && job.proc && job.proc.exitCode === null);
 
     if (shouldTerminateProcess) {
       await new Promise((resolve) => {
         const timeout = setTimeout(() => {
           try {
-            if (job.proc.exitCode === null) job.proc.kill('SIGKILL');
+            if (job.proc.exitCode === null) {
+              job.proc.kill(process.platform === 'win32' ? undefined : 'SIGKILL');
+            }
           } catch (_) {}
           resolve();
         }, 2400);
@@ -360,7 +396,7 @@ class BrowserAuthManager {
         });
 
         try {
-          job.proc.kill('SIGTERM');
+          job.proc.kill(process.platform === 'win32' ? undefined : 'SIGTERM');
         } catch (_) {
           clearTimeout(timeout);
           resolve();
@@ -377,7 +413,7 @@ class BrowserAuthManager {
   }
 
   removeAccountProfile(accountId) {
-    // Only removes app-managed blank profile under ~/.config/ai-account-hub/firefox-auth/acct_<id>, NEVER user's ~/.mozilla profiles
+    // Only removes app-managed blank profiles under firefox-auth/acct_<id>, never user Firefox profiles
     const dir = this.getProfileDir(accountId);
     try {
       if (fs.existsSync(dir)) {
@@ -396,6 +432,7 @@ class BrowserAuthManager {
 
 module.exports = {
   BrowserAuthManager,
+  resolveFirefoxBinary,
   buildGoogleSignInUrl,
   buildSignInUrls
 };

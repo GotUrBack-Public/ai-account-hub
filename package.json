@@ -2,14 +2,66 @@
   "name": "ai-account-hub",
   "productName": "AI Account Hub",
   "version": "1.0.0",
-  "description": "Multi-account workspace for Claude, ChatGPT, and Gemini with usage tracking, 1-click account switching, smart cooldown rotation, and rapid onboarding.",
+  "description": "Multi-account workspace for Claude, ChatGPT, and Gemini with usage tracking and cooldown rotation.",
   "main": "src/main.js",
   "scripts": {
-    "start": "./ai-hub",
-    "test": "node --test test/store.test.js"
+    "start": "electron .",
+    "start:linux": "./ai-hub",
+    "test": "node --test test/store.test.js",
+    "dist:win": "electron-builder --win nsis portable",
+    "dist:linux": "electron-builder --linux AppImage tar.gz",
+    "dist:mac": "electron-builder --mac dmg"
+  },
+  "dependencies": {
+    "sql.js": "^1.17.0"
   },
   "devDependencies": {
-    "electron": "^33.4.11"
+    "electron": "^33.4.11",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "com.aiaccounthub.app",
+    "productName": "AI Account Hub",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "package.json",
+      "icon.png"
+    ],
+    "asarUnpack": [
+      "node_modules/sql.js/dist/sql-wasm.wasm"
+    ],
+    "win": {
+      "icon": "icon.png",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "linux": {
+      "icon": "icon.png",
+      "category": "Utility;Network;Development;",
+      "target": [
+        "AppImage",
+        "tar.gz"
+      ]
+    },
+    "mac": {
+      "icon": "icon.png",
+      "category": "public.app-category.productivity",
+      "target": [
+        "dmg"
+      ]
+    }
   },
   "repository": {
     "type": "git",

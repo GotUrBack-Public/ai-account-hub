@@ -3,69 +3,162 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { execFileSync } = require('child_process');
+const initSqlJs = require('sql.js');
 
-const FIREFOX_ROOT_CANDIDATES = [
-  path.join(os.homedir(), '.mozilla', 'firefox'),
-  path.join(os.homedir(), 'snap', 'firefox', 'common', '.mozilla', 'firefox'),
-  path.join(os.homedir(), '.var', 'app', 'org.mozilla.firefox', '.mozilla', 'firefox')
-];
+const WAL_HEADER_SIZE = 32;
+const WAL_FRAME_HEADER_SIZE = 24;
+const WAL_MAGIC_LE = 0x377f0682;
+const WAL_MAGIC_BE = 0x377f0683;
 
-// Opens our private temp copy in normal read-write mode so SQLite automatically replays any active -wal journal!
-const PYTHON_COOKIE_EXTRACTOR = `
-import json, os, re, sqlite3, sys
+let sqlJsPromise = null;
 
-db_path = sys.argv[1]
-webapps_path = sys.argv[2] if len(sys.argv) > 2 else ""
+function getSqlJs() {
+  if (!sqlJsPromise) {
+    const wasmPath = require.resolve('sql.js/dist/sql-wasm.wasm');
+    const wasmBinary = fs.readFileSync(wasmPath);
+    sqlJsPromise = initSqlJs({ wasmBinary });
+  }
+  return sqlJsPromise;
+}
 
-rows = []
-if os.path.exists(db_path):
-    conn = sqlite3.connect(db_path)
-    conn.row_factory = sqlite3.Row
-    cur = conn.cursor()
-    cur.execute("""
-      SELECT name, value, host, path, expiry, isSecure, isHttpOnly, sameSite, originAttributes
-      FROM moz_cookies
-      WHERE host LIKE '%claude.ai'
-         OR host LIKE '%anthropic.com'
-         OR host LIKE '%chatgpt.com'
-         OR host LIKE '%openai.com'
-         OR host LIKE '%google.com'
-    """)
-    rows = [dict(r) for r in cur.fetchall()]
-    conn.close()
+function getDefaultFirefoxRoots(platform = process.platform) {
+  if (platform === 'win32') {
+    const appData = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+    return [path.join(appData, 'Mozilla', 'Firefox')];
+  }
+  if (platform === 'darwin') {
+    return [path.join(os.homedir(), 'Library', 'Application Support', 'Firefox')];
+  }
+  return [
+    path.join(os.homedir(), '.mozilla', 'firefox'),
+    path.join(os.homedir(), 'snap', 'firefox', 'common', '.mozilla', 'firefox'),
+    path.join(os.homedir(), '.var', 'app', 'org.mozilla.firefox', '.mozilla', 'firefox')
+  ];
+}
 
-detected_email = ""
-if webapps_path and os.path.exists(webapps_path):
-    try:
-        wconn = sqlite3.connect(webapps_path)
-        wcur = wconn.cursor()
-        wcur.execute("""
-          SELECT value FROM webappsstore2
-          WHERE (originKey LIKE '%ia.edualc%' OR originKey LIKE '%moc.tpgtahc%' OR originKey LIKE '%moc.elgoog%')
-            AND value LIKE '%@%'
-          LIMIT 40
-        """)
-        email_re = re.compile(r'([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,})')
-        for (val,) in wcur.fetchall():
-            if not isinstance(val, str):
-                continue
-            for m in email_re.findall(val):
-                low = m.lower()
-                if not low.endswith(('@anthropic.com', '@openai.com', '@example.com', '@sentry.io', '@google.com')):
-                    detected_email = low
-                    break
-            if detected_email:
-                break
-        wconn.close()
-    except Exception:
-        pass
+const FIREFOX_ROOT_CANDIDATES = getDefaultFirefoxRoots();
 
-print(json.dumps({"cookies": rows, "detectedEmail": detected_email}))
-`;
+function walChecksum(buf, start, end, bigEndian, s0, s1) {
+  for (let i = start; i + 8 <= end; i += 8) {
+    const x0 = bigEndian ? buf.readUInt32BE(i) : buf.readUInt32LE(i);
+    const x1 = bigEndian ? buf.readUInt32BE(i + 4) : buf.readUInt32LE(i + 4);
+    s0 = (s0 + x0 + s1) >>> 0;
+    s1 = (s1 + x1 + s0) >>> 0;
+  }
+  return [s0, s1];
+}
 
 /**
- * Parse Firefox's profiles.ini to extract exact user-configured profile names, paths,
+ * Replay committed frames from a SQLite -wal buffer onto the main database buffer
+ * so in-memory SQLite readers (like sql.js) see uncommitted WAL writes from a live Firefox session.
+ */
+function applyWalFrames(dbBuffer, walBuffer) {
+  if (!walBuffer || walBuffer.length < WAL_HEADER_SIZE) {
+    return dbBuffer;
+  }
+
+  const magic = walBuffer.readUInt32BE(0);
+  if (magic !== WAL_MAGIC_LE && magic !== WAL_MAGIC_BE) {
+    return dbBuffer;
+  }
+  const bigEndian = magic === WAL_MAGIC_BE;
+  const formatVersion = walBuffer.readUInt32BE(4);
+  const pageSize = walBuffer.readUInt32BE(8);
+  if (formatVersion !== 3007000 || pageSize < 512 || pageSize > 65536 || (pageSize & (pageSize - 1)) !== 0) {
+    return dbBuffer;
+  }
+
+  const salt1 = walBuffer.readUInt32BE(16);
+  const salt2 = walBuffer.readUInt32BE(20);
+  const hdrSum1 = walBuffer.readUInt32BE(24);
+  const hdrSum2 = walBuffer.readUInt32BE(28);
+
+  let [s0, s1] = walChecksum(walBuffer, 0, 24, bigEndian, 0, 0);
+  if (s0 !== hdrSum1 || s1 !== hdrSum2) {
+    return dbBuffer;
+  }
+
+  const frameStride = WAL_FRAME_HEADER_SIZE + pageSize;
+  const committedFrames = [];
+  let pendingFrames = [];
+  let committedDbSize = 0;
+
+  for (let off = WAL_HEADER_SIZE; off + frameStride <= walBuffer.length; off += frameStride) {
+    const pageNumber = walBuffer.readUInt32BE(off);
+    const dbSizePages = walBuffer.readUInt32BE(off + 4);
+    const fSalt1 = walBuffer.readUInt32BE(off + 8);
+    const fSalt2 = walBuffer.readUInt32BE(off + 12);
+    const fSum1 = walBuffer.readUInt32BE(off + 16);
+    const fSum2 = walBuffer.readUInt32BE(off + 20);
+
+    if (pageNumber === 0 || fSalt1 !== salt1 || fSalt2 !== salt2) {
+      break;
+    }
+
+    const pageOff = off + WAL_FRAME_HEADER_SIZE;
+    [s0, s1] = walChecksum(walBuffer, off, off + 8, bigEndian, s0, s1);
+    [s0, s1] = walChecksum(walBuffer, pageOff, pageOff + pageSize, bigEndian, s0, s1);
+    if (s0 !== fSum1 || s1 !== fSum2) {
+      break;
+    }
+
+    pendingFrames.push({ pageNumber, pageOff });
+    if (dbSizePages > 0) {
+      committedFrames.push(...pendingFrames);
+      pendingFrames = [];
+      committedDbSize = dbSizePages;
+    }
+  }
+
+  if (committedFrames.length === 0 || committedDbSize === 0) {
+    return dbBuffer;
+  }
+
+  const targetSize = committedDbSize * pageSize;
+  const merged = Buffer.alloc(targetSize);
+  dbBuffer.copy(merged, 0, 0, Math.min(dbBuffer.length, targetSize));
+
+  for (const frame of committedFrames) {
+    const destOff = (frame.pageNumber - 1) * pageSize;
+    if (destOff + pageSize <= targetSize) {
+      walBuffer.copy(merged, destOff, frame.pageOff, frame.pageOff + pageSize);
+    }
+  }
+  return merged;
+}
+
+const LOCK_ERROR_CODES = new Set(['EBUSY', 'EACCES', 'EPERM']);
+
+/**
+ * Read a file that Firefox may be holding open. On Windows a read can fail
+ * briefly with EBUSY/EACCES/EPERM, so retry a few times before giving up.
+ */
+function readFileWithRetry(filePath, attempts = 4, delayMs = 60) {
+  for (let i = 0; ; i++) {
+    try {
+      return fs.readFileSync(filePath);
+    } catch (err) {
+      if (!err || !LOCK_ERROR_CODES.has(err.code) || i >= attempts - 1) throw err;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, delayMs);
+    }
+  }
+}
+
+function readSqliteBufferWithWal(dbPath) {
+  if (!dbPath || !fs.existsSync(dbPath)) return null;
+  const dbBuf = readFileWithRetry(dbPath);
+  const walPath = `${dbPath}-wal`;
+  if (!fs.existsSync(walPath)) return dbBuf;
+  try {
+    const walBuf = readFileWithRetry(walPath);
+    return applyWalFrames(dbBuf, walBuf);
+  } catch (_) {
+    return dbBuf;
+  }
+}
+
+/**
+ * Parse Firefox's profiles.ini to extract profile names, paths,
  * IsRelative=0/1 support, and Default markers matching `firefox -P` / `about:profiles`.
  */
 function parseProfilesIni(iniPath) {
@@ -127,23 +220,49 @@ function parseProfilesIni(iniPath) {
 }
 
 /**
- * Check if a Firefox profile is currently running on Linux by inspecting its `lock` symlink (`127.0.1.1:+<PID>`).
+ * Check whether a Firefox profile is currently open.
+ * Returns { running, pid }. pid is null when the profile is not open or the
+ * PID cannot be determined (Windows only exposes an exclusive lock on parent.lock).
+ * - Linux/macOS: `lock` symlink (`127.0.1.1:+<PID>`)
+ * - Windows: `parent.lock` held exclusively by Firefox (open throws EBUSY/EACCES/EPERM)
  */
-function getRunningFirefoxPid(profileDir) {
+function inspectFirefoxProfileLock(profileDir) {
   try {
     const target = fs.readlinkSync(path.join(profileDir, 'lock'));
     const m = String(target).match(/\+(\d+)$/);
-    if (!m) return null;
-    const pid = parseInt(m[1], 10);
-    if (pid > 0) {
-      process.kill(pid, 0);
-      return pid;
+    if (m) {
+      const pid = parseInt(m[1], 10);
+      if (pid > 0) {
+        process.kill(pid, 0);
+        return { running: true, pid };
+      }
     }
   } catch (_) {}
-  return null;
+
+  if (process.platform === 'win32') {
+    const parentLock = path.join(profileDir, 'parent.lock');
+    if (fs.existsSync(parentLock)) {
+      let fd = null;
+      try {
+        fd = fs.openSync(parentLock, 'r+');
+      } catch (err) {
+        if (err && (err.code === 'EBUSY' || err.code === 'EACCES' || err.code === 'EPERM')) {
+          return { running: true, pid: null };
+        }
+      } finally {
+        if (fd !== null) {
+          try {
+            fs.closeSync(fd);
+          } catch (_) {}
+        }
+      }
+    }
+  }
+
+  return { running: false, pid: null };
 }
 
-function findFirefoxProfiles(roots = FIREFOX_ROOT_CANDIDATES) {
+function findFirefoxProfiles(roots = getDefaultFirefoxRoots()) {
   const profiles = [];
   const seenDirs = new Set();
 
@@ -169,7 +288,6 @@ function findFirefoxProfiles(roots = FIREFOX_ROOT_CANDIDATES) {
   for (const root of roots) {
     if (!fs.existsSync(root)) continue;
 
-    // 1. Authoritative profiles.ini order & exact user-chosen profile names!
     const iniFile = path.join(root, 'profiles.ini');
     if (fs.existsSync(iniFile)) {
       const { entries } = parseProfilesIni(iniFile);
@@ -178,7 +296,6 @@ function findFirefoxProfiles(roots = FIREFOX_ROOT_CANDIDATES) {
       }
     }
 
-    // 2. Fallback directory scan for any profile folder not registered in profiles.ini
     let dirEntries = [];
     try {
       dirEntries = fs.readdirSync(root, { withFileTypes: true });
@@ -262,61 +379,82 @@ function hasAuthenticatedProviderCookies(cookies) {
   return { google, gemini: google, claude, gpt, any: google || claude || gpt };
 }
 
-function extractProfileCookiesAndEmail(profileDir) {
+function queryRowsAsObjects(db, sql) {
+  const stmt = db.prepare(sql);
+  const rows = [];
+  while (stmt.step()) {
+    rows.push(stmt.getAsObject());
+  }
+  stmt.free();
+  return rows;
+}
+
+async function extractProfileCookiesAndEmail(profileDir) {
   const cookiesDb = path.join(profileDir, 'cookies.sqlite');
   const webappsDb = path.join(profileDir, 'webappsstore.sqlite');
   if (!fs.existsSync(cookiesDb) && !fs.existsSync(webappsDb)) {
     return { cookies: [], detectedEmail: '' };
   }
 
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-ff-'));
-  try {
-    let tmpDb = '';
-    if (fs.existsSync(cookiesDb)) {
-      tmpDb = path.join(tmpDir, 'cookies.sqlite');
-      fs.copyFileSync(cookiesDb, tmpDb);
-      for (const suffix of ['-wal', '-shm']) {
-        const srcSidecar = `${cookiesDb}${suffix}`;
-        if (fs.existsSync(srcSidecar)) {
-          fs.copyFileSync(srcSidecar, `${tmpDb}${suffix}`);
-        }
-      }
-    }
-
-    let tmpWebapps = '';
-    if (fs.existsSync(webappsDb)) {
-      tmpWebapps = path.join(tmpDir, 'webappsstore.sqlite');
-      fs.copyFileSync(webappsDb, tmpWebapps);
-      for (const suffix of ['-wal', '-shm']) {
-        const srcSidecar = `${webappsDb}${suffix}`;
-        if (fs.existsSync(srcSidecar)) {
-          fs.copyFileSync(srcSidecar, `${tmpWebapps}${suffix}`);
-        }
-      }
-    }
-
-    const stdout = execFileSync('python3', ['-c', PYTHON_COOKIE_EXTRACTOR, tmpDb, tmpWebapps], {
-      encoding: 'utf8',
-      timeout: 8000,
-      maxBuffer: 16 * 1024 * 1024
-    });
-    const parsed = JSON.parse(stdout || '{"cookies":[],"detectedEmail":""}');
-    return {
-      cookies: Array.isArray(parsed.cookies) ? parsed.cookies : [],
-      detectedEmail: parsed.detectedEmail || ''
-    };
-  } finally {
+  const SQL = await getSqlJs();
+  let cookies = [];
+  const cookiesBuf = readSqliteBufferWithWal(cookiesDb);
+  if (cookiesBuf) {
+    const db = new SQL.Database(cookiesBuf);
     try {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    } catch (_) {}
+      cookies = queryRowsAsObjects(
+        db,
+        `SELECT name, value, host, path, expiry, isSecure, isHttpOnly, sameSite, originAttributes
+         FROM moz_cookies
+         WHERE host LIKE '%claude.ai'
+            OR host LIKE '%anthropic.com'
+            OR host LIKE '%chatgpt.com'
+            OR host LIKE '%openai.com'
+            OR host LIKE '%google.com'`
+      );
+    } finally {
+      db.close();
+    }
   }
+
+  let detectedEmail = '';
+  const webappsBuf = readSqliteBufferWithWal(webappsDb);
+  if (webappsBuf) {
+    const wdb = new SQL.Database(webappsBuf);
+    try {
+      const rows = queryRowsAsObjects(
+        wdb,
+        `SELECT value FROM webappsstore2
+         WHERE (originKey LIKE '%ia.edualc%' OR originKey LIKE '%moc.tpgtahc%' OR originKey LIKE '%moc.elgoog%')
+           AND value LIKE '%@%'
+         LIMIT 40`
+      );
+      const emailRe = /([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})/g;
+      for (const row of rows) {
+        if (typeof row.value !== 'string') continue;
+        const matches = row.value.match(emailRe) || [];
+        for (const m of matches) {
+          const low = m.toLowerCase();
+          if (!low.endsWith('@anthropic.com') && !low.endsWith('@openai.com') && !low.endsWith('@example.com') && !low.endsWith('@sentry.io') && !low.endsWith('@google.com')) {
+            detectedEmail = low;
+            break;
+          }
+        }
+        if (detectedEmail) break;
+      }
+    } catch (_) {
+    } finally {
+      wdb.close();
+    }
+  }
+
+  return { cookies, detectedEmail };
 }
 
 /**
- * List ALL Firefox profiles on the system (including profiles with 0 AI cookies so the user
- * always sees all 3 of their Firefox profiles and can select any of them to sync or sign in!).
+ * List all Firefox profiles on the system, including profiles without AI cookies.
  */
-function listFirefoxProfiles(customRoots = FIREFOX_ROOT_CANDIDATES) {
+async function listFirefoxProfiles(customRoots = getDefaultFirefoxRoots()) {
   const profiles = findFirefoxProfiles(customRoots);
   const items = [];
 
@@ -324,7 +462,7 @@ function listFirefoxProfiles(customRoots = FIREFOX_ROOT_CANDIDATES) {
     let rows = [];
     let detectedEmail = '';
     try {
-      const extracted = extractProfileCookiesAndEmail(prof.dir);
+      const extracted = await extractProfileCookiesAndEmail(prof.dir);
       rows = extracted.cookies;
       detectedEmail = extracted.detectedEmail;
     } catch (err) {
@@ -342,7 +480,7 @@ function listFirefoxProfiles(customRoots = FIREFOX_ROOT_CANDIDATES) {
 
     const defaultCookies = byContainer.get('0') || [];
     const defaultAuth = hasAuthenticatedProviderCookies(defaultCookies);
-    const runningPid = getRunningFirefoxPid(prof.dir);
+    const lock = inspectFirefoxProfileLock(prof.dir);
 
     const containers = [];
     for (const [ctxId, cCookies] of byContainer.entries()) {
@@ -354,7 +492,7 @@ function listFirefoxProfiles(customRoots = FIREFOX_ROOT_CANDIDATES) {
         key: `${prof.dir}::ctx_${ctxId}`,
         ctxId,
         name: cName,
-        label: `${prof.iniName} · ${cName}`,
+        label: `${prof.iniName} (${cName})`,
         auth: cAuth,
         cookies: cCookies,
         cookieCount: cCookies.length
@@ -367,8 +505,8 @@ function listFirefoxProfiles(customRoots = FIREFOX_ROOT_CANDIDATES) {
       folderName: prof.folderName,
       dir: prof.dir,
       isDefault: prof.isDefault,
-      isRunning: runningPid !== null,
-      runningPid,
+      isRunning: lock.running,
+      runningPid: lock.pid,
       email: detectedEmail,
       label: detectedEmail ? `${prof.iniName} (${detectedEmail})` : prof.iniName,
       auth: defaultAuth,
@@ -382,10 +520,10 @@ function listFirefoxProfiles(customRoots = FIREFOX_ROOT_CANDIDATES) {
 }
 
 /**
- * Legacy helper returning flattened authenticated sessions (default + containers with active AI cookies).
+ * Return flattened authenticated sessions across default profiles and containers.
  */
-function discoverFirefoxSessions(customRoots = FIREFOX_ROOT_CANDIDATES) {
-  const allProfiles = listFirefoxProfiles(customRoots);
+async function discoverFirefoxSessions(customRoots = getDefaultFirefoxRoots()) {
+  const allProfiles = await listFirefoxProfiles(customRoots);
   const discovered = [];
 
   for (const p of allProfiles) {
@@ -484,8 +622,11 @@ async function importCookiesIntoElectronSession(electronSession, cookies) {
 }
 
 module.exports = {
+  getDefaultFirefoxRoots,
+  FIREFOX_ROOT_CANDIDATES,
+  applyWalFrames,
   parseProfilesIni,
-  getRunningFirefoxPid,
+  inspectFirefoxProfileLock,
   listFirefoxProfiles,
   discoverFirefoxSessions,
   extractProfileCookiesAndEmail,

@@ -1,4 +1,5 @@
 .runtime/
 node_modules/
+dist/
 *.log
 AI-Account-Hub.desktop

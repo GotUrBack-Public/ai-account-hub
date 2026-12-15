@@ -61,9 +61,10 @@ body:
     attributes:
       label: Installation method
       options:
+        - Windows Installer (.exe)
+        - Windows Portable (.exe)
         - Linux AppImage
         - Linux tar.gz
-        - Windows Portable (.exe)
         - From Source (npm start / ./ai-hub)
     validations:
       required: true

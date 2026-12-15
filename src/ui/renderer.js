@@ -188,7 +188,7 @@
         <button class="provider-card ${isActive ? 'active' : ''}"
                 data-provider-id="${pid}"
                 style="--provider-color: ${sum.color}"
-                title="${escapeHtml(sum.name)} — ${sum.freshCount} unused, ${sum.availableCount} available (${formatHoursLabel(sum.limitHours)})">
+                title="${escapeHtml(sum.name)}: ${sum.freshCount} unused, ${sum.availableCount} available (${formatHoursLabel(sum.limitHours)})">
           <div class="provider-left">
             <div class="provider-icon">${PROVIDER_SVGS[pid] || sum.name[0]}</div>
             <div class="provider-meta">
@@ -214,7 +214,7 @@
     sidebarEl.classList.toggle('collapsed', Boolean(snapshot.preferences.sidebarCollapsed));
 
     const sum = snapshot.providerSummaries[pid];
-    smartSwitchSubEl.textContent = `${sum.freshCount}/${sum.totalAccounts} unused · ${sum.limitHours}h window`;
+    smartSwitchSubEl.textContent = `${sum.freshCount}/${sum.totalAccounts} unused, ${sum.limitHours}h window`;
 
     // Show search box automatically once user has >= 6 accounts
     searchWrapEl.classList.toggle('hidden', snapshot.accounts.length < 6 && !searchQuery);
@@ -249,12 +249,12 @@
 
       let statusLabel = 'Ready';
       if (stat.status === 'cooldown') {
-        statusLabel = `Cooldown · ${formatDurationShort(stat.remainingMs)}`;
+        statusLabel = `Cooldown, ${formatDurationShort(stat.remainingMs)}`;
       } else if (stat.status === 'used') {
         const pctLabel = stat.remoteUsage && stat.remoteUsage.percent != null
           ? `${stat.remoteUsage.percent}%`
           : `${stat.windowCount}m`;
-        statusLabel = `${pctLabel} · ${formatDurationShort(stat.remainingMs)}`;
+        statusLabel = `${pctLabel}, ${formatDurationShort(stat.remainingMs)}`;
       }
 
       const authProviderOk = Boolean(acct.authStatus && acct.authStatus[pid]);
@@ -264,7 +264,7 @@
       if (authProviderOk) {
         authBadgeHtml = `<span class="sso-pill provider-ok" title="Authenticated on ${escapeHtml(sum.name)}${ffName ? ` (Firefox: ${escapeHtml(ffName)})` : ''}">Auth</span>`;
       } else if (authGoogleOk) {
-        authBadgeHtml = `<span class="sso-pill" title="Google SSO active — 1-click sign-in ready">G·SSO</span>`;
+        authBadgeHtml = `<span class="sso-pill" title="Google SSO active">Google</span>`;
       } else if (ffName) {
         authBadgeHtml = `<span class="sso-pill" title="Linked to Firefox profile: ${escapeHtml(ffName)}">${escapeHtml(ffName)}</span>`;
       }
@@ -272,17 +272,15 @@
       const meterWidth = stat.status === 'fresh' ? 0 : Math.max(8, stat.percent || 10);
 
       const cooldownActionBtn = stat.status === 'cooldown'
-        ? `<button class="mini-action-btn" data-action="clear-cooldown" data-id="${acct.id}" title="Clear cooldown &amp; mark ready">${LUCIDE.rotateCcw}</button>`
+        ? `<button class="mini-action-btn" data-action="clear-cooldown" data-id="${acct.id}" title="Clear cooldown and mark ready">${LUCIDE.rotateCcw}</button>`
         : `<button class="mini-action-btn" data-action="mark-cooldown" data-id="${acct.id}" title="Mark limit reached (${sum.limitHours}h cooldown)">${LUCIDE.clock}</button>`;
 
       return `
         <div class="account-card ${isActive ? 'active' : ''} ${stat.status === 'cooldown' ? 'cooldown' : ''}"
              data-account-id="${acct.id}"
-             title="${escapeHtml(acct.label)}${acct.email && acct.email !== acct.label ? ` (${escapeHtml(acct.email)})` : ''} — Click to switch">
-          <div class="acct-avatar" style="--acct-color: ${acct.color}">
-            ${escapeHtml(getInitials(acct.label))}
-            <span class="acct-status-dot ${stat.status}"></span>
-          </div>
+             title="${escapeHtml(acct.label)}${acct.email && acct.email !== acct.label ? ` (${escapeHtml(acct.email)})` : ''}">
+          <span class="acct-dot ${stat.status}" aria-hidden="true"></span>
+          <span class="acct-rail-chip" aria-hidden="true">${escapeHtml(getInitials(acct.label))}</span>
           <div class="acct-main">
             <div class="acct-top-line">
               <span class="acct-name">${escapeHtml(acct.label)}</span>
@@ -329,14 +327,14 @@
       } else {
         const usageTxt = stat.remoteUsage && stat.remoteUsage.percent != null
           ? `${stat.remoteUsage.percent}% used`
-          : `${stat.windowCount} msgs · ${stat.limitHours}h`;
+          : `${stat.windowCount} msgs, ${stat.limitHours}h`;
         topUsageBadgeEl.textContent = usageTxt;
       }
 
       const anySignedIn = Boolean(acct.authStatus && (acct.authStatus.google || acct.authStatus[pid]));
       topGoogleSsoLabelEl.textContent = anySignedIn ? 'Browser Auth Ready' : 'Browser Sign-In';
-      topGoogleSsoBtn.style.borderColor = anySignedIn ? 'var(--emerald-border)' : '';
-      topGoogleSsoBtn.style.color = anySignedIn ? 'var(--emerald-text)' : '';
+      topGoogleSsoBtn.style.borderColor = anySignedIn ? 'rgba(16, 185, 129, 0.35)' : '';
+      topGoogleSsoBtn.style.color = anySignedIn ? 'var(--status-ready-text)' : '';
     }
   }
 
@@ -349,7 +347,7 @@
     const acct = snapshot?.accounts.find((a) => a.id === browserAuthStatus.accountId);
     const name = acct ? acct.label : (browserAuthStatus.accountLabel || 'Account');
     const profTag = browserAuthStatus.profileName ? ` (${browserAuthStatus.profileName})` : '';
-    browserAuthTitleEl.textContent = `Secure Sign-In in Firefox${profTag} — ${name}`;
+    browserAuthTitleEl.textContent = `Firefox Sign-In${profTag}: ${name}`;
 
     const auth = {
       ...(browserAuthStatus.auth || {}),
@@ -361,7 +359,7 @@
       { label: 'ChatGPT', ok: Boolean(auth.gpt) }
     ];
     browserAuthPillsEl.innerHTML = items.map((it) =>
-      `<span class="sso-pill ${it.ok ? 'provider-ok' : ''}">${it.label}${it.ok ? ' · OK' : ''}</span>`
+      `<span class="sso-pill ${it.ok ? 'provider-ok' : ''}">${it.label}${it.ok ? ' OK' : ''}</span>`
     ).join('');
   }
 
@@ -377,20 +375,20 @@
     if (rapidMode.mode === 'walkthrough') {
       const total = rapidMode.queueIds.length;
       const stepNum = Math.min(total, rapidMode.queueIndex + 1);
-      rapidBannerTitleEl.textContent = `Bulk Sign-In (${stepNum}/${total}) — ${acct ? acct.label : ''}`;
+      rapidBannerTitleEl.textContent = `Bulk Sign-In (${stepNum}/${total}): ${acct ? acct.label : ''}`;
       rapidBannerDescEl.textContent = acct && acct.authStatus.google
-        ? `Authenticated as ${acct.label}. Advance to the next account when ready.`
-        : 'Email pre-filled automatically — sign in once to unlock Gemini + 1-click Claude & ChatGPT.';
+        ? `Signed in as ${acct.label}. Move to the next account when ready.`
+        : 'Email pre-filled. Signing in to Google also enables Gemini and Google login on Claude and ChatGPT.';
       document.getElementById('btn-rapid-next').textContent =
         stepNum < total ? `Next Account (${stepNum + 1}/${total})` : 'Finish';
     } else {
       const signedIn = acct && (acct.authStatus.google || acct.authStatus[snapshot.activeProvider]);
       rapidBannerTitleEl.textContent = signedIn
-        ? `Authenticated: ${acct.label}`
-        : `Onboarding ${acct ? acct.label : 'New Account'}`;
+        ? `Signed in: ${acct.label}`
+        : `Onboarding: ${acct ? acct.label : 'New Account'}`;
       rapidBannerDescEl.textContent = signedIn
-        ? 'Ready across Claude, ChatGPT & Gemini. Click Save & Add Next to chain another account.'
-        : 'Sign in below — email and label detect automatically without forms.';
+        ? 'Ready across Claude, ChatGPT, and Gemini. Click Save & Add Next to add another.'
+        : 'Sign in below. Email and label are detected when available.';
       document.getElementById('btn-rapid-next').textContent = 'Save & Add Next';
     }
   }
@@ -433,12 +431,12 @@
         const stat = computeLiveProviderStat(acct, pid);
         let badge = '';
         if (stat.status === 'fresh') {
-          badge = `<span class="status-tag fresh">Ready · 0 msgs</span>`;
+          badge = `<span class="status-tag fresh">Ready, 0 msgs</span>`;
         } else if (stat.status === 'cooldown') {
-          badge = `<span class="status-tag cooldown">Cooldown · ${formatDurationShort(stat.remainingMs)}</span>`;
+          badge = `<span class="status-tag cooldown">Cooldown, ${formatDurationShort(stat.remainingMs)}</span>`;
         } else {
-          const pct = stat.remoteUsage?.percent != null ? `${stat.remoteUsage.percent}% · ` : '';
-          badge = `<span class="status-tag used">${pct}${stat.windowCount} msgs · ${formatDurationShort(stat.remainingMs)}</span>`;
+          const pct = stat.remoteUsage?.percent != null ? `${stat.remoteUsage.percent}%, ` : '';
+          badge = `<span class="status-tag used">${pct}${stat.windowCount} msgs, ${formatDurationShort(stat.remainingMs)}</span>`;
         }
         return `
           <td class="matrix-cell-clickable" data-jump-account="${acct.id}" data-jump-provider="${pid}" title="Switch to ${escapeHtml(acct.label)} on ${escapeHtml(snapshot.providers[pid].name)}">
@@ -451,12 +449,9 @@
       return `
         <tr>
           <td>
-            <div style="display:flex;align-items:center;gap:10px;">
-              <div class="acct-avatar" style="width:26px;height:26px;font-size:10px;--acct-color:${acct.color}">${escapeHtml(getInitials(acct.label))}</div>
-              <div>
-                <div style="font-weight:500;">${escapeHtml(acct.label)}</div>
-                ${acct.email && acct.email !== acct.label ? `<div class="mono-num" style="font-size:11px;color:var(--text-muted);">${escapeHtml(acct.email)}</div>` : ''}
-              </div>
+            <div>
+              <div style="font-weight:500;">${escapeHtml(acct.label)}</div>
+              ${acct.email && acct.email !== acct.label ? `<div class="mono-num" style="font-size:11px;color:var(--text-muted);">${escapeHtml(acct.email)}</div>` : ''}
             </div>
           </td>
           <td>${ssoBadges}</td>
@@ -616,7 +611,7 @@
       if (rapidMode.queueIndex >= rapidMode.queueIds.length) {
         rapidMode.active = false;
         renderAll();
-        showToast('Completed bulk account onboarding', 'success');
+        showToast('Accounts added', 'success');
         return;
       }
       const nextId = rapidMode.queueIds[rapidMode.queueIndex];
@@ -750,9 +745,9 @@
       ? `Select Firefox Profile for ${targetAcct.label}`
       : 'Select Firefox Profile';
     subEl.textContent =
-      'Pick any of your Firefox profiles below to sync existing logins immediately or open that profile to sign in — or import checked profiles as separate accounts.';
+      'Sync cookies from an existing Firefox profile, open a profile to sign in, or import checked profiles as accounts.';
 
-    listEl.innerHTML = '<div style="padding:16px;color:var(--text-secondary);">Reading Firefox profiles from profiles.ini...</div>';
+    listEl.innerHTML = '<div style="padding:16px;color:var(--text-secondary);">Reading Firefox profiles...</div>';
     confirmBtn.disabled = true;
     openModal('modal-firefox');
 
@@ -764,7 +759,7 @@
             <div class="ff-title-row">
               <span class="ff-profile-name">New Isolated Firefox Profile</span>
             </div>
-            <div class="ff-meta-line">No local ~/.mozilla/firefox profiles detected — open a clean isolated Firefox sign-in window.</div>
+            <div class="ff-meta-line">No local Firefox profiles detected. Open an isolated Firefox window to sign in.</div>
           </div>
           <div class="ff-actions">
             <button class="banner-btn primary" data-ff-action="open" data-ff-key="__isolated_blank__">Open Window</button>
@@ -826,15 +821,15 @@
                 ${p.isRunning ? '<span class="sso-pill provider-ok">Open in Firefox</span>' : ''}
                 ${isLinked ? '<span class="sso-pill provider-ok">Linked</span>' : ''}
               </div>
-              <div class="ff-meta-line">${escapeHtml(metaParts.join(' · '))}</div>
+              <div class="ff-meta-line">${escapeHtml(metaParts.join(', '))}</div>
               <div class="ff-badges">
-                ${authBadges || '<span style="font-size:11px;color:var(--text-muted);">No AI session cookies yet — click Open &amp; Sign In</span>'}
+                ${authBadges || '<span style="font-size:11px;color:var(--text-muted);">No AI session cookies yet. Click Open &amp; Sign In.</span>'}
               </div>
             </div>
           </div>
           <div class="ff-actions">
-            ${p.auth.any ? `<button class="banner-btn" data-ff-action="sync" data-ff-key="${escapeHtml(p.key)}" title="Instantly copy existing AI cookies from ${escapeHtml(p.iniName)} into this account without opening a window">Sync Cookies</button>` : ''}
-            <button class="banner-btn primary" data-ff-action="open" data-ff-key="${escapeHtml(p.key)}" title="Open Firefox profile '${escapeHtml(p.iniName)}' to sign in and live-sync back">Open &amp; Sign In</button>
+            ${p.auth.any ? `<button class="banner-btn" data-ff-action="sync" data-ff-key="${escapeHtml(p.key)}" title="Copy existing AI cookies from ${escapeHtml(p.iniName)} into this account">Sync Cookies</button>` : ''}
+            <button class="banner-btn primary" data-ff-action="open" data-ff-key="${escapeHtml(p.key)}" title="Open Firefox profile '${escapeHtml(p.iniName)}' to sign in and sync back">Open &amp; Sign In</button>
           </div>
         </div>
         ${containerRows}
@@ -846,10 +841,10 @@
         <div class="ff-item-left">
           <div class="ff-profile-info">
             <div class="ff-title-row">
-              <span class="ff-profile-name">New Isolated Blank Profile</span>
+              <span class="ff-profile-name">New Isolated Profile</span>
               <span class="sso-pill">Extra Slot</span>
             </div>
-            <div class="ff-meta-line">Dedicated clean Firefox profile for additional accounts beyond your ${profiles.length} Firefox profile${profiles.length === 1 ? '' : 's'}</div>
+            <div class="ff-meta-line">Separate Firefox profile for an additional account</div>
           </div>
         </div>
         <div class="ff-actions">
@@ -904,7 +899,7 @@
       closeModal();
       showToast(`Imported ${res.importedCount} Firefox profile${res.importedCount === 1 ? '' : 's'} as accounts`, 'success');
     } finally {
-      btn.textContent = 'Import Selected as Accounts';
+      btn.textContent = 'Import Selected';
       btn.disabled = false;
     }
   });
@@ -989,8 +984,8 @@
 
   window.aiHub.onLimitAlert((alert) => {
     pendingLimitAlert = alert;
-    limitBannerTitleEl.textContent = `Rate limit detected — ${alert.accountLabel} (${alert.providerName})`;
-    limitBannerDescEl.textContent = alert.bannerText || 'Mark cooldown and rotate immediately to your next unused account.';
+    limitBannerTitleEl.textContent = `Rate limit: ${alert.accountLabel} (${alert.providerName})`;
+    limitBannerDescEl.textContent = alert.bannerText || 'Mark cooldown and rotate to the next unused account.';
     limitBannerEl.classList.remove('hidden');
     requestAnimationFrame(syncStageBounds);
   });

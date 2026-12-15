@@ -48,9 +48,8 @@ const PROVIDER_IDS = Object.keys(PROVIDERS);
 const GOOGLE_SSO_URL = 'https://accounts.google.com/ServiceLogin?continue=https%3A%2F%2Fgemini.google.com%2Fapp';
 
 const AVATAR_COLORS = [
-  '#6366F1', '#EC4899', '#14B8A6', '#F59E0B', '#8B5CF6',
-  '#10B981', '#3B82F6', '#F97316', '#06B6D4', '#EF4444',
-  '#84CC16', '#A855F7'
+  '#475569', '#0F766E', '#B45309', '#1D4ED8', '#3F6212',
+  '#9F1239', '#0369A1', '#57534E', '#047857', '#A16207'
 ];
 
 const SEVEN_DAYS_MS = 7 * 24 * 3600 * 1000;
@@ -120,7 +119,7 @@ function parseBulkAccountsInput(rawText) {
       // Check if user wrote "Label <email>" or "email - Label"
       const remainder = line
         .replace(match[1], '')
-        .replace(/[<>()[\]\-–—:|]/g, ' ')
+        .replace(/[<>()[\]\-\u2013\u2014:|]/g, ' ')
         .trim();
       const label = remainder ? `${remainder} (${email})` : email;
       results.push({ label, email });

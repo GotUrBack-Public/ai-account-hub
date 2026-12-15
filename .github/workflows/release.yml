@@ -22,11 +22,6 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
       - name: Install dependencies
         run: npm install
 
@@ -34,15 +29,7 @@ jobs:
         run: npm test
 
       - name: Build Linux AppImage and tarball
-        run: |
-          npx --yes electron-builder --linux AppImage tar.gz --publish never \
-            -c.appId=com.aiaccounthub.app \
-            -c.directories.output=dist \
-            -c.files="src/**/*" \
-            -c.files="package.json" \
-            -c.files="icon.png" \
-            -c.files="ai-hub" \
-            -c.linux.icon=icon.png
+        run: npx electron-builder --linux AppImage tar.gz --publish never
 
       - name: Upload Linux artifacts to GitHub Release
         uses: softprops/action-gh-release@v2
@@ -52,7 +39,7 @@ jobs:
             dist/*.tar.gz
 
   build-windows:
-    name: Build Windows Executable
+    name: Build Windows Installer
     runs-on: windows-latest
     timeout-minutes: 20
 
@@ -68,18 +55,13 @@ jobs:
       - name: Install dependencies
         run: npm install
 
-      - name: Build Windows portable executable
-        run: |
-          npx --yes electron-builder --win portable --publish never `
-            -c.appId=com.aiaccounthub.app `
-            -c.directories.output=dist `
-            -c.files="src/**/*" `
-            -c.files="package.json" `
-            -c.files="icon.png" `
-            -c.win.icon=icon.png
+      - name: Run unit tests
+        run: npm test
 
-      - name: Upload Windows executable to GitHub Release
+      - name: Build Windows setup installer
+        run: npx electron-builder --win nsis --publish never
+
+      - name: Upload Windows installer to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: dist/*.exe
-
+          files: dist/*Setup*.exe

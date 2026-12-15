@@ -9,7 +9,6 @@ const {
   shell
 } = require('electron');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 
 const {
@@ -30,7 +29,7 @@ const IS_TEST_SMOKE = process.argv.includes('--smoke-test');
 const CLI_DATA_DIR_ARG = process.argv.find((a) => a.startsWith('--data-dir='));
 const DATA_DIR = CLI_DATA_DIR_ARG
   ? CLI_DATA_DIR_ARG.slice('--data-dir='.length)
-  : (process.env.AI_HUB_DATA_DIR || path.join(os.homedir(), '.config', 'ai-account-hub'));
+  : (process.env.AI_HUB_DATA_DIR || path.join(app.getPath('appData'), 'ai-account-hub'));
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 app.setPath('userData', path.join(DATA_DIR, 'chromium-data'));
@@ -79,9 +78,9 @@ function sendToast(message, type = 'info') {
 }
 
 /**
- * Google explicitly blocks interactive password/OAuth sign-in inside embedded browser frameworks
- * ("This browser or app may not be secure"). Detect any interactive accounts.google.com navigation
- * so we can seamlessly hand off to the account's isolated Firefox Auth Helper and sync cookies back!
+ * Google blocks interactive password/OAuth sign-in inside embedded browser frameworks
+ * ("This browser or app may not be secure"). Intercept accounts.google.com navigation
+ * and hand off to Firefox, then sync cookies back.
  */
 function isGoogleInteractiveAuthUrl(rawUrl) {
   if (!rawUrl) return false;
@@ -204,10 +203,9 @@ async function startBrowserSignIn({ accountId, targetProvider = null, mode = 'al
   const acct = store.getAccountById(accountId) || store.getActiveAccount(pid);
   if (!acct || !browserAuth) return null;
 
-  // If customFirefoxProfile wasn't explicitly specified and the account has no linked Firefox profile yet,
-  // check if user has Firefox profiles so they can choose which of their profiles to use!
+  // Check if user has Firefox profiles so they can choose which profile to use
   if (customFirefoxProfile === undefined && !acct.firefoxProfile) {
-    lastFirefoxProfilesCache = listFirefoxProfiles();
+    lastFirefoxProfilesCache = await listFirefoxProfiles();
     if (lastFirefoxProfilesCache.length > 0) {
       broadcast('hub:prompt-firefox-profile', {
         accountId: acct.id,
@@ -221,7 +219,7 @@ async function startBrowserSignIn({ accountId, targetProvider = null, mode = 'al
 
   const chosenProfile = customFirefoxProfile === undefined ? acct.firefoxProfile : customFirefoxProfile;
 
-  // Step out of X11 _NET_WM_STATE_FULLSCREEN temporarily so Linux Mint places Firefox visibly on top!
+  // Exit fullscreen temporarily so the Firefox window opens visibly above the hub
   if (mainWindow && !mainWindow.isDestroyed()) {
     if (!browserAuth.isRunning()) {
       restoreFullscreenAfterAuth = mainWindow.isFullScreen();
@@ -241,7 +239,7 @@ async function startBrowserSignIn({ accountId, targetProvider = null, mode = 'al
     });
     const profLabel = chosenProfile && chosenProfile.name ? `Firefox (${chosenProfile.name})` : 'isolated Firefox window';
     const modeDesc = mode === 'all'
-      ? `Opened ${profLabel} — sessions sync back automatically`
+      ? `Opened ${profLabel}. Sessions sync automatically.`
       : `Completing ${PROVIDERS[pid].name} sign-in in ${profLabel}`;
     sendToast(modeDesc, 'info');
     return status;
@@ -394,8 +392,7 @@ function getOrCreateView(providerId, account, initialUrl = null) {
   view.webContents.setUserAgent(cleanUserAgent);
   attachShortcutHandler(view.webContents);
 
-  // Intercept main-frame navigations/redirects to accounts.google.com BEFORE Google displays
-  // "Couldn't sign you in — This browser or app may not be secure", handing off to isolated Firefox!
+  // Intercept main-frame navigations/redirects to accounts.google.com and hand off to Firefox
   const interceptGoogleAuth = (event, url) => {
     if (isGoogleInteractiveAuthUrl(url)) {
       event.preventDefault();
@@ -409,7 +406,7 @@ function getOrCreateView(providerId, account, initialUrl = null) {
   view.webContents.on('will-navigate', interceptGoogleAuth);
   view.webContents.on('will-redirect', interceptGoogleAuth);
 
-  // Intercept Google OAuth popups ("Continue with Google" on Claude / ChatGPT) -> isolated Firefox!
+  // Intercept Google OAuth popups ("Continue with Google" on Claude / ChatGPT)
   view.webContents.setWindowOpenHandler(({ url }) => {
     if (isGoogleInteractiveAuthUrl(url)) {
       startBrowserSignIn({
@@ -429,7 +426,7 @@ function getOrCreateView(providerId, account, initialUrl = null) {
           parent: mainWindow,
           modal: false,
           autoHideMenuBar: true,
-          title: `Sign in — ${account.label}`,
+          title: `Sign in: ${account.label}`,
           webPreferences: {
             partition: account.partition,
             preload: path.join(__dirname, 'preload-ai.js'),
@@ -604,7 +601,7 @@ function performSmartSwitch({ providerId = null, markCurrentLimitHit = false, re
     broadcastSnapshot();
     const mins = Math.max(1, Math.ceil((result.resetsInMs || 0) / 60000));
     const who = result.soonestAccount ? result.soonestAccount.label : 'Next account';
-    sendToast(`All ${PROVIDERS[pid].name} accounts on cooldown — ${who} resets first in ~${mins}m`, 'warning');
+    sendToast(`All ${PROVIDERS[pid].name} accounts on cooldown. ${who} resets first in ~${mins}m`, 'warning');
   }
 
   return {
@@ -811,8 +808,8 @@ function registerIpcHandlers() {
     return browserAuth ? browserAuth.getActiveStatus() : { active: false };
   });
 
-  ipcMain.handle('hub:list-firefox-profiles', () => {
-    lastFirefoxProfilesCache = listFirefoxProfiles();
+  ipcMain.handle('hub:list-firefox-profiles', async () => {
+    lastFirefoxProfilesCache = await listFirefoxProfiles();
     return lastFirefoxProfilesCache.map((p) => ({
       key: p.key,
       iniName: p.iniName,
@@ -856,7 +853,7 @@ function registerIpcHandlers() {
     }
 
     if (lastFirefoxProfilesCache.length === 0) {
-      lastFirefoxProfilesCache = listFirefoxProfiles();
+      lastFirefoxProfilesCache = await listFirefoxProfiles();
     }
 
     // Check top-level profiles first, then Multi-Account Containers
@@ -937,7 +934,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle('hub:import-firefox-profiles', async (_e, selectedKeys = null) => {
     if (lastFirefoxProfilesCache.length === 0) {
-      lastFirefoxProfilesCache = listFirefoxProfiles();
+      lastFirefoxProfilesCache = await listFirefoxProfiles();
     }
 
     const flatEntries = [];
@@ -1085,7 +1082,7 @@ function registerIpcHandlers() {
 
 function createMainWindow() {
   mainWindow = new BrowserWindow({
-    title: 'AI Account Hub — Claude · ChatGPT · Gemini',
+    title: 'AI Account Hub',
     width: 1440,
     height: 900,
     minWidth: 900,

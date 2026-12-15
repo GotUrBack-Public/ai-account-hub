@@ -17,13 +17,14 @@ permissions:
 
 jobs:
   test:
-    name: Test (Node ${{ matrix.node-version }})
-    runs-on: ubuntu-latest
+    name: Test (${{ matrix.os }} / Node ${{ matrix.node-version }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
-        node-version: ["18", "20", "22"]
+        os: [ubuntu-latest, windows-latest]
+        node-version: ["20", "22"]
 
     steps:
       - name: Check out repository
@@ -34,24 +35,17 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.11"
-
       - name: Install dependencies
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
         run: npm install
 
-      - name: Check shell and JavaScript syntax
-        run: |
-          set -euo pipefail
-          bash -n ai-hub
-          for file in src/*.js src/ui/*.js; do
-            node --check "$file"
-          done
+      - name: Check JavaScript syntax
+        run: node -e "const fs=require('fs'),cp=require('child_process');for(const dir of['src','src/ui']){for(const f of fs.readdirSync(dir).filter(x=>x.endsWith('.js'))){cp.execFileSync(process.execPath,['--check',dir+'/'+f],{stdio:'inherit'})}}"
+
+      - name: Check Linux launcher syntax
+        if: runner.os == 'Linux'
+        run: bash -n ai-hub
 
       - name: Run unit tests
         run: npm test
-
