@@ -37,6 +37,11 @@ const {
   isGooglePopupRetryPromptText,
   evaluateSsoStepAttempt
 } = require('../src/sso-helper');
+const {
+  isLayoutReadyForActiveView,
+  resolveFocusTarget,
+  matchAppShortcut
+} = require('../src/view-focus');
 
 let nodeSqlite = null;
 try {
@@ -905,4 +910,114 @@ test('SSO popup retry helper detects "Google didn\'t open" banners and bounds re
     ),
     { shouldClick: false }
   );
+});
+
+test('view-focus keeps keyboard shortcuts working across consecutive AI view switches and navigations', () => {
+  assert.equal(isLayoutReadyForActiveView({ overlayOpen: false, width: 900, height: 640 }), true);
+  assert.equal(isLayoutReadyForActiveView({ overlayOpen: true, width: 900, height: 640 }), false);
+  assert.equal(isLayoutReadyForActiveView({ overlayOpen: false, width: 8, height: 640 }), false);
+
+  // 1. User clicked inside AI view, then pressed Ctrl+Tab: previous view hid, so transfer focus to the new active view
+  assert.equal(
+    resolveFocusTarget({
+      windowFocused: true,
+      activeViewVisible: true,
+      hasActiveView: true,
+      shellFocused: false,
+      activeViewFocused: false,
+      preferActiveView: true
+    }),
+    'active-view'
+  );
+
+  // 2. Cold navigation commit or background prewarm dropped focus while window is active: restore to active view
+  assert.equal(
+    resolveFocusTarget({
+      windowFocused: true,
+      activeViewVisible: true,
+      hasActiveView: true,
+      shellFocused: false,
+      activeViewFocused: false,
+      preferActiveView: false
+    }),
+    'active-view'
+  );
+
+  // 3. User is focused in sidebar (e.g. search bar or account list): keep shell focus untouched
+  assert.equal(
+    resolveFocusTarget({
+      windowFocused: true,
+      activeViewVisible: true,
+      hasActiveView: true,
+      shellFocused: true,
+      activeViewFocused: false,
+      preferActiveView: false
+    }),
+    'none'
+  );
+
+  // 4. Modal overlay hides active view while AI view had focus: hand focus to shell so Escape and shortcuts work
+  assert.equal(
+    resolveFocusTarget({
+      windowFocused: true,
+      activeViewVisible: false,
+      hasActiveView: true,
+      shellFocused: false,
+      activeViewFocused: false,
+      preferActiveView: false
+    }),
+    'shell'
+  );
+
+  // 5. External sign-in browser or child OAuth popup has OS focus: never steal focus during background loads
+  assert.equal(
+    resolveFocusTarget({
+      windowFocused: false,
+      activeViewVisible: true,
+      hasActiveView: true,
+      shellFocused: false,
+      activeViewFocused: false,
+      preferActiveView: false
+    }),
+    'none'
+  );
+
+  // 6. Shortcut matcher handles Ctrl+Tab, Ctrl+Shift+Tab (including Linux XKB ISO_Left_Tab), Alt shortcuts, and F11
+  assert.equal(
+    matchAppShortcut({ type: 'keyDown', control: true, shift: false, alt: false, meta: false, key: 'Tab', code: 'Tab' }),
+    'next-account'
+  );
+  assert.equal(
+    matchAppShortcut({ type: 'keyDown', control: true, shift: true, alt: false, meta: false, key: 'ISO_Left_Tab', code: 'Tab' }),
+    'previous-account'
+  );
+  assert.equal(
+    matchAppShortcut({ type: 'keyDown', control: false, shift: false, alt: true, meta: false, key: 'l', code: 'KeyL' }),
+    'limit-switch'
+  );
+  assert.equal(
+    matchAppShortcut({ type: 'keyDown', control: false, shift: false, alt: true, meta: false, key: '2', code: 'Digit2' }),
+    'provider-gpt'
+  );
+  assert.equal(
+    matchAppShortcut({ type: 'keyDown', control: false, shift: false, alt: false, meta: false, key: 'F11', code: 'F11' }),
+    'toggle-fullscreen'
+  );
+  assert.equal(
+    matchAppShortcut({ type: 'keyUp', control: true, shift: false, alt: false, meta: false, key: 'Tab', code: 'Tab' }),
+    null
+  );
+});
+
+test('UI contract: account search input preserves left icon padding above generic text input rule', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'styles.css'), 'utf8');
+
+  const searchRuleMatch = css.match(/\.search-wrap\s+input\[type="text"\]\s*\{([^}]*)\}/);
+  assert.ok(searchRuleMatch, 'Expected .search-wrap input[type="text"] rule so generic input[type="text"] cannot override it');
+
+  const paddingMatch = searchRuleMatch[1].match(/padding:\s*0\s+\d+px\s+0\s+(\d+)px/);
+  assert.ok(paddingMatch, 'Expected explicit 4-value padding on .search-wrap input[type="text"]');
+  assert.ok(Number(paddingMatch[1]) >= 30, `Expected left padding >= 30px to clear search icon, got ${paddingMatch[1]}px`);
+
+  assert.match(css, /#sidebar\.collapsed\s+\.search-wrap\b/, 'Expected collapsed sidebar to hide .search-wrap');
 });
