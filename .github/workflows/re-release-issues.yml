@@ -1,0 +1,271 @@
+name: Re-release Open Issues
+
+on:
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: "Issue number (or comma-separated numbers, e.g. 12,15) to clone"
+        required: false
+        type: string
+      label:
+        description: "Clone all open issues matching this label (e.g. good first issue)"
+        required: false
+        type: string
+      skip_assigned:
+        description: "Skip open issues that already have an assignee"
+        required: false
+        default: true
+        type: boolean
+      dry_run:
+        description: "Preview target issues in job summary without creating or closing issues"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: re-release-issues
+  cancel-in-progress: false
+
+permissions:
+  issues: write
+
+jobs:
+  re-release:
+    name: Clone open issues and close originals
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Re-release selected open issues
+        uses: actions/github-script@v7
+        env:
+          INPUT_ISSUE_NUMBER: ${{ inputs.issue_number }}
+          INPUT_LABEL: ${{ inputs.label }}
+          INPUT_SKIP_ASSIGNED: ${{ inputs.skip_assigned }}
+          INPUT_DRY_RUN: ${{ inputs.dry_run }}
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const rawNumbers = (process.env.INPUT_ISSUE_NUMBER || '').trim();
+            const rawLabel = (process.env.INPUT_LABEL || '').trim();
+            const skipAssigned = process.env.INPUT_SKIP_ASSIGNED === 'true';
+            const dryRun = process.env.INPUT_DRY_RUN === 'true';
+
+            if (!rawNumbers && !rawLabel) {
+              core.setFailed('Provide at least one filter: issue_number or label.');
+              return;
+            }
+
+            if (rawLabel.length > 100 || /[\r\n\0]/.test(rawLabel)) {
+              core.setFailed('Invalid label input.');
+              return;
+            }
+
+            const requestedNumbers = [];
+            if (rawNumbers) {
+              for (const token of rawNumbers.split(',')) {
+                const trimmed = token.trim();
+                if (!trimmed) continue;
+                if (!/^[1-9]\d{0,9}$/.test(trimmed)) {
+                  core.setFailed(`Invalid issue number: "${trimmed}". Expected positive integer(s).`);
+                  return;
+                }
+                const parsed = Number.parseInt(trimmed, 10);
+                if (!requestedNumbers.includes(parsed)) {
+                  requestedNumbers.push(parsed);
+                }
+              }
+            }
+
+            const targetsById = new Map();
+            const skipped = [];
+            const errors = [];
+
+            for (const issueNumber of requestedNumbers) {
+              try {
+                const { data: issue } = await github.rest.issues.get({
+                  owner,
+                  repo,
+                  issue_number: issueNumber
+                });
+
+                if (issue.pull_request) {
+                  skipped.push({ number: issueNumber, title: issue.title, reason: 'Pull request, not an issue' });
+                  continue;
+                }
+                if (issue.state !== 'open') {
+                  skipped.push({ number: issueNumber, title: issue.title, reason: `Already ${issue.state}` });
+                  continue;
+                }
+                targetsById.set(issue.number, issue);
+              } catch (err) {
+                errors.push({ number: issueNumber, message: `Failed to fetch issue: ${err.message}` });
+              }
+            }
+
+            if (rawLabel) {
+              try {
+                const labeledIssues = await github.paginate(github.rest.issues.listForRepo, {
+                  owner,
+                  repo,
+                  state: 'open',
+                  labels: rawLabel,
+                  sort: 'created',
+                  direction: 'asc',
+                  per_page: 100
+                });
+
+                for (const issue of labeledIssues) {
+                  if (issue.pull_request) continue;
+                  if (!targetsById.has(issue.number)) {
+                    targetsById.set(issue.number, issue);
+                  }
+                }
+              } catch (err) {
+                core.setFailed(`Failed to list issues for label "${rawLabel}": ${err.message}`);
+                return;
+              }
+            }
+
+            const FOOTER_MARKER = '<!-- re-released-from -->';
+            const stripPreviousFooter = (bodyText) => {
+              if (!bodyText) return '';
+              const markerIndex = bodyText.indexOf(FOOTER_MARKER);
+              return (markerIndex === -1 ? bodyText : bodyText.slice(0, markerIndex)).trimEnd();
+            };
+
+            const cloned = [];
+
+            for (const issue of targetsById.values()) {
+              const hasAssignee = Boolean(issue.assignee) || (Array.isArray(issue.assignees) && issue.assignees.length > 0);
+              if (skipAssigned && hasAssignee) {
+                skipped.push({ number: issue.number, title: issue.title, reason: 'Assigned to a contributor' });
+                continue;
+              }
+
+              const labels = (issue.labels || [])
+                .map((label) => (typeof label === 'string' ? label : label.name))
+                .filter(Boolean);
+
+              const assignees = (issue.assignees || [])
+                .map((user) => user.login)
+                .filter(Boolean);
+
+              const cleanBody = stripPreviousFooter(issue.body || '');
+              const footer = `${FOOTER_MARKER}\n<sub>Re-released from #${issue.number} to refresh visibility.</sub>`;
+              const nextBody = cleanBody ? `${cleanBody}\n\n${footer}` : footer;
+
+              if (dryRun) {
+                cloned.push({
+                  oldNumber: issue.number,
+                  newNumber: null,
+                  title: issue.title,
+                  labels
+                });
+                continue;
+              }
+
+              let createdIssue;
+              try {
+                const createPayload = {
+                  owner,
+                  repo,
+                  title: issue.title,
+                  body: nextBody,
+                  labels
+                };
+                if (assignees.length > 0) {
+                  createPayload.assignees = assignees;
+                }
+                if (issue.milestone && issue.milestone.number) {
+                  createPayload.milestone = issue.milestone.number;
+                }
+
+                const response = await github.rest.issues.create(createPayload);
+                createdIssue = response.data;
+              } catch (err) {
+                errors.push({ number: issue.number, message: `Clone creation failed: ${err.message}` });
+                continue;
+              }
+
+              try {
+                await github.rest.issues.createComment({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  body: `Re-released as #${createdIssue.number} to refresh issue visibility.`
+                });
+
+                await github.rest.issues.update({
+                  owner,
+                  repo,
+                  issue_number: issue.number,
+                  state: 'closed',
+                  state_reason: 'not_planned'
+                });
+              } catch (err) {
+                errors.push({
+                  number: issue.number,
+                  message: `Cloned to #${createdIssue.number}, but closing original failed: ${err.message}`
+                });
+              }
+
+              cloned.push({
+                oldNumber: issue.number,
+                newNumber: createdIssue.number,
+                title: issue.title,
+                labels
+              });
+              core.info(`Re-released #${issue.number} -> #${createdIssue.number}`);
+            }
+
+            core.summary.addHeading(dryRun ? 'Issue Re-release Preview (Dry Run)' : 'Issue Re-release Summary', 2);
+
+            if (cloned.length > 0) {
+              core.summary.addTable([
+                [
+                  { data: 'Original Issue', header: true },
+                  { data: dryRun ? 'Action' : 'New Issue', header: true },
+                  { data: 'Title', header: true },
+                  { data: 'Labels', header: true }
+                ],
+                ...cloned.map((item) => [
+                  `#${item.oldNumber}`,
+                  dryRun ? 'Would clone & close' : `#${item.newNumber}`,
+                  item.title,
+                  item.labels.join(', ') || '(none)'
+                ])
+              ]);
+            } else {
+              core.summary.addRaw('<p>No matching open issues were cloned.</p>\n');
+            }
+
+            if (skipped.length > 0) {
+              core.summary.addHeading('Skipped Issues', 3);
+              core.summary.addTable([
+                [
+                  { data: 'Issue', header: true },
+                  { data: 'Title', header: true },
+                  { data: 'Reason', header: true }
+                ],
+                ...skipped.map((item) => [`#${item.number}`, item.title, item.reason])
+              ]);
+            }
+
+            if (errors.length > 0) {
+              core.summary.addHeading('Errors', 3);
+              core.summary.addTable([
+                [
+                  { data: 'Issue', header: true },
+                  { data: 'Error', header: true }
+                ],
+                ...errors.map((item) => [`#${item.number}`, item.message])
+              ]);
+            }
+
+            await core.summary.write();
+
+            if (errors.length > 0) {
+              core.setFailed(`Encountered ${errors.length} error(s) while re-releasing issues.`);
+            }
+
