@@ -13,7 +13,7 @@
 [![Electron 33](https://img.shields.io/badge/Electron-33-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![Node.js 18+](https://img.shields.io/badge/Node.js-18+-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey)](https://github.com/Venomous-pie/ai-account-hub)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](#license)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
 **One desktop shell for all your AI accounts.** AI Account Hub isolates each account in its own Chromium partition, tracks rolling rate-limit windows passively, and rotates to your next fresh account with `Ctrl+Tab`.
 
@@ -205,4 +205,6 @@ Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for setup inst
 
 ## License
 
-Released under the [MIT License](https://opensource.org/licenses/MIT).
+Copyright (C) 2026 Claire Jem Dedicatoria and Jerald Huerte
+
+Licensed under the [GNU General Public License v3.0](LICENSE) (`GPL-3.0-only`).

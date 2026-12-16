@@ -5,6 +5,7 @@ This guide covers setup, conventions, testing, and submitting a pull request.
 ## Table of Contents
 
 - [Code of Conduct](#code-of-conduct)
+- [License](#license)
 - [Getting Started](#getting-started)
 - [Project Structure](#project-structure)
 - [Running Tests](#running-tests)
@@ -15,6 +16,10 @@ This guide covers setup, conventions, testing, and submitting a pull request.
 ## Code of Conduct
 
 Follow the [Code of Conduct](CODE_OF_CONDUCT.md) in all issues, pull requests, and discussions.
+
+## License
+
+AI Account Hub is licensed under [GPL-3.0-only](LICENSE). By submitting a pull request, you agree that your contribution is licensed under the same license.
 
 ## Getting Started
 
