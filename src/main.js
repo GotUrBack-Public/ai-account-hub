@@ -37,6 +37,11 @@ const {
 const {
   ContextEngine
 } = require('./context-engine');
+const {
+  isLayoutReadyForActiveView,
+  resolveFocusTarget,
+  matchAppShortcut
+} = require('./view-focus');
 
 const IS_TEST_SMOKE = process.argv.includes('--smoke-test');
 const CLI_DATA_DIR_ARG = process.argv.find((a) => a.startsWith('--data-dir='));
@@ -529,47 +534,30 @@ function ensurePartitionConfigured(account) {
 
 function attachShortcutHandler(webContents) {
   webContents.on('before-input-event', (event, input) => {
-    if (input.type !== 'keyDown') return;
+    const action = matchAppShortcut(input);
+    if (!action) return;
 
-    if (input.key === 'F11') {
-      event.preventDefault();
+    event.preventDefault();
+    if (action === 'toggle-fullscreen') {
       if (mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.setFullScreen(!mainWindow.isFullScreen());
       }
-      return;
-    }
-
-    // Ctrl+Tab: next account, Ctrl+Shift+Tab: previous account (like switching browser tabs)
-    if (input.control && !input.alt && !input.meta && input.key === 'Tab') {
-      event.preventDefault();
-      if (input.shift) {
-        switchToPreviousAccount();
-      } else {
-        performSmartSwitch({ markCurrentLimitHit: false });
-      }
-      return;
-    }
-
-    if (input.alt && !input.control && !input.meta) {
-      const k = input.key.toLowerCase();
-      if (k === 'l') {
-        event.preventDefault();
-        performSmartSwitch({ markCurrentLimitHit: true, reason: 'Marked via Alt+L shortcut' });
-      } else if (k === '1') {
-        event.preventDefault();
-        switchProviderAndShow('claude');
-      } else if (k === '2') {
-        event.preventDefault();
-        switchProviderAndShow('gpt');
-      } else if (k === '3') {
-        event.preventDefault();
-        switchProviderAndShow('gemini');
-      } else if (k === 'b') {
-        event.preventDefault();
-        const nextCollapsed = !store.state.preferences.sidebarCollapsed;
-        store.updatePreferences({ sidebarCollapsed: nextCollapsed });
-        broadcastSnapshot();
-      }
+    } else if (action === 'previous-account') {
+      switchToPreviousAccount();
+    } else if (action === 'next-account') {
+      performSmartSwitch({ markCurrentLimitHit: false });
+    } else if (action === 'limit-switch') {
+      performSmartSwitch({ markCurrentLimitHit: true, reason: 'Marked via Alt+L shortcut' });
+    } else if (action === 'provider-claude') {
+      switchProviderAndShow('claude');
+    } else if (action === 'provider-gpt') {
+      switchProviderAndShow('gpt');
+    } else if (action === 'provider-gemini') {
+      switchProviderAndShow('gemini');
+    } else if (action === 'toggle-sidebar') {
+      const nextCollapsed = !store.state.preferences.sidebarCollapsed;
+      store.updatePreferences({ sidebarCollapsed: nextCollapsed });
+      broadcastSnapshot();
     }
   });
 }
@@ -820,7 +808,16 @@ function getOrCreateView(providerId, account, initialUrl = null) {
     }
   });
 
+  view.webContents.on('did-navigate', () => {
+    ensureActiveSurfaceFocused();
+  });
+
+  view.webContents.on('dom-ready', () => {
+    ensureActiveSurfaceFocused();
+  });
+
   view.webContents.on('did-stop-loading', () => {
+    ensureActiveSurfaceFocused();
     sendAccountConfigToView(view.webContents, account, providerId);
     refreshAccountAuthStatus(account.id);
     if (activeViewKey === key) {
@@ -857,6 +854,7 @@ function getOrCreateView(providerId, account, initialUrl = null) {
 function destroyViewByKey(key) {
   const entry = viewPool.get(key);
   if (!entry) return;
+  const wasFocused = !entry.view.webContents.isDestroyed() && entry.view.webContents.isFocused();
   if (entry.popupState) {
     entry.popupState.openPopups.clear();
   }
@@ -870,6 +868,9 @@ function destroyViewByKey(key) {
       entry.view.webContents.close();
     }
   } catch (_) {}
+  if (wasFocused) {
+    ensureActiveSurfaceFocused();
+  }
 }
 
 function destroyAllViewsForAccount(accountId) {
@@ -880,11 +881,41 @@ function destroyAllViewsForAccount(accountId) {
   }
 }
 
+function ensureActiveSurfaceFocused({ preferActiveView = false } = {}) {
+  if (!mainWindow || mainWindow.isDestroyed() || IS_TEST_SMOKE) return;
+  const shellWc = mainWindow.webContents;
+  if (!shellWc || shellWc.isDestroyed()) return;
+
+  const activeEntry = activeViewKey && viewPool.has(activeViewKey) ? viewPool.get(activeViewKey) : null;
+  const activeWc = activeEntry && activeEntry.view && !activeEntry.view.webContents.isDestroyed()
+    ? activeEntry.view.webContents
+    : null;
+
+  const target = resolveFocusTarget({
+    windowFocused: mainWindow.isFocused(),
+    activeViewVisible: Boolean(activeEntry && isLayoutReadyForActiveView(layoutMetrics)),
+    hasActiveView: Boolean(activeWc),
+    shellFocused: shellWc.isFocused(),
+    activeViewFocused: Boolean(activeWc && activeWc.isFocused()),
+    preferActiveView
+  });
+
+  if (target === 'active-view' && activeWc) {
+    activeWc.focus();
+  } else if (target === 'shell') {
+    shellWc.focus();
+  }
+}
+
 function applyActiveViewBounds() {
   if (!activeViewKey || !viewPool.has(activeViewKey)) return;
   const { view } = viewPool.get(activeViewKey);
-  if (layoutMetrics.overlayOpen || layoutMetrics.width <= 10 || layoutMetrics.height <= 10) {
+  if (!isLayoutReadyForActiveView(layoutMetrics)) {
+    const wasViewFocused = !view.webContents.isDestroyed() && view.webContents.isFocused();
     view.setVisible(false);
+    if (wasViewFocused) {
+      ensureActiveSurfaceFocused();
+    }
     return;
   }
   view.setBounds({
@@ -904,6 +935,13 @@ function showActiveProviderAccount({ initialUrl = null } = {}) {
 
   const nextKey = `${providerId}::${account.id}`;
   const prevKey = activeViewKey;
+  const prevEntry = prevKey && viewPool.has(prevKey) ? viewPool.get(prevKey) : null;
+  const prevViewWasFocused = Boolean(
+    prevEntry &&
+    prevKey !== nextKey &&
+    !prevEntry.view.webContents.isDestroyed() &&
+    prevEntry.view.webContents.isFocused()
+  );
 
   const entry = getOrCreateView(providerId, account, initialUrl);
   activeViewKey = nextKey;
@@ -912,6 +950,10 @@ function showActiveProviderAccount({ initialUrl = null } = {}) {
   if (prevKey && prevKey !== nextKey && viewPool.has(prevKey)) {
     viewPool.get(prevKey).view.setVisible(false);
   }
+  ensureActiveSurfaceFocused({ preferActiveView: prevViewWasFocused });
+  setImmediate(() => {
+    ensureActiveSurfaceFocused();
+  });
 
   broadcast('hub:view-loading', {
     loading: entry.view.webContents.isLoading(),
@@ -1933,12 +1975,27 @@ function createMainWindow() {
     mainWindow.webContents.send('hub:window-state', { fullscreen });
   };
 
+  mainWindow.on('focus', () => {
+    setImmediate(() => {
+      ensureActiveSurfaceFocused();
+    });
+  });
   mainWindow.on('resize', () => {
     applyActiveViewBounds();
     sendWindowState();
   });
-  mainWindow.on('enter-full-screen', sendWindowState);
-  mainWindow.on('leave-full-screen', sendWindowState);
+  mainWindow.on('enter-full-screen', () => {
+    sendWindowState();
+    setImmediate(() => {
+      ensureActiveSurfaceFocused();
+    });
+  });
+  mainWindow.on('leave-full-screen', () => {
+    sendWindowState();
+    setImmediate(() => {
+      ensureActiveSurfaceFocused();
+    });
+  });
   mainWindow.webContents.on('did-finish-load', () => {
     lastSentFullscreen = null;
     sendWindowState();
