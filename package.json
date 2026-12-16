@@ -67,6 +67,9 @@
     "type": "git",
     "url": "https://github.com/Venomous-pie/ai-account-hub.git"
   },
-  "author": "Claire",
-  "license": "MIT"
+  "author": "Claire Jem Dedicatoria <Dedicatoria.work@gmail.com>",
+  "contributors": [
+    "Jerald Huerte <huertejerald@gmail.com>"
+  ],
+  "license": "GPL-3.0-only"
 }
