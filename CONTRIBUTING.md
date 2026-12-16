@@ -33,7 +33,7 @@ AI Account Hub is licensed under [GPL-3.0-only](LICENSE). By submitting a pull r
 ```bash
 git clone https://github.com/YOUR_USERNAME/ai-account-hub.git
 cd ai-account-hub
-git remote add upstream https://github.com/Venomous-pie/ai-account-hub.git
+git remote add upstream https://github.com/hubforge-labs/ai-account-hub.git
 ```
 
 New to Git or GitHub? Video walkthrough: [How to contribute on GitHub (YouTube)](https://youtu.be/WldXhauP024?si=9u5wErqvnz9ZZRAv).
@@ -144,13 +144,13 @@ git commit -m "update"
 ## Submitting a Pull Request
 
 1. Push your branch to your fork: `git push origin feat/your-feature`
-2. Open a Pull Request against `Venomous-pie/ai-account-hub:main`.
+2. Open a Pull Request against `hubforge-labs/ai-account-hub:main`.
 3. Fill in **Type**, **Changes**, and **Checklist** in the PR template, and add `Closes #<issue-number>` if it resolves an issue.
 4. Confirm CI passes on Ubuntu and Windows.
 5. Update `README.md` if you changed shortcuts, installation steps, or user-facing features.
 
 ## Good First Issues
 
-Browse [open issues](https://github.com/Venomous-pie/ai-account-hub/issues) tagged `good first issue`, `documentation`, or `help wanted`. Comment on an issue before starting so work is not duplicated.
+Browse [open issues](https://github.com/hubforge-labs/ai-account-hub/issues) tagged `good first issue`, `documentation`, or `help wanted`. Comment on an issue before starting so work is not duplicated.
 
-For questions, [report a bug](https://github.com/Venomous-pie/ai-account-hub/issues/new?template=bug_report.yml) or [request a feature](https://github.com/Venomous-pie/ai-account-hub/issues/new?template=feature_request.yml).
+For questions, [report a bug](https://github.com/hubforge-labs/ai-account-hub/issues/new?template=bug_report.yml) or [request a feature](https://github.com/hubforge-labs/ai-account-hub/issues/new?template=feature_request.yml).
