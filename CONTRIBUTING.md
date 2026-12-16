@@ -1,162 +1,151 @@
 # Contributing to AI Account Hub
 
-Welcome! Thank you for taking the time to help with this project.
+This guide covers setup, conventions, testing, and submitting a pull request.
 
-This project is **open to everyone**: first-time contributors, students, experienced developers, and people who want to help with docs, testing, or screenshots. Whether this is your 100th pull request or your very first one, you are welcome here.
+## Table of Contents
 
----
+- [Code of Conduct](#code-of-conduct)
+- [Getting Started](#getting-started)
+- [Project Structure](#project-structure)
+- [Running Tests](#running-tests)
+- [Making Changes](#making-changes)
+- [Submitting a Pull Request](#submitting-a-pull-request)
+- [Good First Issues](#good-first-issues)
 
-## New to Open Source?
+## Code of Conduct
 
-If you have never used Git or GitHub before, here is the basic flow:
+Follow the [Code of Conduct](CODE_OF_CONDUCT.md) in all issues, pull requests, and discussions.
 
-1. Click **Fork** at the top-right of [this repository](https://github.com/Venomous-pie/ai-account-hub) to make your own copy.
-2. Clone your fork to your computer with `git clone`.
-3. Create a new branch for your change (`git checkout -b my-fix`).
-4. Make your change, test it, and commit (`git commit -m "Fix ..."`).
-5. Push your branch (`git push origin my-fix`) and open a **Pull Request** on GitHub.
+## Getting Started
 
-If you prefer to watch instead of read:
-- **Video Walkthrough:** [How to contribute on GitHub (YouTube)](https://youtu.be/WldXhauP024?si=9u5wErqvnz9ZZRAv)
+### Prerequisites
 
----
+- Node.js 18+
+- Git 2.x+
 
-## Quick Contribution Steps
-
-1. **Pick or open an issue:** Check the [open issues](https://github.com/Venomous-pie/ai-account-hub/issues) and leave a comment on the one you want to work on so two people do not do the same task.
-2. **Fork and clone:** Fork the repo and clone your copy locally.
-3. **Create a branch:** Make a short, clear branch name (for example, `fix-tray-icon` or `docs-add-screenshots`).
-4. **Make your change:** Keep each pull request focused on one fix, feature, or doc update.
-5. **Run the checks:** Make sure `npm test` passes before you push.
-6. **Open a Pull Request:** Push your branch and open a PR using the template.
-
----
-
-## 1. Project Layout
-
-Here is where the main files live so you can find what you need quickly:
-
-```text
-ai-account-hub/
-├── ai-hub                    # Linux launcher script and .desktop installer
-├── package.json              # Scripts, dependencies, and electron-builder config
-├── icon.png                  # App icon
-├── src/
-│   ├── main.js               # Electron main window, view pool, IPC, request hooks
-│   ├── store.js              # Account list, rolling-window counts, cooldown rotation
-│   ├── context-engine.js     # Cross-AI shared context and project state
-│   ├── browser-auth.js       # External browser OAuth sign-in helper
-│   ├── browsers.js           # Browser discovery helpers
-│   ├── linux-browsers.js     # Linux browser path and profile helpers
-│   ├── chromium-cookies.js   # Chromium cookie sync helpers
-│   ├── firefox-importer.js   # Firefox profiles.ini reader and WAL SQLite cookie sync
-│   ├── preload-shell.js      # Safe IPC bridge for the app shell
-│   ├── preload-ai.js         # Preload script inside Claude, ChatGPT, and Gemini views
-│   └── ui/
-│       ├── index.html        # App layout and modals
-│       ├── styles.css        # App styles
-│       └── renderer.js       # UI rendering and button handlers
-└── test/
-    └── store.test.js         # Unit and contract tests (node:test)
-```
-
----
-
-## 2. How to Run the App Locally
-
-### What you need
-
-- **Node.js** v18 or newer ([nodejs.org](https://nodejs.org/))
-- **Git**
-
-### Setup
+### Fork and Clone
 
 ```bash
 git clone https://github.com/YOUR_USERNAME/ai-account-hub.git
 cd ai-account-hub
+git remote add upstream https://github.com/Venomous-pie/ai-account-hub.git
+```
+
+New to Git or GitHub? Video walkthrough: [How to contribute on GitHub (YouTube)](https://youtu.be/WldXhauP024?si=9u5wErqvnz9ZZRAv).
+
+### Run Locally
+
+```bash
 npm install
 npm start
 ```
 
-### Common issues when starting
-
-- **Running inside VS Code or another Electron IDE terminal (Windows):** If `npm start` fails with `Cannot read properties of undefined (reading 'setPath')`, clear `ELECTRON_RUN_AS_NODE` first:
+If `npm start` fails inside an Electron-based IDE terminal (such as VS Code) with `Cannot read properties of undefined (reading 'setPath')`, clear `ELECTRON_RUN_AS_NODE` first:
 
 ```powershell
 Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 npm start
 ```
 
-- **Linux launcher:** You can also run `./ai-hub` directly on Linux.
+On Linux, you can also run `./ai-hub`.
 
----
+## Project Structure
 
-## 3. Rules for Editing Code and Tests
+```text
+ai-account-hub/
+├── ai-hub                    # Linux launcher script and .desktop installer
+├── package.json              # Scripts, dependencies, and electron-builder config
+├── icon.png                  # Application icon
+├── src/
+│   ├── main.js               # Electron main window, view pool, IPC, request hooks
+│   ├── store.js              # Account list, rolling-window counts, cooldown rotation
+│   ├── context-engine.js     # Cross-AI shared context, projects, tool-call recovery
+│   ├── browser-auth.js       # External browser OAuth sign-in lifecycle
+│   ├── browsers.js           # Cross-platform browser discovery
+│   ├── linux-browsers.js     # Linux native, Snap, and Flatpak browser helpers
+│   ├── chromium-cookies.js   # Chromium cookie decryption and sync
+│   ├── firefox-importer.js   # Firefox profiles.ini parser and WAL SQLite cookie sync
+│   ├── preload-shell.js      # Context-isolated IPC bridge for the shell UI
+│   ├── preload-ai.js         # Preload observer inside Claude, ChatGPT, and Gemini views
+│   └── ui/
+│       ├── index.html        # App layout and modals
+│       ├── styles.css        # UI styles
+│       └── renderer.js       # State rendering and UI handlers
+└── test/
+    └── store.test.js         # Unit and UI contract tests (node:test)
+```
 
-> **Tests and UI ID checks run automatically on every Pull Request.** The CI workflow checks both Ubuntu and Windows.
+Key rules:
+- Keep IPC and window management in `src/main.js`, state and rotation logic in `src/store.js`, and shared context logic in `src/context-engine.js`.
+- Every `document.getElementById('...')` in `src/ui/renderer.js` must match an `id="..."` in `src/ui/index.html`.
+- Keep file paths, process checks, and browser lookup cross-platform (Windows, Linux, and macOS).
 
-1. **Keep `index.html` and `renderer.js` IDs in sync:** Every `document.getElementById('...')` call in `src/ui/renderer.js` must match an `id="..."` in `src/ui/index.html`. The test suite checks this automatically.
-2. **Keep code cross-platform:** Do not hardcode Linux-only paths like `/usr/bin/...` or `~/.config/...` without handling Windows (`win32`) and macOS (`darwin`).
-3. **Add or update tests when changing logic:** Put tests in `test/store.test.js` using Node's built-in `node:test` and `node:assert/strict`.
-
----
-
-## 4. How to Run Checks Before Submitting
-
-Run these commands from the project root before opening a Pull Request:
-
-1. **Run unit tests:**
+## Running Tests
 
 ```bash
+# Run unit and UI contract tests
 npm test
-```
 
-2. **Check JavaScript syntax:**
-
-```bash
+# Check JavaScript syntax across src/ and src/ui/
 node -e "const fs=require('fs'),cp=require('child_process');for(const dir of['src','src/ui']){for(const f of fs.readdirSync(dir).filter(x=>x.endsWith('.js'))){cp.execFileSync(process.execPath,['--check',dir+'/'+f],{stdio:'inherit'})}}"
+
+# Build installers (only when changing packaging or icons)
+npm run dist:win
+npm run dist:linux
+npm run dist:mac
 ```
 
-3. **Build an installer (optional, if you changed packaging or icons):**
+Tests use `node:test` and `node:assert/strict`. CI runs on Ubuntu and Windows.
+
+### Writing Tests
+
+- Add tests in `test/store.test.js` (or new `*.test.js` files under `test/`).
+- Use `fs.mkdtempSync(path.join(os.tmpdir(), ...))` for temporary filesystem tests and remove temp folders afterward.
+- Cover both normal behavior and failure/edge cases.
+
+## Making Changes
+
+### Branch Naming
+
+```text
+feat/short-description
+fix/short-description
+docs/short-description
+chore/short-description
+```
+
+### Commit Messages
+
+Use Conventional Commits in plain English:
 
 ```bash
-npm run dist:win     # Windows installer and portable .exe in dist/
-npm run dist:linux   # Linux AppImage and tar.gz in dist/
-npm run dist:mac     # macOS dmg in dist/
+# Good
+git commit -m "fix: resolve Firefox profile path on Windows"
+git commit -m "feat: add Ctrl+Shift+Tab previous account shortcut"
+git commit -m "docs: add troubleshooting guide to README"
+
+# Avoid
+git commit -m "fix stuff"
+git commit -m "update"
 ```
 
-4. **Do not worry about making everything perfect on the first try.** Working code or helpful docs are welcome, and we can clean up details together during review.
+### Code Style & Error Handling
 
----
+- Match surrounding formatting (`'use strict';`, 2-space indent, single quotes).
+- Keep functions small and single-purpose; comment non-obvious reasons, not what the code does.
+- Handle errors in async functions and IPC handlers; only ignore expected non-fatal errors deliberately.
+- Never kill external browser processes that were already running before sign-in started.
 
-## 5. What a Good Pull Request Title Looks Like
+## Submitting a Pull Request
 
-Keep your PR title short and clear so reviewers know what changed right away.
+1. Push your branch to your fork: `git push origin feat/your-feature`
+2. Open a Pull Request against `Venomous-pie/ai-account-hub:main`.
+3. Fill in **Type**, **Changes**, and **Checklist** in the PR template, and add `Closes #<issue-number>` if it resolves an issue.
+4. Confirm CI passes on Ubuntu and Windows.
+5. Update `README.md` if you changed shortcuts, installation steps, or user-facing features.
 
-### Good PR Title Examples
+## Good First Issues
 
-- `Fix Windows Firefox profile path lookup`
-- `Add unit test for cooldown reset parser`
-- `Docs: Add screenshots to README`
-- `Fix typo in CONTRIBUTING.md`
+Browse [open issues](https://github.com/Venomous-pie/ai-account-hub/issues) tagged `good first issue`, `documentation`, or `help wanted`. Comment on an issue before starting so work is not duplicated.
 
-### Less Helpful PR Titles (Try to Avoid)
-
-- `Update file`
-- `My first PR`
-- `Fixed bug`
-
-**Tip:** Write `Closes #<issue-number>` (for example, `Closes #12`) in your PR description so GitHub links and closes the issue when your PR is merged.
-
----
-
-## 6. Where to Ask for Help
-
-Stuck on a git command, unsure which file to edit, or confused by a test failure? **Please ask!**
-
-- **On an Issue:** Leave a comment directly on the issue you are working on.
-- **On a Pull Request:** Comment on your open PR if you get stuck.
-- **General Questions:** Open a new [Issue](https://github.com/Venomous-pie/ai-account-hub/issues), [Report a bug](https://github.com/Venomous-pie/ai-account-hub/issues/new?template=bug_report.yml), or [Request a feature](https://github.com/Venomous-pie/ai-account-hub/issues/new?template=feature_request.yml).
-
-Basic questions are always fine. Everyone starts somewhere, and we are happy to help you through your first contribution.
-
+For questions, [report a bug](https://github.com/Venomous-pie/ai-account-hub/issues/new?template=bug_report.yml) or [request a feature](https://github.com/Venomous-pie/ai-account-hub/issues/new?template=feature_request.yml).

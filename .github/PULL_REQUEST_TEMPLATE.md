@@ -1,17 +1,34 @@
-## Summary
+<!-- If you are unsure how to fill this out, see CONTRIBUTING.md: https://github.com/Venomous-pie/ai-account-hub/blob/main/CONTRIBUTING.md -->
+<!-- Note: These hidden comments guide you while typing. GitHub hides them automatically when you submit. -->
 
-Describe what this pull request changes in plain words.
+## Type
 
-## Related issue
+<!-- Put an 'x' inside the brackets: [x] -->
 
-Closes #
+- [ ] Bug fix
+- [ ] New feature
+- [ ] Documentation
+- [ ] Refactor / internal
+
+## Changes
+
+<!-- One bullet per change. Say what changed and what effect it has.
+     Examples:
+     - `src/firefox-importer.js`: added Windows `parent.lock` detection for running Firefox profiles.
+     - `CONTRIBUTING.md`: added branch naming and Conventional Commit guidelines.
+     - `ci.yml`: added Windows test runner alongside Ubuntu.
+-->
+
+-
+
+Closes # <!-- Remove if this PR does not address an open issue -->
 
 ## Checklist
 
-See [CONTRIBUTING.md](../CONTRIBUTING.md) for setup and check commands.
+<!-- Put an 'x' inside the brackets: [x] -->
 
-- [ ] I ran `npm test` locally and all tests pass.
-- [ ] I checked JavaScript syntax (`node --check`) on files I edited.
-- [ ] If I changed `src/ui/index.html` or `src/ui/renderer.js`, all element IDs match.
-- [ ] This pull request focuses on one change (one fix, feature, or doc update).
-
+- [ ] Tested locally (`npm test` and `node --check`) and changes work as expected
+- [ ] `README.md` updated (if a shortcut, install step, or user-facing feature changed)
+- [ ] `src/ui/index.html` and `src/ui/renderer.js` element IDs match (if UI changed)
+- [ ] Tests added or updated (if applicable)
+- [ ] No existing features are broken (if they are, describe the impact above)

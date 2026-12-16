@@ -52,16 +52,12 @@ Grab the latest prebuilt binary from [GitHub Releases](https://github.com/Venomo
 
 ## Features
 
-- **Isolated accounts with shared Google SSO.** Each slot runs in its own Chromium partition (`persist:acct_<id>`). Sign into Google once per slot to authenticate Gemini and unlock one-click Google OAuth on Claude and ChatGPT without cross-account leakage.
-- **Zero-delay provider switching.** Keep Claude, ChatGPT, and Gemini open in a fullscreen-first shell with per-provider active account memory or optional synchronized switching.
-- **Smart cooldown rotation.** Tracks outgoing completions, HTTP `429` responses, and in-page limit banners against each provider's window (`5h` Claude, `5h` ChatGPT, `24h` Gemini), rotating to the next available account on `Ctrl+Tab` and going back with `Ctrl+Shift+Tab`.
-- **Cross-account & cross-AI shared context.** Captures prompts, responses, canonical code artifacts, tool-call scripts (including mid-stream Python/JS scripts interrupted by a rate limit), and uploaded files across Claude, ChatGPT, and Gemini so you can rotate accounts or switch providers and continue prompting without losing state.
-- **Projects & token-pruned handoffs.** Organize persistent workspaces in the **Projects** tab (or track a single active session with unsaved-data warnings before starting a new chat). On switch, a just-in-time Smart Context Compiler injects only relevance-scored files and revision deltas rather than dumping raw transcripts.
-- **External browser OAuth & session sync.** Intercepts embedded Google sign-ins before Chromium blocks them, completes login in your installed browser (Chrome, Edge, Brave, Vivaldi, Chromium, or Firefox), and syncs cookies back into Electron.
-- **Fast account onboarding.**
-  - **Email or Google sign-in**: Sign in directly with email inside the app or open your web browser for Google SSO, with automatic signed-in email detection.
-  - **Bulk Provisioning**: Imports `email@domain.com`, `Label <email@domain.com>`, or numbered lists with deduplication and a guided sign-in queue.
-  - **Firefox Profile Import**: Imports already-signed-in sessions and Multi-Account Containers (`containers.json`) from Firefox profiles on Windows, Linux (native, Snap, Flatpak), and macOS.
+- **Isolated accounts with Google SSO:** Each slot uses its own Chromium partition (`persist:acct_<id>`). Sign in to Google once per slot for Gemini and Google OAuth on Claude and ChatGPT.
+- **Warm view switching:** Keeps up to 8 `(provider, account)` views loaded in memory so switching accounts does not reload active chats.
+- **Cooldown rotation:** Tracks completion requests, HTTP `429` responses, and limit banners (`5h` Claude, `5h` ChatGPT, `24h` Gemini). Press `Ctrl+Tab` for the next available account, `Ctrl+Shift+Tab` for the previous one, or `Alt+L` to rest the current account and rotate.
+- **Shared context & Projects:** Saves prompts, replies, code artifacts, uploaded files, and interrupted tool-call scripts across Claude, ChatGPT, and Gemini. Organize workspaces in the **Projects** tab and inject relevance-scored file deltas when switching.
+- **External browser sign-in & import:** Completes Google OAuth in your installed browser (Chrome, Edge, Brave, Vivaldi, Chromium, or Firefox), imports cookies back into Electron, and supports importing Firefox profiles and Multi-Account Containers (`containers.json`).
+- **Bulk onboarding:** Paste email lists (`email@domain.com`, `Label <email@domain.com>`) with deduplication, automatic login email pre-fill, and a guided sign-in queue.
 
 ---
 
@@ -72,37 +68,33 @@ flowchart LR
   subgraph Shell["Electron Main & Shell UI"]
     UI["Renderer UI (index.html / renderer.js)"]
     Store["AccountStore (state.json)"]
-    Pool["LRU WebContentsView Pool (Max 8 Warm Views)"]
-    Net["webRequest Telemetry & OAuth Interceptor"]
+    Ctx["ContextEngine (Projects & Deltas)"]
+    Pool["LRU WebContentsView Pool (Max 8 Views)"]
+    Net["webRequest Telemetry & OAuth Hook"]
   end
 
-  subgraph Partitions["Isolated Chromium Partitions"]
-    P1["persist:acct_1 (Claude / ChatGPT / Gemini)"]
-    P2["persist:acct_N (Claude / ChatGPT / Gemini)"]
+  subgraph Partitions["Isolated Partitions"]
+    P1["persist:acct_1"]
+    P2["persist:acct_N"]
   end
 
-  subgraph FirefoxBridge["Firefox Auth & Importer Bridge"]
-    FF["Managed or User Firefox Profile"]
-    SQLite["cookies.sqlite + webappsstore.sqlite (-wal / -shm)"]
+  subgraph BrowserAuth["External Browser Auth & Cookie Sync"]
+    BR["Chrome / Edge / Brave / Vivaldi / Firefox"]
+    DB["Browser SQLite Cookies (-wal / -shm)"]
   end
 
-  UI <-->|"Context-Isolated IPC"| Store
+  UI <-->|"IPC"| Store
+  UI <-->|"IPC"| Ctx
   Store --> Pool
   Pool --> P1
   Pool --> P2
-  Net -->|"POST 2xx / HTTP 429"| Store
+  Net -->|"2xx / 429"| Store
   P1 & P2 -->|"DOM Usage & Reset Parser"| Store
-  Net -->|"Intercept accounts.google.com"| FF
-  FF --> SQLite
-  SQLite -->|"Live Snapshot & Cookie Normalization"| P1 & P2
+  P1 & P2 -->|"Artifacts & Tool Calls"| Ctx
+  Net -->|"accounts.google.com"| BR
+  BR --> DB
+  DB -->|"Cookie Sync"| P1 & P2
 ```
-
-- **LRU `WebContentsView` Pool**: Keeps up to 8 `(provider, account)` views warm in memory for instant switching without tearing down DOM or active streams, evicting older views cleanly while preserving partition storage.
-- **Non-Locking SQLite WAL Sync**: Copies `cookies.sqlite` and `webappsstore.sqlite` along with `-wal` and `-shm` sidecars into a temp directory before reading, normalizing expiry units, Mozilla `SameSite` flags, and `__Host-`/`__Secure-` rules while stripping Cloudflare bot tokens (`cf_clearance`, `__cf_bm`).
-- **Dual-Layer Telemetry**: Pairs debounced `session.webRequest.onCompleted` listeners with a preload DOM observer (`preload-ai.js`) that parses both relative durations and wall-clock reset times.
-- **Three-Tier Rotation**: `findNextAvailableAccount` checks `fresh` accounts (zero usage in the active window, round-robin), falls back to `least_used` (lowest count and oldest `lastUsedAt`), and surfaces the earliest reset timestamp under `all_cooldown`.
-- **Smart Context Compiler & Interrupted Tool-Call Recovery**: Deduplicates generated files to their latest canonical revision, strips superseded code blocks from historical turns, recovers truncated mid-limit `tool_use` scripts, and compiles per-view revision deltas just-in-time on prompt submission.
-- **SPA-Safe Login Pre-Fill**: Sets email fields through `HTMLInputElement.prototype.value` and dispatches synthetic `input`/`change` events so React and SPA forms pick up pre-filled values.
 
 ---
 
