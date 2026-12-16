@@ -1,4 +1,4 @@
-<!-- If you are unsure how to fill this out, see CONTRIBUTING.md: https://github.com/Venomous-pie/ai-account-hub/blob/main/CONTRIBUTING.md -->
+<!-- If you are unsure how to fill this out, see CONTRIBUTING.md: https://github.com/hubforge-labs/ai-account-hub/blob/main/CONTRIBUTING.md -->
 <!-- Note: These hidden comments guide you while typing. GitHub hides them automatically when you submit. -->
 
 ## Type

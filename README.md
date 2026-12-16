@@ -8,19 +8,19 @@
 
 ### Stop juggling browser profiles for Claude, ChatGPT, and Gemini. Switch accounts in one keystroke.
 
-[![CI](https://github.com/Venomous-pie/ai-account-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/Venomous-pie/ai-account-hub/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/Venomous-pie/ai-account-hub?color=blue&label=Release)](https://github.com/Venomous-pie/ai-account-hub/releases/latest)
+[![CI](https://github.com/hubforge-labs/ai-account-hub/actions/workflows/ci.yml/badge.svg)](https://github.com/hubforge-labs/ai-account-hub/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/hubforge-labs/ai-account-hub?color=blue&label=Release)](https://github.com/hubforge-labs/ai-account-hub/releases/latest)
 [![Electron 33](https://img.shields.io/badge/Electron-33-47848F?logo=electron&logoColor=white)](https://www.electronjs.org/)
 [![Node.js 18+](https://img.shields.io/badge/Node.js-18+-339933?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
-[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey)](https://github.com/Venomous-pie/ai-account-hub)
+[![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey)](https://github.com/hubforge-labs/ai-account-hub)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 
 **One desktop shell for all your AI accounts.** AI Account Hub isolates each account in its own Chromium partition, tracks rolling rate-limit windows passively, and rotates to your next fresh account with `Ctrl+Tab`.
 
-[Download](https://github.com/Venomous-pie/ai-account-hub/releases/latest) · [Report Bug](https://github.com/Venomous-pie/ai-account-hub/issues/new?template=bug_report.yml) · [Request Feature](https://github.com/Venomous-pie/ai-account-hub/issues/new?template=feature_request.yml)
+[Download](https://github.com/hubforge-labs/ai-account-hub/releases/latest) · [Report Bug](https://github.com/hubforge-labs/ai-account-hub/issues/new?template=bug_report.yml) · [Request Feature](https://github.com/hubforge-labs/ai-account-hub/issues/new?template=feature_request.yml)
 
-<a href="https://github.com/Venomous-pie/ai-account-hub/stargazers">
-  <img src="https://img.shields.io/github/stars/Venomous-pie/ai-account-hub?style=for-the-badge&logo=github&color=E3B341&label=Star%20Repo" alt="Star on GitHub" />
+<a href="https://github.com/hubforge-labs/ai-account-hub/stargazers">
+  <img src="https://img.shields.io/github/stars/hubforge-labs/ai-account-hub?style=for-the-badge&logo=github&color=E3B341&label=Star%20Repo" alt="Star on GitHub" />
 </a>
 
 </div>
@@ -41,7 +41,7 @@
 
 ## Download
 
-Grab the latest prebuilt binary from [GitHub Releases](https://github.com/Venomous-pie/ai-account-hub/releases/latest) (all release assets are verified in `SHA256SUMS.txt`):
+Grab the latest prebuilt binary from [GitHub Releases](https://github.com/hubforge-labs/ai-account-hub/releases/latest) (all release assets are verified in `SHA256SUMS.txt`):
 
 | Platform | Package | Notes |
 | :--- | :--- | :--- |
@@ -137,7 +137,7 @@ cd <extracted-dir>
 #### Windows
 
 ```powershell
-git clone https://github.com/Venomous-pie/ai-account-hub.git
+git clone https://github.com/hubforge-labs/ai-account-hub.git
 cd ai-account-hub
 npm install
 npm start
@@ -146,7 +146,7 @@ npm start
 #### Linux
 
 ```bash
-git clone https://github.com/Venomous-pie/ai-account-hub.git
+git clone https://github.com/hubforge-labs/ai-account-hub.git
 cd ai-account-hub
 npm install
 ./ai-hub   # or: npm start
