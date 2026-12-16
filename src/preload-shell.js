@@ -23,6 +23,9 @@ contextBridge.exposeInMainWorld('aiHub', {
   openGoogleSignIn: (accountId, options = {}) => ipcRenderer.invoke('hub:open-google-signin', { accountId, ...options }),
   finishBrowserSignIn: () => ipcRenderer.invoke('hub:finish-browser-signin'),
   getBrowserAuthStatus: () => ipcRenderer.invoke('hub:get-browser-auth-status'),
+  listBrowsers: () => ipcRenderer.invoke('hub:list-browsers'),
+  openLoginPage: (accountId) => ipcRenderer.invoke('hub:open-login-page', { accountId }),
+  newChat: () => ipcRenderer.invoke('hub:new-chat'),
 
   updatePreferences: (patch) => ipcRenderer.invoke('hub:update-preferences', patch),
   updateProviderSettings: (providerId, patch) => ipcRenderer.invoke('hub:update-provider-settings', { providerId, patch }),
@@ -62,6 +65,11 @@ contextBridge.exposeInMainWorld('aiHub', {
     function snapshotOrData(d) { return d; }
     ipcRenderer.on('hub:auth-changed', listener);
     return () => ipcRenderer.removeListener('hub:auth-changed', listener);
+  },
+  onWindowState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('hub:window-state', listener);
+    return () => ipcRenderer.removeListener('hub:window-state', listener);
   },
   onBrowserAuthState: (callback) => {
     const listener = (_event, status) => callback(status);

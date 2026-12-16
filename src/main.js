@@ -14,8 +14,13 @@ const path = require('path');
 const {
   PROVIDERS,
   PROVIDER_IDS,
-  AccountStore
+  AccountStore,
+  isSignedIn
 } = require('./store');
+const {
+  detectInstalledBrowsers,
+  resolveSignInBrowser
+} = require('./browsers');
 const {
   listFirefoxProfiles,
   importCookiesIntoElectronSession,
@@ -215,6 +220,7 @@ async function refreshAccountAuthStatus(accountId) {
 
     if (changed) {
       store.updateAccount(accountId, { authStatus: next });
+      store.clearCooldownsForSignedOutAccounts();
       broadcast('hub:auth-changed', {
         accountId,
         previous: prev,
@@ -229,26 +235,29 @@ async function refreshAccountAuthStatus(accountId) {
   }
 }
 
-async function startBrowserSignIn({ accountId, targetProvider = null, mode = 'all', customFirefoxProfile = undefined }) {
+async function startBrowserSignIn({ accountId, targetProvider = null, mode = 'all', customFirefoxProfile = undefined, browserId = null }) {
   const pid = targetProvider || store.getActiveProvider();
   const acct = store.getAccountById(accountId) || store.getActiveAccount(pid);
   if (!acct || !browserAuth) return null;
 
-  // Check if user has Firefox profiles so they can choose which profile to use
-  if (customFirefoxProfile === undefined && !acct.firefoxProfile) {
-    lastFirefoxProfilesCache = await listFirefoxProfiles();
-    if (lastFirefoxProfilesCache.length > 0) {
-      broadcast('hub:prompt-firefox-profile', {
-        accountId: acct.id,
-        accountLabel: acct.label,
-        targetProvider: pid,
-        mode
-      });
-      return null;
+  const savedPref = store.state.preferences.signInBrowser || 'auto';
+  const choice = resolveSignInBrowser(browserId || savedPref);
+  const browser = choice.browser;
+  if (!browser) {
+    sendToast('Google sign-in needs a web browser like Chrome, Edge or Firefox, and none was found. You can still sign in to Claude and ChatGPT with your email.', 'warning');
+    return null;
+  }
+  if (choice.preferredMissing) {
+    // The saved browser was uninstalled: stop asking for it and use one that exists
+    if (!browserId || browserId === savedPref) {
+      store.updatePreferences({ signInBrowser: 'auto' });
     }
+    sendToast(`${choice.preferredName || 'The browser you picked'} isn't on this computer anymore, so ${browser.name} is used instead.`, 'info');
   }
 
-  const chosenProfile = customFirefoxProfile === undefined ? acct.firefoxProfile : customFirefoxProfile;
+  const chosenProfile = browser.engine === 'firefox'
+    ? (customFirefoxProfile === undefined ? acct.firefoxProfile : customFirefoxProfile)
+    : null;
 
   // Exit fullscreen temporarily so the Firefox window opens visibly above the hub
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -266,17 +275,30 @@ async function startBrowserSignIn({ accountId, targetProvider = null, mode = 'al
       account: acct,
       targetProvider: pid,
       mode,
-      customFirefoxProfile: chosenProfile
+      customFirefoxProfile: chosenProfile,
+      browser
     });
-    const profLabel = chosenProfile && chosenProfile.name ? `Firefox (${chosenProfile.name})` : 'isolated Firefox window';
-    const modeDesc = mode === 'all'
-      ? `Opened ${profLabel}. Sessions sync automatically.`
-      : `Completing ${PROVIDERS[pid].name} sign-in in ${profLabel}`;
-    sendToast(modeDesc, 'info');
+    sendToast(browser.engine === 'chromium'
+      ? `${browser.name} opened. Sign in there, then close that window.`
+      : `${browser.name} opened. Sign in there, and you'll be signed in here too.`, 'info');
     return status;
   } catch (err) {
-    sendToast(`Could not launch Firefox sign-in: ${err.message}`, 'warning');
+    console.warn('Sign-in browser failed to start:', err);
+    if (err && err.code === 'BROWSER_MISSING') {
+      detectInstalledBrowsers({ force: true });
+      sendToast(`${err.message} Pick another browser in Settings and try again.`, 'warning');
+    } else {
+      sendToast(`${browser.name} couldn't be opened. Close it if it's stuck, or pick another browser in Settings.`, 'warning');
+    }
+    restoreFullscreenIfNeeded();
     return null;
+  }
+}
+
+function restoreFullscreenIfNeeded() {
+  if (restoreFullscreenAfterAuth && mainWindow && !mainWindow.isDestroyed() && !(browserAuth && browserAuth.isRunning())) {
+    restoreFullscreenAfterAuth = false;
+    mainWindow.setFullScreen(true);
   }
 }
 
@@ -340,6 +362,17 @@ function attachShortcutHandler(webContents) {
       return;
     }
 
+    // Ctrl+Tab: next account, Ctrl+Shift+Tab: previous account (like switching browser tabs)
+    if (input.control && !input.alt && !input.meta && input.key === 'Tab') {
+      event.preventDefault();
+      if (input.shift) {
+        switchToPreviousAccount();
+      } else {
+        performSmartSwitch({ markCurrentLimitHit: false });
+      }
+      return;
+    }
+
     if (input.alt && !input.control && !input.meta) {
       const k = input.key.toLowerCase();
       if (k === 'n') {
@@ -377,6 +410,55 @@ function sendAccountConfigToView(webContents, account, providerId = null) {
   if (providerId) {
     syncViewContextMeta(webContents, providerId, account.id);
   }
+}
+
+/** Show a plain "can't open" message instead of an empty page when a site fails to load */
+function attachLoadFailurePage(webContents, providerId) {
+  const SLOW_LOAD_LIMIT_MS = 25000;
+  let timer = null;
+  const clear = () => {
+    clearTimeout(timer);
+    timer = null;
+  };
+  const show = (url) => {
+    clear();
+    if (webContents.isDestroyed() || !/^https?:/i.test(url || '')) return;
+    const name = PROVIDERS[providerId].name;
+    const href = url.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+    const html = `<!DOCTYPE html><meta charset="utf-8"><title>Can't open ${name}</title>
+<style>
+body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#16171a;color:#e7e7ea;font:15px/1.6 system-ui,sans-serif;text-align:center}
+div{max-width:420px;padding:24px}
+h1{font-size:20px;margin:0 0 10px}
+p{color:#a1a1aa;margin:0 0 22px}
+a{display:inline-block;padding:9px 20px;border-radius:8px;background:#3b82f6;color:#fff;font-weight:600;text-decoration:none}
+</style>
+<div><h1>Can't open ${name} right now</h1>
+<p>The website didn't answer. Check your internet, or try another Wi-Fi, mobile data or a VPN.</p>
+<a href="${href}">Try again</a></div>`;
+    webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
+  };
+
+  webContents.on('did-start-navigation', (details, legacyUrl, legacyInPlace, legacyMainFrame) => {
+    const url = details.url || legacyUrl;
+    const isMainFrame = details.isMainFrame ?? legacyMainFrame;
+    const isSameDocument = details.isSameDocument ?? legacyInPlace;
+    if (!isMainFrame || isSameDocument) return;
+    clear();
+    if (!/^https?:/i.test(url)) return;
+    timer = setTimeout(() => {
+      if (webContents.isDestroyed()) return;
+      webContents.stop();
+      show(url);
+    }, SLOW_LOAD_LIMIT_MS);
+  });
+  webContents.on('did-navigate', clear);
+  webContents.on('destroyed', clear);
+  webContents.on('did-fail-load', (_e, errorCode, _desc, validatedURL, isMainFrame) => {
+    // -3 = the load was cancelled (a redirect or a newer click), not a real failure
+    if (!isMainFrame || errorCode === -3) return;
+    show(validatedURL);
+  });
 }
 
 function getOrCreateView(providerId, account, initialUrl = null) {
@@ -423,8 +505,13 @@ function getOrCreateView(providerId, account, initialUrl = null) {
     }
   });
 
+  // Dark background so a page that is still loading never flashes white
+  try {
+    view.setBackgroundColor('#16171a');
+  } catch (_) {}
   view.webContents.setUserAgent(cleanUserAgent);
   attachShortcutHandler(view.webContents);
+  attachLoadFailurePage(view.webContents, providerId);
 
   // Intercept main-frame navigations/redirects to accounts.google.com and hand off to Firefox
   const interceptGoogleAuth = (event, url) => {
@@ -592,18 +679,45 @@ function showActiveProviderAccount({ initialUrl = null } = {}) {
   if (!account) return;
 
   const nextKey = `${providerId}::${account.id}`;
-  if (activeViewKey && activeViewKey !== nextKey && viewPool.has(activeViewKey)) {
-    viewPool.get(activeViewKey).view.setVisible(false);
-  }
+  const prevKey = activeViewKey;
 
   const entry = getOrCreateView(providerId, account, initialUrl);
   activeViewKey = nextKey;
+  // Show the new page first, then hide the old one, so there is no blank flash in between
   applyActiveViewBounds();
+  if (prevKey && prevKey !== nextKey && viewPool.has(prevKey)) {
+    viewPool.get(prevKey).view.setVisible(false);
+  }
 
   broadcast('hub:view-loading', {
     loading: entry.view.webContents.isLoading(),
     url: entry.view.webContents.getURL() || initialUrl || PROVIDERS[providerId].url
   });
+
+  schedulePrewarm();
+}
+
+/**
+ * Quietly load the account that "Switch account" would pick next, in the background,
+ * so the switch itself is instant.
+ */
+let prewarmTimer = null;
+function schedulePrewarm() {
+  if (prewarmTimer) clearTimeout(prewarmTimer);
+  prewarmTimer = setTimeout(prewarmNextAccount, 3500);
+}
+
+function prewarmNextAccount() {
+  prewarmTimer = null;
+  if (!mainWindow || mainWindow.isDestroyed() || IS_TEST_SMOKE) return;
+  const pid = store.getActiveProvider();
+  const current = store.getActiveAccount(pid);
+  const next = store.findNextAvailableAccount(pid, { currentAccountId: current ? current.id : null });
+  if (!next.account || (current && next.account.id === current.id)) return;
+  if (!isSignedIn(next.account, pid)) return;
+  const key = `${pid}::${next.account.id}`;
+  if (viewPool.has(key) || viewPool.size >= MAX_WARM_VIEWS - 1) return;
+  getOrCreateView(pid, next.account);
 }
 
 function switchProviderAndShow(providerId) {
@@ -615,6 +729,14 @@ function switchProviderAndShow(providerId) {
 function performSmartSwitch({ providerId = null, markCurrentLimitHit = false, resetText = null, reason = 'Limit reached' } = {}) {
   const pid = providerId || store.getActiveProvider();
   const prevAccount = store.getActiveAccount(pid);
+  const providerName = PROVIDERS[pid].name;
+
+  // An account that isn't signed in can't have run out of messages
+  if (markCurrentLimitHit && prevAccount && !isSignedIn(prevAccount, pid)) {
+    sendToast(`${prevAccount.label} isn't signed in to ${providerName} yet, so it can't be out of messages. Sign in first.`, 'warning');
+    return { tier: 'not_signed_in', account: null, snapshot: store.getSnapshot() };
+  }
+
   if (markCurrentLimitHit && prevAccount && contextEngine) {
     contextEngine.markInFlightInterrupted({
       providerId: pid,
@@ -631,18 +753,16 @@ function performSmartSwitch({ providerId = null, markCurrentLimitHit = false, re
   if (result.account && (!prevAccount || result.account.id !== prevAccount.id)) {
     showActiveProviderAccount();
     broadcastSnapshot();
-    const tierNote = result.tier === 'fresh'
-      ? 'unused in current window'
-      : `least used (${result.info.windowCount} msgs in window)`;
-    sendToast(`Switched ${PROVIDERS[pid].name} to ${result.account.label} (${tierNote})`, 'success');
-  } else if (result.tier === 'already_on_only_available') {
+    sendToast(`Now using ${result.account.label} on ${providerName}`, 'success');
+  } else if (result.tier === 'already_on_only_available' || result.tier === 'empty') {
     broadcastSnapshot();
-    sendToast(`${result.account.label} is currently your only available ${PROVIDERS[pid].name} account`, 'warning');
+    sendToast(`No other ${providerName} account to switch to. Add another account first.`, 'warning');
   } else if (result.tier === 'all_cooldown') {
     broadcastSnapshot();
     const mins = Math.max(1, Math.ceil((result.resetsInMs || 0) / 60000));
-    const who = result.soonestAccount ? result.soonestAccount.label : 'Next account';
-    sendToast(`All ${PROVIDERS[pid].name} accounts on cooldown. ${who} resets first in ~${mins}m`, 'warning');
+    const wait = mins >= 60 ? `${Math.floor(mins / 60)}h ${mins % 60}m` : `${mins} min`;
+    const who = result.soonestAccount ? result.soonestAccount.label : 'Your next account';
+    sendToast(`All your ${providerName} accounts are out of messages. ${who} can be used again in about ${wait}.`, 'warning');
   }
 
   return {
@@ -651,9 +771,30 @@ function performSmartSwitch({ providerId = null, markCurrentLimitHit = false, re
   };
 }
 
+/** Step back to the previous signed-in account in the list (wraps around) */
+function switchToPreviousAccount() {
+  const pid = store.getActiveProvider();
+  const accounts = store.getAccounts().filter((a) => a.enabledProviders[pid] !== false);
+  const signedIn = accounts.filter((a) => isSignedIn(a, pid));
+  const pool = signedIn.length > 1 ? signedIn : accounts;
+  if (pool.length < 2) {
+    sendToast(`No other ${PROVIDERS[pid].name} account to switch to. Add another account first.`, 'warning');
+    return;
+  }
+  const current = store.getActiveAccount(pid);
+  const idx = pool.findIndex((a) => current && a.id === current.id);
+  const prev = pool[(idx <= 0 ? pool.length : idx) - 1];
+  store.setActiveAccount(prev.id, pid);
+  showActiveProviderAccount();
+  broadcastSnapshot();
+  sendToast(`Now using ${prev.label} on ${PROVIDERS[pid].name}`, 'success');
+}
+
 function handleDetectedRateLimit({ accountId, providerId, bannerText }) {
   const acct = store.getAccountById(accountId);
   if (!acct || !PROVIDER_IDS.includes(providerId)) return;
+  // Ignore "limit" signals from accounts that aren't signed in (e.g. login pages)
+  if (!isSignedIn(acct, providerId)) return;
 
   if (contextEngine) {
     contextEngine.markInFlightInterrupted({
@@ -754,7 +895,8 @@ function registerIpcHandlers() {
   ipcMain.handle('hub:mark-cooldown', (_e, { accountId, providerId, durationHours, resetText, reason }) => {
     const pid = providerId || store.getActiveProvider();
     const aid = accountId || store.getActiveAccount(pid)?.id;
-    if (aid) {
+    const acct = aid ? store.getAccountById(aid) : null;
+    if (acct && isSignedIn(acct, pid)) {
       store.markCooldown(aid, pid, { durationHours, resetText, reason: reason || 'Marked on cooldown' });
       broadcastSnapshot();
     }
@@ -770,15 +912,26 @@ function registerIpcHandlers() {
     return store.getSnapshot();
   });
 
-  ipcMain.handle('hub:add-account', async (_e, { label, email, source = 'manual', openGoogleSso = false } = {}) => {
-    const { account, created } = store.addAccount({ label, email, source, activate: true });
+  ipcMain.handle('hub:add-account', async (_e, { label, email, source = 'manual', openGoogleSso = false, browserId = null, reuseUntouchedFirst = false } = {}) => {
+    let account = null;
+    let created = false;
+    // A brand-new install starts with an empty "Account 1": use it instead of adding "Account 2"
+    const first = store.state.accounts.length === 1 ? store.state.accounts[0] : null;
+    if (reuseUntouchedFirst && first && store._isUntouchedDefaultPlaceholder(first)) {
+      account = first;
+      if (label && label.trim()) store.updateAccount(first.id, { label });
+      store.setActiveAccount(first.id, store.getActiveProvider());
+    } else {
+      ({ account, created } = store.addAccount({ label, email, source, activate: true }));
+    }
     showActiveProviderAccount();
     broadcastSnapshot();
     if (openGoogleSso) {
       await startBrowserSignIn({
         accountId: account.id,
         targetProvider: store.getActiveProvider(),
-        mode: 'all'
+        mode: 'all',
+        browserId
       });
     }
     return { account, created, snapshot: store.getSnapshot() };
@@ -831,6 +984,7 @@ function registerIpcHandlers() {
   ipcMain.handle('hub:open-google-signin', async (_e, payload) => {
     const accountId = typeof payload === 'string' ? payload : payload?.accountId;
     const mode = (typeof payload === 'object' && payload?.mode) ? payload.mode : 'all';
+    const browserId = (typeof payload === 'object' && payload?.browserId) ? payload.browserId : null;
     const pid = store.getActiveProvider();
     const targetId = accountId || store.getActiveAccount(pid)?.id;
     if (targetId) {
@@ -840,9 +994,53 @@ function registerIpcHandlers() {
       await startBrowserSignIn({
         accountId: targetId,
         targetProvider: pid,
-        mode
+        mode,
+        browserId
       });
     }
+    return store.getSnapshot();
+  });
+
+  // Email sign-in happens right inside the app: just open the AI's own login page
+  ipcMain.handle('hub:open-login-page', (_e, { accountId } = {}) => {
+    const pid = store.getActiveProvider();
+    const acct = store.getAccountById(accountId) || store.getActiveAccount(pid);
+    if (!acct) return store.getSnapshot();
+    store.setActiveAccount(acct.id, pid);
+    showActiveProviderAccount({ initialUrl: PROVIDERS[pid].loginUrl });
+    broadcastSnapshot();
+    return store.getSnapshot();
+  });
+
+  ipcMain.handle('hub:list-browsers', () => {
+    const browsers = detectInstalledBrowsers({ force: true }).map((b) => ({
+      id: b.id,
+      name: b.name,
+      engine: b.engine,
+      isSystemDefault: b.isSystemDefault
+    }));
+    const preference = store.state.preferences.signInBrowser || 'auto';
+    const choice = resolveSignInBrowser(preference);
+    return {
+      browsers,
+      preference,
+      selectedId: choice.browser ? choice.browser.id : null,
+      preferredMissing: choice.preferredMissing,
+      preferredName: choice.preferredName,
+      systemDefault: choice.systemDefault
+    };
+  });
+
+  ipcMain.handle('hub:new-chat', () => {
+    // In a saved project, keep the project. Otherwise start with a clean memory.
+    if (contextEngine && contextEngine.state.activeMode !== 'project') {
+      contextEngine.activateEphemeralSession({ resetEphemeral: true });
+    }
+    if (activeViewKey && viewPool.has(activeViewKey)) {
+      const { view, providerId } = viewPool.get(activeViewKey);
+      view.webContents.loadURL(PROVIDERS[providerId].url);
+    }
+    broadcastSnapshot();
     return store.getSnapshot();
   });
 
@@ -1098,6 +1296,7 @@ function registerIpcHandlers() {
       mainWindow.close();
       return true;
     }
+    // 'state' (or anything else) just reports the current state
     return mainWindow.isFullScreen();
   });
 
@@ -1149,11 +1348,12 @@ function registerIpcHandlers() {
     broadcastSnapshot();
   });
 
-  ipcMain.on('ai-view:new-chat-requested', (_e, payload) => {
-    broadcast('hub:open-new-chat-modal', {
-      source: 'in-page',
-      ...(payload || {})
-    });
+  // The user clicked "New chat" inside the AI page: start a clean memory, no questions asked
+  ipcMain.on('ai-view:new-chat-requested', () => {
+    if (contextEngine && contextEngine.state.activeMode !== 'project') {
+      contextEngine.activateEphemeralSession({ resetEphemeral: true });
+      broadcastSnapshot();
+    }
   });
 
   ipcMain.handle('ai-view:compile-handoff', (_e, { accountId, providerId, userPrompt }) => {
@@ -1338,10 +1538,32 @@ function createMainWindow() {
     for (const acct of store.getAccounts()) {
       await refreshAccountAuthStatus(acct.id);
     }
+    // Clean up any old "out of messages" timers on accounts that were never signed in
+    if (store.clearCooldownsForSignedOutAccounts()) {
+      broadcastSnapshot();
+    }
   });
+
+  // Keep the full-screen button in step with the real window (F11, Esc, sign-in all change it).
+  // Windows doesn't always fire the full-screen events, but the window always resizes.
+  let lastSentFullscreen = null;
+  const sendWindowState = () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    const fullscreen = mainWindow.isFullScreen();
+    if (fullscreen === lastSentFullscreen) return;
+    lastSentFullscreen = fullscreen;
+    mainWindow.webContents.send('hub:window-state', { fullscreen });
+  };
 
   mainWindow.on('resize', () => {
     applyActiveViewBounds();
+    sendWindowState();
+  });
+  mainWindow.on('enter-full-screen', sendWindowState);
+  mainWindow.on('leave-full-screen', sendWindowState);
+  mainWindow.webContents.on('did-finish-load', () => {
+    lastSentFullscreen = null;
+    sendWindowState();
   });
 }
 

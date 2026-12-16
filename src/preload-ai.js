@@ -1127,8 +1127,7 @@ function installInteractionListeners() {
   // 3. Intercept Send button clicks AND in-page "New chat" clicks
   document.addEventListener('click', (e) => {
     if (contextSyncMeta.interceptInPageNewChat && isInPageNewChatTrigger(e.target)) {
-      e.preventDefault();
-      e.stopImmediatePropagation();
+      // Let the page open its new chat normally; just tell the hub to start a clean memory
       ipcRenderer.send('ai-view:new-chat-requested', {
         accountId: ACCOUNT_ID,
         providerId: PROVIDER_ID

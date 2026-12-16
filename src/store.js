@@ -54,6 +54,16 @@ const AVATAR_COLORS = [
 
 const SEVEN_DAYS_MS = 7 * 24 * 3600 * 1000;
 
+/**
+ * True when the account has a real login session for this AI.
+ * Gemini rides on the Google login.
+ */
+function isSignedIn(account, providerId) {
+  const auth = (account && account.authStatus) || {};
+  if (providerId === 'gemini') return Boolean(auth.gemini || auth.google);
+  return Boolean(auth[providerId]);
+}
+
 function createEmptyProviderUsage() {
   return {
     timestamps: [],
@@ -219,7 +229,8 @@ class AccountStore {
         autoSwitchOnLimitDetected: false,
         autoAdvanceRapidAdd: false,
         autoFillLoginEmail: true,
-        syncAccountSwitchAcrossProviders: false
+        syncAccountSwitchAcrossProviders: false,
+        signInBrowser: 'auto'
       },
       providerSettings,
       accounts: [firstAccount]
@@ -521,6 +532,28 @@ class AccountStore {
     return removed;
   }
 
+  /**
+   * An account that is not signed in to an AI can never have hit that AI's limit.
+   * Clears leftover "resting" timers on such accounts. Returns true if anything changed.
+   */
+  clearCooldownsForSignedOutAccounts() {
+    let changed = false;
+    for (const acct of this.state.accounts) {
+      for (const pid of PROVIDER_IDS) {
+        const u = acct.usage[pid];
+        if (u && u.cooldownUntil && !isSignedIn(acct, pid)) {
+          u.cooldownUntil = null;
+          u.cooldownReason = null;
+          // markCooldown stamps lastUsedAt; drop it too if no message was ever really sent
+          if (!u.timestamps || u.timestamps.length === 0) u.lastUsedAt = null;
+          changed = true;
+        }
+      }
+    }
+    if (changed) this.save();
+    return changed;
+  }
+
   updatePreferences(patch = {}) {
     this.state.preferences = { ...this.state.preferences, ...patch };
     this.save();
@@ -669,6 +702,7 @@ class AccountStore {
       remainingMs = Math.max(0, resetsAt - now);
       return {
         status,
+        signedIn: isSignedIn(account, providerId),
         windowCount,
         todayCount,
         limitHours: settings.limitHours,
@@ -685,6 +719,7 @@ class AccountStore {
 
     return {
       status,
+      signedIn: isSignedIn(account, providerId),
       windowCount,
       todayCount,
       limitHours: settings.limitHours,
@@ -725,7 +760,11 @@ class AccountStore {
    */
   findNextAvailableAccount(providerId = this.state.activeProvider, { currentAccountId = null, now = Date.now() } = {}) {
     const enabled = this.state.accounts.filter((a) => a.enabledProviders[providerId] !== false);
-    const pool = enabled.length > 0 ? enabled : this.state.accounts;
+    const basePool = enabled.length > 0 ? enabled : this.state.accounts;
+    // Only rotate between accounts that are actually signed in to this AI.
+    // If none are signed in yet, rotate between all of them so the user can sign in.
+    const signedInPool = basePool.filter((a) => isSignedIn(a, providerId));
+    const pool = signedInPool.length > 0 ? signedInPool : basePool;
     if (pool.length === 0) {
       return { account: null, tier: 'empty', soonestAccount: null, resetsInMs: 0 };
     }
@@ -837,13 +876,17 @@ class AccountStore {
       const freshCount = enabled.filter((a) => a.providerStats[pid].status === 'fresh').length;
       const availableCount = enabled.filter((a) => a.providerStats[pid].status !== 'cooldown').length;
       const cooldownCount = enabled.filter((a) => a.providerStats[pid].status === 'cooldown').length;
+      const signedIn = enabled.filter((a) => a.providerStats[pid].signedIn);
       providerSummaries[pid] = {
         ...PROVIDERS[pid],
         ...this.state.providerSettings[pid],
         totalAccounts: enabled.length,
         freshCount,
         availableCount,
-        cooldownCount
+        cooldownCount,
+        signedInCount: signedIn.length,
+        readyCount: signedIn.filter((a) => a.providerStats[pid].status !== 'cooldown').length,
+        restingCount: signedIn.filter((a) => a.providerStats[pid].status === 'cooldown').length
       };
     }
 
@@ -867,6 +910,7 @@ module.exports = {
   GOOGLE_SSO_URL,
   AVATAR_COLORS,
   AccountStore,
+  isSignedIn,
   parseBulkAccountsInput,
   parseDetectedResetTime
 };

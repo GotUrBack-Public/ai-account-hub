@@ -221,7 +221,8 @@ test('UI contract: every getElementById in renderer.js exists in index.html', ()
   const js = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'renderer.js'), 'utf8');
 
   const htmlIds = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]));
-  const referencedIds = [...js.matchAll(/getElementById\(['"]([^'"]+)['"]\)/g)].map((m) => m[1]);
+  // Matches document.getElementById('x') and the renderer's $('x') shorthand
+  const referencedIds = [...js.matchAll(/(?:getElementById|\$)\(['"]([^'"]+)['"]\)/g)].map((m) => m[1]);
 
   assert.ok(referencedIds.length >= 25, 'Expected renderer.js to reference UI element IDs');
   for (const id of referencedIds) {
@@ -564,4 +565,104 @@ test('Unsaved ephemeral session warns on data presence, promotes cleanly to a Pr
   assert.equal(engine.getProjectById(proj.id).assets.length, 1);
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('Signed-out accounts never show as out of messages and are skipped when switching', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-signedout-'));
+  const store = new AccountStore(path.join(dir, 'state.json'));
+  const a1 = store.state.accounts[0];
+  const { account: a2 } = store.addAccount({ label: 'Second', activate: false });
+  const { account: a3 } = store.addAccount({ label: 'Third', activate: false });
+  const now = Date.now();
+
+  // Old bug: a "limit" on an account that was never signed in
+  store.markCooldown(a1.id, 'claude', { now });
+  assert.equal(store.clearCooldownsForSignedOutAccounts(), true);
+  assert.equal(store.computeProviderStatus(a1, 'claude', now).status, 'fresh');
+  assert.equal(store.computeProviderStatus(a1, 'claude', now).signedIn, false);
+
+  // With some accounts signed in, switching only rotates between those
+  store.updateAccount(a1.id, { authStatus: { claude: true } });
+  store.updateAccount(a3.id, { authStatus: { claude: true } });
+  store.setActiveAccount(a1.id, 'claude');
+  const res = store.findNextAvailableAccount('claude', { currentAccountId: a1.id, now });
+  assert.equal(res.account.id, a3.id);
+  assert.notEqual(res.account.id, a2.id);
+
+  // Gemini counts as signed in through Google
+  store.updateAccount(a2.id, { authStatus: { google: true } });
+  const snap = store.getSnapshot(now);
+  assert.equal(snap.providerSummaries.gemini.signedInCount, 1);
+  assert.equal(snap.providerSummaries.claude.readyCount, 2);
+});
+
+test('Linux: finds normal, Snap and Flatpak browsers', () => {
+  const { findLinuxBrowser } = require('../src/linux-browsers');
+  const firefox = { id: 'firefox', linux: ['firefox'] };
+  const deps = ({ which = {}, files = [], heads = {} }) => ({
+    home: '/home/sam',
+    which: (cmd) => which[cmd] || null,
+    exists: (p) => files.includes(p),
+    readHead: (p) => heads[p] || ''
+  });
+
+  assert.deepEqual(
+    findLinuxBrowser(firefox, deps({ which: { firefox: '/usr/bin/firefox' } })),
+    { path: '/usr/bin/firefox', sandbox: null }
+  );
+  // Ubuntu: /usr/bin/firefox is only a wrapper script for the snap
+  const wrapper = { '/usr/bin/firefox': '#!/bin/sh\nexec /snap/bin/firefox "$@"\n' };
+  assert.deepEqual(
+    findLinuxBrowser(firefox, deps({ which: { firefox: '/usr/bin/firefox' }, files: ['/snap/bin/firefox'], heads: wrapper })),
+    { path: '/snap/bin/firefox', sandbox: { kind: 'snap', id: 'firefox' } }
+  );
+  // Wrapper is there but the snap was never installed
+  assert.equal(findLinuxBrowser(firefox, deps({ which: { firefox: '/usr/bin/firefox' }, heads: wrapper })), null);
+  // /snap/bin is not on PATH
+  assert.deepEqual(
+    findLinuxBrowser(firefox, deps({ files: ['/snap/bin/firefox'] })),
+    { path: '/snap/bin/firefox', sandbox: { kind: 'snap', id: 'firefox' } }
+  );
+  const flatpakPath = '/home/sam/.local/share/flatpak/exports/bin/com.brave.Browser';
+  assert.deepEqual(
+    findLinuxBrowser({ id: 'brave', linux: ['brave-browser'] }, deps({ files: [flatpakPath] })),
+    { path: flatpakPath, sandbox: { kind: 'flatpak', id: 'com.brave.Browser' } }
+  );
+  assert.equal(findLinuxBrowser(firefox, deps({})), null);
+});
+
+test('Linux: sandboxed browsers get a sign-in folder they are allowed to use', () => {
+  const { sandboxProfileRoot } = require('../src/linux-browsers');
+  const dataDir = '/home/sam/.config/ai-account-hub';
+  assert.match(
+    sandboxProfileRoot({ kind: 'snap', id: 'chromium' }, dataDir, '/home/sam'),
+    /^\/home\/sam\/snap\/chromium\/common\/ai-account-hub-signin\/[0-9a-f]{10}$/
+  );
+  assert.match(
+    sandboxProfileRoot({ kind: 'flatpak', id: 'com.google.Chrome' }, dataDir, '/home/sam'),
+    /^\/home\/sam\/\.var\/app\/com\.google\.Chrome\/ai-account-hub-signin\/[0-9a-f]{10}$/
+  );
+});
+
+test('Linux: closing targets the browser itself, not launchers, helpers or other accounts', () => {
+  const { findProfilePids } = require('../src/linux-browsers');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'aihub-proc-'));
+  const dir = '/home/sam/.var/app/x/acct_1';
+  const add = (pid, comm, args) => {
+    fs.mkdirSync(path.join(root, String(pid)));
+    fs.writeFileSync(path.join(root, String(pid), 'comm'), comm + '\n');
+    fs.writeFileSync(path.join(root, String(pid), 'cmdline'), args.join('\0') + '\0');
+  };
+  add(10, 'bwrap', ['bwrap', 'chrome', `--user-data-dir=${dir}`]);
+  add(11, 'chrome', ['/app/chrome', `--user-data-dir=${dir}`, '--new-window']);
+  add(12, 'chrome', ['/app/chrome', '--type=renderer', `--user-data-dir=${dir}`]);
+  add(13, 'chrome', ['/app/chrome', `--user-data-dir=${dir}2`]);
+  add(14, 'firefox', ['firefox', '--profile', dir]);
+  add(15, 'Web Content', ['firefox', '-contentproc', '-profile', dir]);
+  add(16, 'chrome', ['/usr/bin/chrome']);
+  try {
+    assert.deepEqual(findProfilePids(dir, root).sort(), [11, 14]);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

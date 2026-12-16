@@ -1795,3 +1795,591 @@ kbd {
   font-size: 11.5px;
   color: var(--status-ready-text);
 }
+
+/* ===================================================================
+   Beginner-friendly layout (v2)
+   =================================================================== */
+
+/* Buttons never squeeze their text onto two lines; rows wrap instead */
+.banner-btn,
+.chip-btn,
+.btn-secondary-action,
+.inline-action-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.banner-btn:disabled,
+.btn-secondary-action:disabled,
+.btn-primary-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.banner-btn.small {
+  height: 25px;
+  font-size: 11px;
+  padding: 0 9px;
+}
+
+.modal-footer,
+.banner-actions {
+  flex-wrap: wrap;
+}
+
+.context-banner {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.banner-left {
+  min-width: 260px;
+  flex: 1;
+}
+
+.banner-step {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: rgba(96, 165, 250, 0.18);
+  color: #93c5fd;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+/* Provider list */
+.provider-window {
+  font-family: var(--font-sans);
+  font-size: 11px;
+}
+
+.provider-badge {
+  font-family: var(--font-sans);
+  font-size: 11px;
+}
+
+.provider-badge.muted {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+}
+
+/* Switch box */
+.switch-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  background: rgba(17, 18, 20, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.switch-main {
+  font-size: 13px;
+}
+
+.switch-sub {
+  font-size: 11px;
+}
+
+#sidebar.collapsed .btn-primary-switch::after {
+  content: none;
+}
+
+#sidebar.collapsed .btn-limit-hit-next,
+#sidebar.collapsed #btn-limit-hit-next {
+  display: none;
+}
+
+.btn-secondary-action {
+  height: auto;
+  min-height: 30px;
+  padding: 6px 10px;
+  white-space: normal;
+  text-align: center;
+  line-height: 1.3;
+}
+
+/* Accounts list */
+.search-wrap {
+  margin: 8px 12px 0;
+}
+
+.accounts-list {
+  padding-top: 6px;
+}
+
+.account-card {
+  min-height: 44px;
+}
+
+.account-card.cooldown {
+  opacity: 1;
+}
+
+.acct-main {
+  gap: 2px;
+}
+
+.acct-main .status-tag {
+  align-self: flex-start;
+}
+
+.status-tag {
+  font-family: var(--font-sans);
+  font-size: 11px;
+}
+
+.status-tag.signedout {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-muted);
+}
+
+.acct-dot.fresh {
+  background: var(--status-ready-dot);
+}
+
+.acct-dot.signedout {
+  background: transparent;
+  border: 1.5px solid var(--text-muted);
+}
+
+.inline-action-btn {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.inline-action-btn:hover {
+  background: var(--bg-surface-active);
+}
+
+.inline-action-btn.attention {
+  background: #3b82f6;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+.inline-action-btn.attention:hover {
+  background: #2563eb;
+}
+
+.account-card:hover .inline-action-btn {
+  display: none;
+}
+
+#sidebar.collapsed .inline-action-btn {
+  display: none;
+}
+
+.empty-note {
+  padding: 20px 12px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.empty-note.left {
+  text-align: left;
+  padding: 10px 2px;
+}
+
+/* Sidebar footer */
+.sidebar-footer {
+  display: flex;
+  gap: 6px;
+}
+
+.footer-main-btn {
+  flex: 1;
+  height: 34px;
+  border-radius: var(--radius-md);
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: background 0.12s ease-out;
+}
+
+.footer-main-btn:hover {
+  background: var(--bg-surface);
+  border-style: solid;
+}
+
+.footer-icon-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.footer-icon-btn:hover {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.projects-intro {
+  margin: 8px 12px 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+#sidebar.collapsed .projects-intro {
+  display: none;
+}
+
+/* Top bar */
+.chip-btn.attention {
+  background: #3b82f6;
+  border-color: #3b82f6;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.chip-btn.attention:hover {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+.top-usage-badge.signedout {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-muted);
+}
+
+.topbar-left {
+  min-width: 0;
+}
+
+/* Status pills with a check mark */
+.sso-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-sans);
+  font-size: 10.5px;
+}
+
+.sso-pill.warn {
+  background: rgba(245, 158, 11, 0.14);
+  color: #fcd34d;
+}
+
+/* Add-account: browser picker */
+.browser-choice-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.browser-choice {
+  min-height: 48px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+  transition: border-color 0.12s ease-out, background 0.12s ease-out;
+}
+
+.browser-choice:hover {
+  background: var(--bg-surface-hover);
+}
+
+.browser-choice.selected {
+  border-color: #3b82f6;
+  background: rgba(59, 130, 246, 0.12);
+  box-shadow: 0 0 0 1px #3b82f6 inset;
+}
+
+.browser-choice-name {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.browser-choice-tag {
+  font-size: 10.5px;
+  color: var(--status-ready-text);
+}
+
+.add-account-extras {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding-top: 2px;
+}
+
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  color: #93c5fd;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.link-btn:hover {
+  color: #bfdbfe;
+}
+
+/* Settings */
+select {
+  width: 100%;
+  height: 34px;
+  padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-default);
+  background: var(--bg-recessed);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+}
+
+.advanced-box {
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  padding: 10px 12px;
+}
+
+.advanced-box summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.advanced-box[open] summary {
+  margin-bottom: 8px;
+}
+
+.advanced-help {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+}
+
+.settings-provider-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.modal-body .shortcuts-hint {
+  margin-right: 0;
+}
+
+/* Firefox import rows are whole clickable labels */
+label.ff-item {
+  cursor: pointer;
+}
+
+/* Project inspector */
+.inspector-toolbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.inspector-item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.inspector-item-actions {
+  display: flex;
+  gap: 6px;
+}
+
+.inspector-item-card.empty {
+  color: var(--text-muted);
+}
+
+.inspector-output {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.inspector-turns {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+/* Toast fade */
+.toast {
+  max-width: 560px;
+  line-height: 1.45;
+  transition: opacity 0.25s ease-out, transform 0.25s ease-out;
+}
+
+.toast.leaving {
+  opacity: 0;
+  transform: translateY(6px);
+}
+
+@media (max-width: 1100px) {
+  .top-account-name {
+    max-width: 120px;
+  }
+  .settings-providers-grid,
+  .inspector-meta-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Sign-in method choices */
+.method-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.method-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-default);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.12s ease-out, background 0.12s ease-out;
+}
+
+.method-choice:hover:not(:disabled) {
+  background: var(--bg-surface-hover);
+}
+
+.method-choice.selected {
+  border-color: #3b82f6;
+  background: rgba(59, 130, 246, 0.12);
+  box-shadow: 0 0 0 1px #3b82f6 inset;
+}
+
+.method-choice:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.method-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+
+.method-choice.selected .method-icon {
+  color: #93c5fd;
+}
+
+.method-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.method-title {
+  font-size: 13px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.method-tag {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--status-ready-bg);
+  color: var(--status-ready-text);
+}
+
+.method-desc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.field-hint {
+  margin: -4px 0 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.field-hint:empty {
+  display: none;
+}
+
+/* Full-screen button: show the icon for what clicking will do */
+#win-fullscreen .fs-icon-exit {
+  display: none;
+}
+
+body.is-fullscreen #win-fullscreen .fs-icon-enter {
+  display: none;
+}
+
+body.is-fullscreen #win-fullscreen .fs-icon-exit {
+  display: block;
+}
+
+/* Outside full screen the system title bar already has minimize and close */
+body:not(.is-fullscreen) #win-minimize,
+body:not(.is-fullscreen) #win-close {
+  display: none;
+}

@@ -23,7 +23,7 @@
             <span class="brand-title">AI Account Hub</span>
           </div>
         </div>
-        <button id="btn-collapse-sidebar" class="icon-btn" title="Toggle Sidebar (Alt+B)">
+        <button id="btn-collapse-sidebar" class="icon-btn" title="Hide or show this panel (Alt+B)">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <rect width="18" height="18" x="3" y="3" rx="2"></rect>
             <path d="M9 3v18"></path>
@@ -32,27 +32,24 @@
       </div>
 
       <div class="sidebar-section">
-        <div class="section-label">Platforms</div>
+        <div class="section-label">Pick an AI</div>
         <div id="provider-list" class="provider-list"></div>
       </div>
 
       <div class="smart-switch-box">
-        <button id="btn-smart-next" class="btn-primary-switch" title="Switch to next unused account (Alt+N)">
-          <span class="switch-copy">
-            <span class="switch-main">Next Unused Account</span>
-            <span id="smart-switch-sub" class="switch-sub mono-num">1 unused, 5h window</span>
+        <button id="btn-smart-next" class="btn-primary-switch" title="Move to your next account that still has messages (Ctrl+Tab)">
+          <span class="switch-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>
           </span>
-          <kbd class="switch-kbd mono-num">Alt+N</kbd>
+          <span class="switch-copy">
+            <span class="switch-main">Switch account</span>
+            <span id="smart-switch-sub" class="switch-sub">Go to your next account</span>
+          </span>
+          <kbd class="switch-kbd mono-num">Ctrl+Tab</kbd>
         </button>
-
-        <div class="smart-switch-secondary-row">
-          <button id="btn-limit-hit-next" class="btn-secondary-action" title="Mark current account on cooldown and rotate (Alt+L)">
-            <span>Limit Hit, Switch</span>
-          </button>
-          <button id="btn-open-usage-dashboard" class="btn-secondary-action compact" title="Usage and cooldown matrix">
-            <span>Usage</span>
-          </button>
-        </div>
+        <button id="btn-limit-hit-next" class="btn-secondary-action" title="Use this when the AI says you have no messages left. This account will rest, and you'll move to the next one (Alt+L)">
+          Out of messages? Switch &amp; let this one rest
+        </button>
       </div>
 
       <div class="sidebar-mode-tabs" role="tablist">
@@ -67,67 +64,38 @@
       </div>
 
       <div id="sidebar-pane-accounts" class="sidebar-pane">
-        <div class="accounts-header">
-          <div class="accounts-title-row">
-            <span id="accounts-count-label" class="section-label no-pad">Accounts <span class="count-chip mono-num">1</span></span>
-            <div class="filter-pills" role="tablist">
-              <button class="filter-pill active" data-filter="all">All</button>
-              <button class="filter-pill" data-filter="fresh">Ready</button>
-              <button class="filter-pill" data-filter="cooldown">Cooldown</button>
-            </div>
-          </div>
-          <div id="search-wrap" class="search-wrap hidden">
-            <svg class="search-icon" viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="11" cy="11" r="8"></circle>
-              <path d="m21 21-4.3-4.3"></path>
-            </svg>
-            <input id="account-search" type="text" placeholder="Filter accounts..." autocomplete="off" />
-          </div>
+        <div id="search-wrap" class="search-wrap hidden">
+          <svg class="search-icon" viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"></circle>
+            <path d="m21 21-4.3-4.3"></path>
+          </svg>
+          <input id="account-search" type="text" placeholder="Find an account..." autocomplete="off" />
         </div>
 
         <div id="accounts-list" class="accounts-list"></div>
 
         <div class="sidebar-footer">
-          <div class="onboarding-title">Add an account</div>
-          <div class="onboarding-grid">
-            <button id="btn-rapid-add" class="onboard-btn" title="Create a new account slot and open sign-in">
-              <span>New Account</span>
-            </button>
-            <button id="btn-bulk-add" class="onboard-btn" title="Add multiple accounts from an email list">
-              <span>Bulk Paste</span>
-            </button>
-            <button id="btn-firefox-import" class="onboard-btn" title="Sync or import profiles from Firefox">
-              <span>Firefox Sync</span>
-            </button>
-            <button id="btn-open-settings" class="onboard-btn" title="Configure reset windows and preferences">
-              <span>Limits</span>
-            </button>
-          </div>
+          <button id="btn-add-account" class="footer-main-btn" title="Add another account">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+            <span>Add account</span>
+          </button>
+          <button id="btn-open-settings" class="footer-icon-btn" title="Settings">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
         </div>
       </div>
 
       <div id="sidebar-pane-projects" class="sidebar-pane hidden">
-        <div id="active-context-card" class="active-context-box"></div>
-
-        <div class="accounts-header">
-          <div class="accounts-title-row">
-            <span class="section-label no-pad">Saved Projects</span>
-            <button id="btn-inline-new-project" class="filter-pill active" type="button" title="Create or switch project">+ New</button>
-          </div>
+        <div class="projects-intro">
+          A project remembers your work (code, files and what you talked about), so any AI or account can pick up where you left off.
         </div>
-
+        <div id="active-context-card" class="active-context-box"></div>
         <div id="projects-sidebar-list" class="accounts-list"></div>
-
         <div class="sidebar-footer">
-          <div class="onboarding-title">Context &amp; Projects</div>
-          <div class="onboarding-grid">
-            <button id="btn-sidebar-new-project" class="onboard-btn" type="button" title="Start a new conversation or project">
-              <span>New Project</span>
-            </button>
-            <button id="btn-sidebar-inspect-context" class="onboard-btn" type="button" title="Inspect artifacts, tool scripts, assets, and smart handoff preview">
-              <span>Inspector</span>
-            </button>
-          </div>
+          <button id="btn-sidebar-new-project" class="footer-main-btn" type="button">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
+            <span>New project</span>
+          </button>
         </div>
       </div>
     </aside>
@@ -160,7 +128,7 @@
                 <path d="M5 12h14"></path>
                 <path d="M12 5v14"></path>
               </svg>
-              <span>New Chat</span>
+              <span>New chat</span>
             </button>
 
             <div class="active-context-pill">
@@ -168,31 +136,36 @@
               <strong id="top-provider-name">Claude</strong>
               <span class="sep">/</span>
               <span id="top-account-name" class="top-account-name">Account 1</span>
-              <span id="top-usage-badge" class="top-usage-badge fresh mono-num">Ready</span>
+              <span id="top-usage-badge" class="top-usage-badge fresh">Ready</span>
             </div>
 
-            <button id="top-project-pill" class="chip-btn" type="button" title="Shared context across all accounts and AIs. Click to inspect files, tool scripts, and memory.">
+            <button id="top-project-pill" class="chip-btn hidden" type="button" title="Open this project's saved work">
               <span id="top-project-dot" class="provider-dot"></span>
-              <span id="top-project-name">Active Session</span>
-              <span id="top-project-meta" class="mono-num" style="color:var(--text-muted);font-size:11px;">0 files</span>
+              <span id="top-project-name">Project</span>
             </button>
           </div>
 
           <div class="topbar-right">
-            <button id="top-google-sso" class="chip-btn" title="Open Firefox sign-in and sync cookies">
-              <span id="top-google-sso-label">Browser Sign-In</span>
+            <button id="top-google-sso" class="chip-btn attention hidden" title="Sign in to this account using your web browser">
+              <span id="top-google-sso-label">Sign in</span>
             </button>
 
-            <button id="top-next-unused" class="chip-btn monochrome" title="Switch to next unused account (Alt+N)">
-              <span>Next Unused</span>
+            <button id="top-next-unused" class="chip-btn monochrome" title="Move to your next account (Ctrl+Tab)">
+              <span>Switch account</span>
             </button>
 
             <div class="window-controls">
-              <button id="win-fullscreen" class="icon-btn" title="Toggle Fullscreen (F11)">
-                <svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <button id="win-fullscreen" class="icon-btn" title="Full screen (F11)" aria-label="Full screen">
+                <svg class="fs-icon-enter" viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="15 3 21 3 21 9"></polyline>
                   <polyline points="9 21 3 21 3 15"></polyline>
                   <line x1="21" x2="14" y1="3" y2="10"></line>
+                  <line x1="3" x2="10" y1="21" y2="14"></line>
+                </svg>
+                <svg class="fs-icon-exit" viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="4 14 10 14 10 20"></polyline>
+                  <polyline points="20 10 14 10 14 4"></polyline>
+                  <line x1="14" x2="21" y1="10" y2="3"></line>
                   <line x1="3" x2="10" y1="21" y2="14"></line>
                 </svg>
               </button>
@@ -201,7 +174,7 @@
                   <path d="M5 12h14"></path>
                 </svg>
               </button>
-              <button id="win-close" class="icon-btn danger" title="Quit">
+              <button id="win-close" class="icon-btn danger" title="Close the app">
                 <svg viewBox="0 0 24 24" width="14.5" height="14.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
                   <path d="M18 6 6 18"></path>
                   <path d="m6 6 12 12"></path>
@@ -213,15 +186,15 @@
 
         <div id="browser-auth-banner" class="context-banner auth-sync hidden">
           <div class="banner-left">
+            <span class="banner-step">1</span>
             <div class="banner-text-group">
-              <strong id="browser-auth-title">Firefox Sign-In Active</strong>
-              <span class="banner-sub">Sign in inside the Firefox window. Sessions sync automatically.</span>
+              <strong id="browser-auth-title">Sign in using the browser window that just opened</strong>
+              <span id="browser-auth-sub" class="banner-sub">When you're finished, close that window. You'll be signed in here automatically.</span>
             </div>
           </div>
           <div class="banner-actions">
             <div id="browser-auth-pills" class="auth-sync-pills"></div>
-            <button id="btn-switch-browser-profile" class="banner-btn">Switch Profile</button>
-            <button id="btn-finish-browser-auth" class="banner-btn primary">Sync &amp; Return</button>
+            <button id="btn-finish-browser-auth" class="banner-btn primary">Done</button>
           </div>
         </div>
 
@@ -229,16 +202,12 @@
           <div class="banner-left">
             <div class="banner-text-group">
               <strong id="rapid-banner-title">Adding account</strong>
-              <span id="rapid-banner-desc" class="banner-sub">Signing in to Google also enables Gemini and Google login on Claude and ChatGPT.</span>
+              <span id="rapid-banner-desc" class="banner-sub">Sign in using the browser window that opened.</span>
             </div>
           </div>
           <div class="banner-actions">
-            <label class="inline-toggle" title="Open the next account slot 1.4s after sign-in succeeds">
-              <input type="checkbox" id="chk-rapid-autoadvance" />
-              <span>Auto-next on sign-in</span>
-            </label>
-            <button id="btn-rapid-next" class="banner-btn primary">Save &amp; Add Next</button>
-            <button id="btn-rapid-done" class="banner-btn">Done</button>
+            <button id="btn-rapid-next" class="banner-btn">Add another</button>
+            <button id="btn-rapid-done" class="banner-btn primary">Done</button>
           </div>
         </div>
 
@@ -252,25 +221,25 @@
               </svg>
             </span>
             <div class="banner-text-group">
-              <strong id="limit-banner-title">Rate limit detected</strong>
-              <span id="limit-banner-desc" class="banner-sub">Switch to your next unused account.</span>
+              <strong id="limit-banner-title">This account is out of messages</strong>
+              <span id="limit-banner-desc" class="banner-sub">Switch to your next account and keep going.</span>
             </div>
           </div>
           <div class="banner-actions">
-            <button id="btn-limit-banner-switch" class="banner-btn warning">Mark Limit &amp; Switch Next</button>
-            <button id="btn-limit-banner-dismiss" class="banner-btn">Dismiss</button>
+            <button id="btn-limit-banner-switch" class="banner-btn primary">Switch account</button>
+            <button id="btn-limit-banner-dismiss" class="banner-btn">Not now</button>
           </div>
         </div>
 
         <div id="interrupted-banner" class="context-banner auth-sync hidden">
           <div class="banner-left">
             <div class="banner-text-group">
-              <strong id="interrupted-banner-title">Interrupted generation captured</strong>
-              <span id="interrupted-banner-desc" class="banner-sub">Partial code, tool scripts, and context were saved before the rate-limit cutoff.</span>
+              <strong id="interrupted-banner-title">The last answer was cut off</strong>
+              <span id="interrupted-banner-desc" class="banner-sub">We saved what was written so far.</span>
             </div>
           </div>
           <div class="banner-actions">
-            <button id="btn-resume-interrupted" class="banner-btn primary" type="button">Resume Here</button>
+            <button id="btn-resume-interrupted" class="banner-btn primary" type="button">Continue here</button>
             <button id="btn-dismiss-interrupted" class="banner-btn" type="button">Dismiss</button>
           </div>
         </div>
@@ -278,7 +247,7 @@
         <div id="webview-stage">
           <div class="stage-placeholder">
             <div class="spinner"></div>
-            <p id="stage-status-text">Loading workspace...</p>
+            <p id="stage-status-text">Loading...</p>
           </div>
         </div>
       </div>
@@ -286,157 +255,175 @@
   </div>
 
   <div id="overlay-backdrop" class="overlay-backdrop hidden">
-    <div id="modal-usage" class="modal-card modal-xl hidden">
+
+    <!-- Add account / Sign in -->
+    <div id="modal-add-account" class="modal-card hidden">
       <div class="modal-header">
         <div>
-          <h2>Usage &amp; Availability</h2>
-          <p class="modal-subtitle">Message counts, detected usage percentages, and cooldown timers. Click any cell to switch.</p>
+          <h2 id="add-account-title">Add an account</h2>
+          <p id="add-account-subtitle" class="modal-subtitle">Choose how you want to sign in.</p>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M18 6 6 18"></path>
-            <path d="m6 6 12 12"></path>
-          </svg>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
         </button>
       </div>
       <div class="modal-body">
-        <div id="usage-summary-cards" class="usage-summary-cards"></div>
-        <div class="matrix-table-wrap">
-          <table class="matrix-table">
-            <thead>
-              <tr>
-                <th>Account</th>
-                <th>SSO Status</th>
-                <th>Claude</th>
-                <th>ChatGPT</th>
-                <th>Gemini</th>
-                <th>Actions</th>
-              </tr>
-            </thead>
-            <tbody id="usage-matrix-tbody"></tbody>
-          </table>
+        <label id="add-account-name-wrap" class="field-label">Give it a name (optional)
+          <input type="text" id="add-account-name" placeholder="For example: Work, School, Personal" autocomplete="off" />
+        </label>
+
+        <div class="method-list">
+          <button type="button" class="method-choice" data-method="email">
+            <span class="method-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+            </span>
+            <span class="method-text">
+              <span class="method-title">Use my email <span class="method-tag">Easiest</span></span>
+              <span id="method-email-desc" class="method-desc">Sign in right here. Type your email, and the AI sends you a code to type in.</span>
+            </span>
+          </button>
+          <button type="button" class="method-choice" data-method="google">
+            <span class="method-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>
+            </span>
+            <span class="method-text">
+              <span class="method-title">Use my Google account</span>
+              <span id="method-google-desc" class="method-desc">Opens your web browser to sign in, because Google doesn't allow it inside apps. Needed for Gemini.</span>
+            </span>
+          </button>
         </div>
+
+        <div id="browser-picker-wrap" class="field-label hidden">Open in this browser
+          <div id="add-account-browsers" class="browser-choice-grid"></div>
+        </div>
+        <div class="add-account-extras">
+          <button id="btn-open-bulk" class="link-btn" type="button">Add many accounts at once</button>
+          <button id="btn-open-firefox-import" class="link-btn hidden" type="button">Copy logins already saved in Firefox</button>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="banner-btn" data-close-modal>Cancel</button>
+        <button id="btn-confirm-add-account" class="banner-btn primary">Continue</button>
       </div>
     </div>
 
+    <!-- Bulk add -->
     <div id="modal-bulk" class="modal-card hidden">
       <div class="modal-header">
         <div>
-          <h2>Bulk Add Accounts</h2>
-          <p class="modal-subtitle">Paste one email or account per line, or separate with commas.</p>
+          <h2>Add many accounts</h2>
+          <p class="modal-subtitle">Type or paste one email per line.</p>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M18 6 6 18"></path>
-            <path d="m6 6 12 12"></path>
-          </svg>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
         </button>
       </div>
       <div class="modal-body">
-        <textarea id="bulk-textarea" class="mono-input" rows="8" placeholder="account1@gmail.com&#10;account2@gmail.com&#10;Work Team &lt;team@gmail.com&gt;"></textarea>
+        <textarea id="bulk-textarea" class="mono-input" rows="7" placeholder="first@gmail.com&#10;second@gmail.com&#10;third@gmail.com"></textarea>
         <div class="bulk-preview-row">
-          <span id="bulk-preview-count" class="mono-num">0 accounts detected</span>
+          <span id="bulk-preview-count">0 accounts</span>
           <label class="inline-toggle">
             <input type="checkbox" id="chk-bulk-walkthrough" checked />
-            <span>Open sign-in queue after adding</span>
+            <span>Sign in to each one right after</span>
           </label>
         </div>
       </div>
       <div class="modal-footer">
         <button class="banner-btn" data-close-modal>Cancel</button>
-        <button id="btn-confirm-bulk" class="banner-btn primary">Create Accounts</button>
+        <button id="btn-confirm-bulk" class="banner-btn primary">Add accounts</button>
       </div>
     </div>
 
+    <!-- Firefox import -->
     <div id="modal-firefox" class="modal-card modal-lg hidden">
       <div class="modal-header">
         <div>
-          <h2 id="firefox-modal-title">Select Firefox Profile</h2>
-          <p id="firefox-modal-subtitle" class="modal-subtitle">Sync cookies from an existing Firefox profile, open a profile to sign in, or import profiles as accounts.</p>
+          <h2>Copy logins from Firefox</h2>
+          <p class="modal-subtitle">Tick the Firefox profiles you want to bring in. Each one becomes an account here, already signed in.</p>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M18 6 6 18"></path>
-            <path d="m6 6 12 12"></path>
-          </svg>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
         </button>
       </div>
       <div class="modal-body">
         <div id="firefox-list" class="firefox-list"></div>
       </div>
       <div class="modal-footer">
-        <span class="shortcuts-hint">Checked profiles import as separate accounts</span>
         <button class="banner-btn" data-close-modal>Cancel</button>
-        <button id="btn-confirm-firefox" class="banner-btn">Import Selected</button>
+        <button id="btn-confirm-firefox" class="banner-btn primary">Add selected</button>
       </div>
     </div>
 
+    <!-- Settings -->
     <div id="modal-settings" class="modal-card hidden">
       <div class="modal-header">
         <div>
-          <h2>Limit Windows &amp; Preferences</h2>
-          <p class="modal-subtitle">Set the rolling reset window and behavior for each platform.</p>
+          <h2>Settings</h2>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M18 6 6 18"></path>
-            <path d="m6 6 12 12"></path>
-          </svg>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
         </button>
       </div>
       <div class="modal-body">
-        <div id="settings-providers-grid" class="settings-providers-grid"></div>
+        <label class="field-label">Browser used for Google sign-in
+          <select id="pref-signin-browser"></select>
+        </label>
+        <p id="pref-signin-browser-hint" class="field-hint"></p>
         <div class="settings-toggles">
           <label class="setting-row">
             <div>
-              <strong>Auto-fill account email on login screens</strong>
-              <p>Fills email inputs on Google, Claude, and ChatGPT when an account has a saved address.</p>
-            </div>
-            <input type="checkbox" id="pref-autofill-email" />
-          </label>
-          <label class="setting-row">
-            <div>
-              <strong>Auto-switch when a rate limit is detected</strong>
-              <p>Marks the current account on cooldown and switches to the next available one on HTTP 429 or a limit banner.</p>
+              <strong>Switch by itself when I run out of messages</strong>
+              <p>When the AI says you've hit the limit, move to the next account without asking.</p>
             </div>
             <input type="checkbox" id="pref-autoswitch-limit" />
           </label>
           <label class="setting-row">
             <div>
-              <strong>Sync active account across platforms</strong>
-              <p>When off, each platform remembers its own active account.</p>
+              <strong>Fill in my email on login pages</strong>
+              <p>Saves typing when you sign in.</p>
+            </div>
+            <input type="checkbox" id="pref-autofill-email" />
+          </label>
+          <label class="setting-row">
+            <div>
+              <strong>Use the same account on every AI</strong>
+              <p>Picking an account for Claude also picks it for ChatGPT and Gemini.</p>
             </div>
             <input type="checkbox" id="pref-sync-providers" />
           </label>
         </div>
+        <details class="advanced-box">
+          <summary>Advanced: message limit timing</summary>
+          <p class="advanced-help">How long each AI makes you wait before your messages come back. You normally don't need to change this.</p>
+          <div id="settings-providers-grid" class="settings-providers-grid"></div>
+        </details>
+        <div class="shortcuts-hint">
+          Keyboard shortcuts: <kbd class="mono-num">Ctrl+Tab</kbd> next account, <kbd class="mono-num">Ctrl+Shift+Tab</kbd> previous account, <kbd class="mono-num">Alt+1</kbd> <kbd class="mono-num">Alt+2</kbd> <kbd class="mono-num">Alt+3</kbd> pick an AI, <kbd class="mono-num">F11</kbd> full screen
+        </div>
       </div>
       <div class="modal-footer">
-        <div class="shortcuts-hint">
-          <kbd class="mono-num">Alt+N</kbd> Next, <kbd class="mono-num">Alt+L</kbd> Limit Hit, <kbd class="mono-num">Alt+1-3</kbd> Platform, <kbd class="mono-num">Alt+B</kbd> Sidebar, <kbd class="mono-num">F11</kbd> Fullscreen
-        </div>
+        <button class="banner-btn" data-close-modal>Cancel</button>
         <button id="btn-save-settings" class="banner-btn primary">Save</button>
       </div>
     </div>
 
+    <!-- Edit account -->
     <div id="modal-edit-account" class="modal-card modal-sm hidden">
       <div class="modal-header">
         <div>
-          <h2>Edit Account</h2>
+          <h2>Rename account</h2>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M18 6 6 18"></path>
-            <path d="m6 6 12 12"></path>
-          </svg>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
         </button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="edit-account-id" />
-        <label class="field-label">Display Name
-          <input type="text" id="edit-account-label" placeholder="Personal Main" />
+        <label class="field-label">Name
+          <input type="text" id="edit-account-label" placeholder="For example: Work" />
         </label>
-        <label class="field-label">Login Email
-          <input type="email" id="edit-account-email" class="mono-input" placeholder="name@gmail.com" />
+        <label class="field-label">Email (optional)
+          <input type="email" id="edit-account-email" placeholder="name@gmail.com" />
         </label>
       </div>
       <div class="modal-footer">
@@ -445,77 +432,44 @@
       </div>
     </div>
 
-    <div id="modal-new-conversation" class="modal-card modal-lg hidden">
+    <!-- New project -->
+    <div id="modal-new-project" class="modal-card hidden">
       <div class="modal-header">
         <div>
-          <h2>Start New Conversation</h2>
-          <p class="modal-subtitle">Turn this conversation into a persistent Project so artifacts, tool-call scripts, and context follow you across accounts and AIs, pick an existing Project, or track only the single active session.</p>
+          <h2>New project</h2>
+          <p class="modal-subtitle">Everything you make in this project is remembered, even when you switch accounts or AIs.</p>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M18 6 6 18"></path>
-            <path d="m6 6 12 12"></path>
-          </svg>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
         </button>
       </div>
       <div class="modal-body">
-        <div id="unsaved-session-warning" class="unsaved-warning-box hidden">
-          <div class="unsaved-warning-top">
-            <div class="unsaved-warning-title">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
-                <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"></path>
-                <path d="M12 9v4"></path>
-                <path d="M12 17h.01"></path>
-              </svg>
-              <strong>Unsaved Active Session Data Will Be Lost</strong>
-            </div>
-            <button id="btn-promote-unsaved-first" class="banner-btn primary" type="button">Save Current Session as Project</button>
-          </div>
-          <p id="unsaved-warning-desc">Your current temporary session has captured context that is not saved in a project. Starting another temporary session will overwrite and discard it.</p>
-        </div>
-
-        <div class="project-create-box">
-          <div class="project-section-heading">Turn Into a New Project</div>
-          <div class="project-form-grid">
-            <label class="field-label">Project Name
-              <input type="text" id="new-conv-project-name" placeholder="Interactive Landing Page" autocomplete="off" />
-            </label>
-            <label class="field-label">Objective / Stack Rules (Optional)
-              <input type="text" id="new-conv-project-objective" placeholder="Vanilla HTML/CSS/JS and Python build script" autocomplete="off" />
-            </label>
-          </div>
-          <div class="project-create-actions">
-            <label id="wrap-adopt-ephemeral" class="inline-toggle hidden">
-              <input type="checkbox" id="chk-adopt-current-session" />
-              <span>Carry over current unsaved session files and history into this project</span>
-            </label>
-            <button id="btn-create-project-start" class="banner-btn primary" type="button">Create Project &amp; Start Chat</button>
-          </div>
-        </div>
-
-        <div id="new-conv-projects-section" class="project-existing-box">
-          <div class="project-section-heading">Or Continue an Existing Project</div>
-          <div id="new-conv-projects-list" class="firefox-list"></div>
-        </div>
+        <label class="field-label">Project name
+          <input type="text" id="new-project-name" placeholder="For example: My website" autocomplete="off" />
+        </label>
+        <label class="field-label">What is it about? (optional)
+          <input type="text" id="new-project-objective" placeholder="For example: A simple website for my bakery" autocomplete="off" />
+        </label>
+        <label id="wrap-adopt-ephemeral" class="inline-toggle hidden">
+          <input type="checkbox" id="chk-adopt-current-session" checked />
+          <span>Include what I've done in the current chat</span>
+        </label>
       </div>
       <div class="modal-footer">
-        <span class="shortcuts-hint">Temporary sessions still sync across accounts and AIs until replaced by a new session</span>
         <button class="banner-btn" data-close-modal>Cancel</button>
-        <button id="btn-start-ephemeral-chat" class="banner-btn" type="button">Track Single Active Session Only</button>
+        <button id="btn-create-project" class="banner-btn primary" type="button">Create project</button>
       </div>
     </div>
 
+    <!-- Project details -->
     <div id="modal-project-inspector" class="modal-card modal-xl hidden">
       <div class="modal-header">
         <div>
-          <h2 id="inspector-modal-title">Shared Context &amp; Project Memory</h2>
-          <p id="inspector-modal-subtitle" class="modal-subtitle">Canonical artifacts, tool-call scripts, uploaded assets, and smart token-pruned handoff preview shared across Claude, ChatGPT, and Gemini.</p>
+          <h2 id="inspector-modal-title">Project</h2>
+          <p id="inspector-modal-subtitle" class="modal-subtitle">Everything saved here is shared with every AI and account.</p>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M18 6 6 18"></path>
-            <path d="m6 6 12 12"></path>
-          </svg>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
         </button>
       </div>
       <div class="modal-body">
@@ -525,39 +479,30 @@
           <label class="field-label">Name
             <input type="text" id="inspect-project-name" placeholder="Project name" />
           </label>
-          <label class="field-label">Objective
-            <input type="text" id="inspect-project-objective" placeholder="Core goal shared with every AI" />
+          <label class="field-label">What is it about?
+            <input type="text" id="inspect-project-objective" placeholder="The main goal, shared with every AI" />
           </label>
-          <label class="field-label" style="grid-column: 1 / -1;">Pinned Constraints &amp; Decisions (one per line, prioritized in smart handoffs)
-            <textarea id="inspect-project-constraints" class="mono-input" rows="2" placeholder="Use semantic HTML and vanilla CSS&#10;Keep Python scripts compatible with standard library"></textarea>
+          <label class="field-label" style="grid-column: 1 / -1;">Rules for the AI (one per line)
+            <textarea id="inspect-project-constraints" rows="2" placeholder="Keep answers short&#10;Use simple words"></textarea>
           </label>
         </div>
 
         <div class="inspector-toolbar">
           <div class="filter-pills" role="tablist">
-            <button class="filter-pill active" data-inspector-tab="artifacts" type="button">Artifacts &amp; Files</button>
-            <button class="filter-pill" data-inspector-tab="tools" type="button">Tool Calls &amp; Scripts</button>
-            <button class="filter-pill" data-inspector-tab="assets" type="button">Assets &amp; History</button>
-            <button class="filter-pill" data-inspector-tab="preview" type="button">Smart Handoff Preview</button>
+            <button class="filter-pill active" data-inspector-tab="artifacts" type="button">Code &amp; files</button>
+            <button class="filter-pill" data-inspector-tab="tools" type="button">Scripts</button>
+            <button class="filter-pill" data-inspector-tab="assets" type="button">Uploads &amp; history</button>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;">
-            <button id="btn-promote-from-inspector" class="banner-btn hidden" type="button">Turn Into Saved Project</button>
-            <button id="btn-copy-context-brief" class="banner-btn" type="button">Copy Context Brief</button>
-            <button id="btn-save-project-details" class="banner-btn primary" type="button">Save Details</button>
+          <div class="inspector-toolbar-actions">
+            <button id="btn-promote-from-inspector" class="banner-btn hidden" type="button">Save as project</button>
+            <button id="btn-copy-context-brief" class="banner-btn" type="button">Copy summary</button>
+            <button id="btn-save-project-details" class="banner-btn primary" type="button">Save</button>
           </div>
         </div>
 
         <div id="inspector-pane-artifacts" class="inspector-tab-pane"></div>
         <div id="inspector-pane-tools" class="inspector-tab-pane hidden"></div>
         <div id="inspector-pane-assets" class="inspector-tab-pane hidden"></div>
-        <div id="inspector-pane-preview" class="inspector-tab-pane hidden">
-          <div class="preview-controls-row">
-            <input type="text" id="preview-test-prompt" placeholder="Type a sample next prompt (e.g. 'update the python export script') to test relevance pruning..." />
-            <button id="btn-refresh-handoff-preview" class="banner-btn" type="button">Compile Preview</button>
-          </div>
-          <div id="preview-stats-bar" class="preview-stats-bar mono-num"></div>
-          <pre id="preview-compiled-output" class="inspector-code-block"></pre>
-        </div>
       </div>
     </div>
   </div>
