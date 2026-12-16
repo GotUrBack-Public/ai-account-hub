@@ -1,7 +1,7 @@
 {
   "name": "ai-account-hub",
   "productName": "AI Account Hub",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Multi-account workspace for Claude, ChatGPT, and Gemini with usage tracking and cooldown rotation.",
   "main": "src/main.js",
   "scripts": {

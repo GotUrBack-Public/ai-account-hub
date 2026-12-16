@@ -73,8 +73,8 @@ body:
     id: version
     attributes:
       label: App version
-      description: Version from package.json or GitHub Release tag (e.g. 1.0.0)
-      placeholder: "1.0.0"
+      description: Version from package.json or GitHub Release tag (e.g. 1.1.0)
+      placeholder: "1.1.0"
     validations:
       required: false
 
