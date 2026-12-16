@@ -175,6 +175,66 @@ function isChromiumProfileInUse(userDataDir) {
   }
 }
 
+function buildProviderAppUrl(providerId, baseProviderUrl, account = null) {
+  if (providerId === 'gemini' && account && account.email) {
+    const cleanEmail = String(account.email).trim();
+    if (cleanEmail.includes('@')) {
+      return `https://gemini.google.com/app?authuser=${encodeURIComponent(cleanEmail)}`;
+    }
+  }
+  return baseProviderUrl;
+}
+
+/**
+ * Determine whether an embedded navigation/popup to `accounts.google.com` must be delegated
+ * out-of-band to the external sign-in browser:
+ * - Never block passive SSO handshakes (`ServiceLogin?passive=...`, `CheckCookie`, `CookieMismatch`),
+ *   which Gemini uses to establish its session cookie.
+ * - When Google SSO cookies are ALREADY present in the account's partition (`hasGoogleCookies: true`),
+ *   allow Gemini handshakes and Claude/ChatGPT 1-click "Continue with Google" Account Chooser popups
+ *   to complete directly inside Electron — only falling back to an external browser if Google explicitly
+ *   rejects an embedded password challenge (`/rejected`).
+ */
+function shouldHandOffGoogleAuthToFirefox(rawUrl, { hasGoogleCookies = false } = {}) {
+  if (!rawUrl) return false;
+  try {
+    const u = new URL(rawUrl);
+    if (u.hostname.toLowerCase() !== 'accounts.google.com') return false;
+    const p = u.pathname.toLowerCase();
+
+    if (p.includes('/rejected') || p.includes('disallowed_useragent')) {
+      return true;
+    }
+
+    const passivePaths = [
+      'rotatecookies',
+      'checkconnection',
+      'listaccounts',
+      'checkcookie',
+      'cookiemismatch',
+      'setsid',
+      'signoutoptions',
+      'logout'
+    ];
+    if (passivePaths.some((seg) => p.includes(seg))) {
+      return false;
+    }
+
+    const passiveParam = u.searchParams.get('passive');
+    if (passiveParam !== null && passiveParam.toLowerCase() !== 'false' && passiveParam !== '0') {
+      return false;
+    }
+
+    if (hasGoogleCookies) {
+      return false;
+    }
+
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
 class BrowserAuthManager {
   constructor({ dataDir, getElectronSession, onSync, onStateChange }) {
     this.dataDir = dataDir;
@@ -332,7 +392,8 @@ class BrowserAuthManager {
       );
     } else {
       // Profile is ALREADY open on user's desktop: open sign-in tabs inside that running profile instance!
-      const args = chosenProfile.name
+      const useNamedFlag = Boolean(chosenProfile.name && chosenProfile.hasExplicitIniName !== false);
+      const args = useNamedFlag
         ? ['-P', chosenProfile.name, ...urls]
         : ['--profile', profileDir, ...urls];
       proc = spawn(firefoxBin, args, {
@@ -620,10 +681,10 @@ class BrowserAuthManager {
 
       this._emitState();
 
-      // Auto-complete single-provider sign-in once the target provider transitions to authenticated
+      // Auto-complete single-provider sign-in only when the target provider NEWLY transitions to authenticated
       if (!isInitialSeed && !isFinal && !job.closed && !job.autoCloseScheduled && job.mode === 'single') {
         const targetKey = job.targetProvider === 'gemini' ? 'google' : job.targetProvider;
-        if (auth[targetKey]) {
+        if (!job.initialAuth[targetKey] && auth[targetKey]) {
           job.autoCloseScheduled = true;
           setTimeout(() => {
             if (this.activeJob === job && !job.closed) {
@@ -747,5 +808,7 @@ module.exports = {
   BrowserAuthManager,
   resolveFirefoxBinary,
   buildGoogleSignInUrl,
-  buildSignInUrls
+  buildSignInUrls,
+  buildProviderAppUrl,
+  shouldHandOffGoogleAuthToFirefox
 };

@@ -17,17 +17,26 @@ const {
   applyWalFrames,
   discoverFirefoxSessions,
   extractProfileCookiesAndEmail,
+  findDefaultReleaseFirefoxProfile,
   importCookiesIntoElectronSession,
   listFirefoxProfiles
 } = require('../src/firefox-importer');
 const {
   buildGoogleSignInUrl,
-  buildSignInUrls
+  buildSignInUrls,
+  buildProviderAppUrl,
+  shouldHandOffGoogleAuthToFirefox
 } = require('../src/browser-auth');
 const {
   ContextEngine,
   extractPartialToolJsonFields
 } = require('../src/context-engine');
+const {
+  PROMPT_RETRY_COOLDOWN_MS,
+  SILENT_STALL_RETRY_COOLDOWN_MS,
+  isGooglePopupRetryPromptText,
+  evaluateSsoStepAttempt
+} = require('../src/sso-helper');
 
 let nodeSqlite = null;
 try {
@@ -665,4 +674,235 @@ test('Linux: closing targets the browser itself, not launchers, helpers or other
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+});
+
+test('findDefaultReleaseFirefoxProfile selects default-release over legacy default and custom profiles', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-defrel-'));
+  const legacyDir = path.join(root, 'aaaa1111.default');
+  const releaseDir = path.join(root, 'bbbb2222.default-release');
+  const customDir = path.join(root, 'cccc3333.Work');
+  fs.mkdirSync(legacyDir, { recursive: true });
+  fs.mkdirSync(releaseDir, { recursive: true });
+  fs.mkdirSync(customDir, { recursive: true });
+
+  fs.writeFileSync(path.join(root, 'profiles.ini'), [
+    '[Install4F96D1932A9F858E]',
+    'Default=bbbb2222.default-release',
+    'Locked=1',
+    '',
+    '[Profile0]',
+    'Name=default',
+    'IsRelative=1',
+    'Path=aaaa1111.default',
+    'Default=1',
+    '',
+    '[Profile1]',
+    'Name=default-release',
+    'IsRelative=1',
+    'Path=bbbb2222.default-release',
+    '',
+    '[Profile2]',
+    'Name=Work',
+    'IsRelative=1',
+    'Path=cccc3333.Work',
+    ''
+  ].join('\n'));
+
+  const resolved = findDefaultReleaseFirefoxProfile([root]);
+  assert.ok(resolved, 'Expected default-release profile to be resolved');
+  assert.equal(resolved.name, 'default-release');
+  assert.equal(resolved.hasExplicitIniName, true);
+  assert.equal(resolved.dir, fs.realpathSync(releaseDir));
+
+  // Also verify refreshed default-release-1 folder detection without profiles.ini
+  const rootRefreshed = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-defrel1-'));
+  const refreshedDir = path.join(rootRefreshed, 'dddd4444.default-release-1');
+  fs.mkdirSync(refreshedDir, { recursive: true });
+  fs.writeFileSync(path.join(refreshedDir, 'prefs.js'), '');
+
+  const resolvedRefreshed = findDefaultReleaseFirefoxProfile([rootRefreshed]);
+  assert.ok(resolvedRefreshed);
+  assert.equal(resolvedRefreshed.dir, fs.realpathSync(refreshedDir));
+  assert.equal(resolvedRefreshed.hasExplicitIniName, false);
+
+  fs.rmSync(root, { recursive: true, force: true });
+  fs.rmSync(rootRefreshed, { recursive: true, force: true });
+});
+
+test('shouldHandOffGoogleAuthToFirefox allows Gemini passive redirects and in-app OAuth Account Chooser when Google cookies exist', () => {
+  // 1. Passive Gemini SSO handshakes must NEVER be aborted (prevents Gemini about:blank white screen + Firefox loop)
+  assert.equal(
+    shouldHandOffGoogleAuthToFirefox(
+      'https://accounts.google.com/ServiceLogin?passive=1209600&continue=https%3A%2F%2Fgemini.google.com%2Fapp',
+      { hasGoogleCookies: false }
+    ),
+    false
+  );
+  assert.equal(
+    shouldHandOffGoogleAuthToFirefox(
+      'https://accounts.google.com/CheckCookie?continue=https%3A%2F%2Fgemini.google.com%2Fapp',
+      { hasGoogleCookies: true }
+    ),
+    false
+  );
+
+  // 2. When Google SSO cookies are synced, Claude/ChatGPT "Continue with Google" OAuth popups stay inside Electron
+  assert.equal(
+    shouldHandOffGoogleAuthToFirefox(
+      'https://accounts.google.com/o/oauth2/v2/auth?client_id=claude&redirect_uri=https%3A%2F%2Fclaude.ai',
+      { hasGoogleCookies: true }
+    ),
+    false
+  );
+
+  // 3. When NO Google cookies exist yet, interactive sign-in hands off to Firefox
+  assert.equal(
+    shouldHandOffGoogleAuthToFirefox(
+      'https://accounts.google.com/v3/signin/identifier?flowName=GlifWebSignIn',
+      { hasGoogleCookies: false }
+    ),
+    true
+  );
+
+  // 4. Explicit embedded-browser rejection always falls back to Firefox
+  assert.equal(
+    shouldHandOffGoogleAuthToFirefox(
+      'https://accounts.google.com/v3/signin/rejected?epv=1',
+      { hasGoogleCookies: true }
+    ),
+    true
+  );
+
+  // 5. Gemini URL routes multi-account Google cookie jars by account email (?authuser=)
+  assert.equal(
+    buildProviderAppUrl('gemini', 'https://gemini.google.com/app', { email: 'second.acct@gmail.com' }),
+    'https://gemini.google.com/app?authuser=second.acct%40gmail.com'
+  );
+  assert.equal(
+    buildProviderAppUrl('claude', 'https://claude.ai/new', { email: 'second.acct@gmail.com' }),
+    'https://claude.ai/new'
+  );
+});
+
+test('SSO popup retry helper detects "Google didn\'t open" banners and bounds retries', () => {
+  assert.equal(
+    isGooglePopupRetryPromptText("Google didn't open. Press Continue with Google again."),
+    true
+  );
+  assert.equal(
+    isGooglePopupRetryPromptText('Google didn’t open. Press Continue with Google again.'),
+    true
+  );
+  assert.equal(
+    isGooglePopupRetryPromptText('google didnt open. press continue with google again.'),
+    true
+  );
+  assert.equal(
+    isGooglePopupRetryPromptText('Continue with Google or sign in with email'),
+    false
+  );
+
+  // 1. Initial attempt always clicks
+  const first = evaluateSsoStepAttempt(undefined, {
+    now: 1000,
+    allowPopupRetry: true,
+    retryPromptVisible: false
+  });
+  assert.deepEqual(first, {
+    shouldClick: true,
+    isRetry: false,
+    markPromptRetried: false
+  });
+
+  // 2. Non-popup steps never retry
+  const afterSingleStep = { count: 1, lastClickedAt: 1000, retriedForPrompt: false, exhausted: false };
+  assert.deepEqual(
+    evaluateSsoStepAttempt(afterSingleStep, {
+      now: 9000,
+      allowPopupRetry: false,
+      retryPromptVisible: true
+    }),
+    { shouldClick: false }
+  );
+
+  // 3. When "Google didn't open" banner appears, waits for cooldown and retries ONCE without looping
+  assert.deepEqual(
+    evaluateSsoStepAttempt(afterSingleStep, {
+      now: 1000 + PROMPT_RETRY_COOLDOWN_MS - 100,
+      allowPopupRetry: true,
+      retryPromptVisible: true
+    }),
+    { shouldClick: false }
+  );
+  const promptRetry = evaluateSsoStepAttempt(afterSingleStep, {
+    now: 1000 + PROMPT_RETRY_COOLDOWN_MS,
+    allowPopupRetry: true,
+    retryPromptVisible: true
+  });
+  assert.deepEqual(promptRetry, {
+    shouldClick: true,
+    isRetry: true,
+    markPromptRetried: true
+  });
+
+  const afterPromptRetry = {
+    count: 2,
+    lastClickedAt: 3000,
+    retriedForPrompt: true,
+    exhausted: false
+  };
+  assert.deepEqual(
+    evaluateSsoStepAttempt(afterPromptRetry, {
+      now: 15000,
+      allowPopupRetry: true,
+      retryPromptVisible: true
+    }),
+    { shouldClick: false }
+  );
+
+  // 4. Silent pre-hydration stall retries once after 4.5s, and can still perform 1 prompt retry if needed
+  const silentRetry = evaluateSsoStepAttempt(afterSingleStep, {
+    now: 1000 + SILENT_STALL_RETRY_COOLDOWN_MS,
+    allowPopupRetry: true,
+    retryPromptVisible: false
+  });
+  assert.deepEqual(silentRetry, {
+    shouldClick: true,
+    isRetry: true,
+    markPromptRetried: false
+  });
+
+  const afterSilentRetry = {
+    count: 2,
+    lastClickedAt: 6000,
+    retriedForPrompt: false,
+    exhausted: false
+  };
+  assert.deepEqual(
+    evaluateSsoStepAttempt(afterSilentRetry, {
+      now: 15000,
+      allowPopupRetry: true,
+      retryPromptVisible: false
+    }),
+    { shouldClick: false }
+  );
+  const finalPromptRetry = evaluateSsoStepAttempt(afterSilentRetry, {
+    now: 6000 + PROMPT_RETRY_COOLDOWN_MS,
+    allowPopupRetry: true,
+    retryPromptVisible: true
+  });
+  assert.deepEqual(finalPromptRetry, {
+    shouldClick: true,
+    isRetry: true,
+    markPromptRetried: true
+  });
+
+  // 5. Exhausted state (popup already opened previously) never retries
+  assert.deepEqual(
+    evaluateSsoStepAttempt(
+      { count: 1, lastClickedAt: 1000, retriedForPrompt: false, exhausted: true },
+      { now: 9000, allowPopupRetry: true, retryPromptVisible: true }
+    ),
+    { shouldClick: false }
+  );
 });

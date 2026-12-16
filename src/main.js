@@ -22,12 +22,17 @@ const {
   resolveSignInBrowser
 } = require('./browsers');
 const {
+  findDefaultReleaseFirefoxProfile,
+  extractProfileCookiesAndEmail,
+  hasAuthenticatedProviderCookies,
   listFirefoxProfiles,
   importCookiesIntoElectronSession,
   isGptAuthCookieName
 } = require('./firefox-importer');
 const {
-  BrowserAuthManager
+  BrowserAuthManager,
+  buildProviderAppUrl,
+  shouldHandOffGoogleAuthToFirefox
 } = require('./browser-auth');
 const {
   ContextEngine
@@ -70,6 +75,111 @@ let layoutMetrics = {
 };
 
 let lastFirefoxProfilesCache = [];
+const lastAutoAuthHandoffByAccount = new Map();
+const liveVerifiedAuthByAccount = new Map();
+
+let ssoBatchRunner = {
+  active: false,
+  steps: [], // [{ accountId, providerId }]
+  index: 0,
+  pausedReason: null,
+  stepTimer: null
+};
+
+function broadcastSsoBatchState() {
+  if (!ssoBatchRunner.active) {
+    broadcast('hub:sso-batch-state', { active: false });
+    return;
+  }
+  const step = ssoBatchRunner.steps[ssoBatchRunner.index] || null;
+  const acct = step && store ? store.getAccountById(step.accountId) : null;
+  broadcast('hub:sso-batch-state', {
+    active: true,
+    stepNumber: Math.min(ssoBatchRunner.steps.length, ssoBatchRunner.index + 1),
+    totalSteps: ssoBatchRunner.steps.length,
+    accountId: step ? step.accountId : null,
+    accountLabel: acct ? acct.label : '',
+    providerId: step ? step.providerId : null,
+    providerName: step ? PROVIDERS[step.providerId].name : '',
+    pausedReason: ssoBatchRunner.pausedReason || null
+  });
+}
+
+function stopSsoBatchRunner(toastMessage = null) {
+  if (ssoBatchRunner.stepTimer) {
+    clearTimeout(ssoBatchRunner.stepTimer);
+    ssoBatchRunner.stepTimer = null;
+  }
+  ssoBatchRunner = {
+    active: false,
+    steps: [],
+    index: 0,
+    pausedReason: null,
+    stepTimer: null
+  };
+  broadcastSsoBatchState();
+  if (toastMessage) sendToast(toastMessage, 'info');
+}
+
+function runCurrentSsoBatchStep() {
+  if (!ssoBatchRunner.active) return;
+  if (ssoBatchRunner.stepTimer) {
+    clearTimeout(ssoBatchRunner.stepTimer);
+    ssoBatchRunner.stepTimer = null;
+  }
+
+  // Skip any steps that already became authenticated
+  while (ssoBatchRunner.index < ssoBatchRunner.steps.length) {
+    const candidate = ssoBatchRunner.steps[ssoBatchRunner.index];
+    const acct = store.getAccountById(candidate.accountId);
+    if (!acct || (acct.authStatus && acct.authStatus[candidate.providerId])) {
+      ssoBatchRunner.index++;
+      continue;
+    }
+    break;
+  }
+
+  if (ssoBatchRunner.index >= ssoBatchRunner.steps.length) {
+    stopSsoBatchRunner('Completed Google SSO sign-in across Claude and ChatGPT');
+    return;
+  }
+
+  ssoBatchRunner.pausedReason = null;
+  const step = ssoBatchRunner.steps[ssoBatchRunner.index];
+  store.setActiveProvider(step.providerId);
+  store.setActiveAccount(step.accountId, step.providerId);
+  showActiveProviderAccount({ initialUrl: PROVIDERS[step.providerId].loginUrl });
+  broadcastSnapshot();
+  broadcastSsoBatchState();
+
+  // If automatic SSO hasn't completed within 16s (e.g. first-time account registration form), surface manual pause hint
+  ssoBatchRunner.stepTimer = setTimeout(() => {
+    if (!ssoBatchRunner.active) return;
+    const cur = ssoBatchRunner.steps[ssoBatchRunner.index];
+    if (cur && cur.accountId === step.accountId && cur.providerId === step.providerId && !ssoBatchRunner.pausedReason) {
+      ssoBatchRunner.pausedReason = 'Waiting for on-screen confirmation or first-time profile setup';
+      broadcastSsoBatchState();
+    }
+  }, 16_000);
+}
+
+function getProviderUrlForAccount(providerId, account = null) {
+  const acct = account || (store ? store.getActiveAccount(providerId) : null);
+  return buildProviderAppUrl(providerId, PROVIDERS[providerId].url, acct);
+}
+
+function buildDarkAuthWaitingDataUrl(providerName, accountLabel) {
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+    html,body{margin:0;height:100%;background:#111214;color:#f2f3f5;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center}
+    .box{max-width:420px;padding:24px 28px;border-radius:10px;background:#1b1c20;border:1px solid rgba(255,255,255,0.08);text-align:center}
+    h3{margin:0 0 8px;font-size:15px;font-weight:600}
+    p{margin:0;font-size:13px;color:#a1a5b0;line-height:1.5}
+  </style></head><body><div class="box">
+    <h3>Completing ${providerName} Sign-In in Firefox</h3>
+    <p>Sign into Google for <strong>${accountLabel}</strong> in the opened Firefox window, then click <strong>Sync &amp; Return</strong> in the banner above.</p>
+  </div></body></html>`;
+  return `data:text/html;charset=utf-8,${encodeURIComponent(html)}`;
+}
 
 function broadcast(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -113,25 +223,33 @@ function sendToast(message, type = 'info') {
   broadcast('hub:toast', { message, type, timestamp: Date.now() });
 }
 
-/**
- * Google blocks interactive password/OAuth sign-in inside embedded browser frameworks
- * ("This browser or app may not be secure"). Intercept accounts.google.com navigation
- * and hand off to Firefox, then sync cookies back.
- */
-function isGoogleInteractiveAuthUrl(rawUrl) {
-  if (!rawUrl) return false;
-  try {
-    const u = new URL(rawUrl);
-    if (u.hostname.toLowerCase() !== 'accounts.google.com') return false;
-    const p = u.pathname.toLowerCase();
-    // Ignore silent background cookie-rotation iframes
-    if (p.includes('rotatecookies') || p.includes('checkconnection') || p.includes('listaccounts')) {
-      return false;
+function shouldDelegateGoogleUrlForAccount(rawUrl, accountId) {
+  const liveAcct = store ? store.getAccountById(accountId) : null;
+  const hasGoogleCookies = Boolean(liveAcct && liveAcct.authStatus && liveAcct.authStatus.google);
+  return shouldHandOffGoogleAuthToFirefox(rawUrl, { hasGoogleCookies });
+}
+
+function triggerAutoFirefoxHandoff({ accountId, providerId, viewWebContents = null }) {
+  const now = Date.now();
+  const prevAt = lastAutoAuthHandoffByAccount.get(accountId) || 0;
+  if (viewWebContents && !viewWebContents.isDestroyed()) {
+    const curUrl = viewWebContents.getURL();
+    if (!curUrl || curUrl === 'about:blank') {
+      const liveAcct = store ? store.getAccountById(accountId) : null;
+      viewWebContents.loadURL(
+        buildDarkAuthWaitingDataUrl(PROVIDERS[providerId].name, liveAcct ? liveAcct.label : 'Account')
+      );
     }
-    return true;
-  } catch (_) {
-    return false;
   }
+  if (now - prevAt < 6500) {
+    return;
+  }
+  lastAutoAuthHandoffByAccount.set(accountId, now);
+  startBrowserSignIn({
+    accountId,
+    targetProvider: providerId,
+    mode: 'single'
+  });
 }
 
 function isOAuthOrAppPopupUrl(rawUrl) {
@@ -140,6 +258,7 @@ function isOAuthOrAppPopupUrl(rawUrl) {
     const u = new URL(rawUrl);
     const h = u.hostname.toLowerCase();
     const allowedDomains = [
+      'accounts.google.com',
       'claude.ai',
       'anthropic.com',
       'chatgpt.com',
@@ -204,12 +323,13 @@ async function refreshAccountAuthStatus(accountId) {
       }
     }
 
+    const liveVerified = liveVerifiedAuthByAccount.get(accountId) || {};
     const prev = acct.authStatus || {};
     const next = {
       google,
-      gemini: google,
-      claude,
-      gpt
+      gemini: google || Boolean(liveVerified.gemini),
+      claude: claude || Boolean(liveVerified.claude),
+      gpt: gpt || Boolean(liveVerified.gpt)
     };
 
     const changed =
@@ -221,12 +341,27 @@ async function refreshAccountAuthStatus(accountId) {
     if (changed) {
       store.updateAccount(accountId, { authStatus: next });
       store.clearCooldownsForSignedOutAccounts();
+      for (const entry of viewPool.values()) {
+        if (entry.accountId === accountId) {
+          sendAccountConfigToView(entry.view.webContents, store.getAccountById(accountId), entry.providerId);
+        }
+      }
       broadcast('hub:auth-changed', {
         accountId,
         previous: prev,
         current: next
       });
       broadcastSnapshot();
+
+      if (ssoBatchRunner.active) {
+        const curStep = ssoBatchRunner.steps[ssoBatchRunner.index];
+        if (curStep && curStep.accountId === accountId && next[curStep.providerId]) {
+          ssoBatchRunner.index++;
+          setTimeout(() => {
+            if (ssoBatchRunner.active) runCurrentSsoBatchStep();
+          }, 850);
+        }
+      }
     }
     return { prev, next, changed };
   } catch (err) {
@@ -256,7 +391,9 @@ async function startBrowserSignIn({ accountId, targetProvider = null, mode = 'al
   }
 
   const chosenProfile = browser.engine === 'firefox'
-    ? (customFirefoxProfile === undefined ? acct.firefoxProfile : customFirefoxProfile)
+    ? (customFirefoxProfile !== undefined
+      ? customFirefoxProfile
+      : (acct.firefoxProfile || findDefaultReleaseFirefoxProfile() || null))
     : null;
 
   // Exit fullscreen temporarily so the Firefox window opens visibly above the hub
@@ -302,14 +439,54 @@ function restoreFullscreenIfNeeded() {
   }
 }
 
+/**
+ * After an in-app "Continue with Google" popup closes, make sure the page behind it really signs in.
+ * The popup can finish and set the login cookie while the opener page never hears back (the
+ * hand-over between the two windows is not always delivered inside Electron). In that case the
+ * login is already in this account's session, so reloading the provider page picks it up.
+ * If no login arrived at all, fall back to the external sign-in browser, which is known to work.
+ */
+async function reconcileAfterOAuthPopup({ accountId, providerId, view, completedTrip }) {
+  if (providerId === 'gemini') {
+    refreshAccountAuthStatus(accountId);
+    return;
+  }
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const delays = [500, 1500, 3000, 4500];
+  for (const wait of delays) {
+    await sleep(wait);
+    const acct = store ? store.getAccountById(accountId) : null;
+    if (!acct) return;
+    await refreshAccountAuthStatus(accountId);
+    const live = store.getAccountById(accountId);
+    if (live && live.authStatus && live.authStatus[providerId]) {
+      const wc = view && view.webContents;
+      if (wc && !wc.isDestroyed()) {
+        wc.loadURL(getProviderUrlForAccount(providerId, live));
+      }
+      return;
+    }
+  }
+
+  const acct = store ? store.getAccountById(accountId) : null;
+  if (!acct) return;
+  console.warn(`[sso-popup:${providerId}] popup closed but no ${providerId} login cookie arrived (completedTrip=${completedTrip})`);
+  // Only step in when the popup went all the way through; a popup the user just closed stays closed
+  if (completedTrip && !(browserAuth && browserAuth.isRunning())) {
+    sendToast(`${PROVIDERS[providerId].name} didn't accept the in-app Google sign-in. Finishing it in your browser instead.`, 'warning');
+    triggerAutoFirefoxHandoff({ accountId, providerId });
+  }
+}
+
 function reloadAuthenticatedViewsForAccount(accountId, { newlyAuthedProviders = [], forceActive = false } = {}) {
+  const liveAcct = store ? store.getAccountById(accountId) : null;
   for (const entry of viewPool.values()) {
     if (entry.accountId !== accountId) continue;
     const shouldReload =
       newlyAuthedProviders.includes(entry.providerId) ||
       (forceActive && activeViewKey === `${entry.providerId}::${entry.accountId}`);
     if (shouldReload && !entry.view.webContents.isDestroyed()) {
-      entry.view.webContents.loadURL(PROVIDERS[entry.providerId].url);
+      entry.view.webContents.loadURL(getProviderUrlForAccount(entry.providerId, liveAcct));
     }
   }
 }
@@ -398,14 +575,18 @@ function attachShortcutHandler(webContents) {
 }
 
 function sendAccountConfigToView(webContents, account, providerId = null) {
-  if (!webContents || webContents.isDestroyed()) return;
+  if (!webContents || webContents.isDestroyed() || !account) return;
+  const liveAcct = (store && store.getAccountById(account.id)) || account;
   webContents.send('ai-view:config', {
-    accountId: account.id,
-    email: account.email || '',
-    autoFillLoginEmail: Boolean(store.state.preferences.autoFillLoginEmail)
+    accountId: liveAcct.id,
+    email: liveAcct.email || '',
+    autoFillLoginEmail: Boolean(store.state.preferences.autoFillLoginEmail),
+    hasGoogleSso: Boolean(liveAcct.authStatus && liveAcct.authStatus.google),
+    isProviderAuthed: Boolean(providerId && liveAcct.authStatus && liveAcct.authStatus[providerId]),
+    autoConnectSso: Boolean(store.state.preferences.autoConnectSso !== false)
   });
   if (providerId) {
-    syncViewContextMeta(webContents, providerId, account.id);
+    syncViewContextMeta(webContents, providerId, liveAcct.id);
   }
 }
 
@@ -464,6 +645,9 @@ function getOrCreateView(providerId, account, initialUrl = null) {
     const entry = viewPool.get(key);
     entry.lastTouched = Date.now();
     if (initialUrl) {
+      if (entry.popupState) {
+        entry.popupState.lastPopupCreatedAt = 0;
+      }
       entry.view.webContents.loadURL(initialUrl);
     }
     sendAccountConfigToView(entry.view.webContents, account, providerId);
@@ -487,6 +671,15 @@ function getOrCreateView(providerId, account, initialUrl = null) {
     }
   }
 
+  const liveInitialAcct = store.getAccountById(account.id) || account;
+  const buildPreloadArgs = (acctSnap) => [
+    `--ai-hub-account-id=${acctSnap.id}`,
+    `--ai-hub-provider-id=${providerId}`,
+    `--ai-hub-account-email=${acctSnap.email || ''}`,
+    `--ai-hub-has-google-sso=${acctSnap.authStatus && acctSnap.authStatus.google ? '1' : '0'}`,
+    `--ai-hub-autoconnect-sso=${store.state.preferences.autoConnectSso !== false ? '1' : '0'}`
+  ];
+
   const view = new WebContentsView({
     webPreferences: {
       partition: account.partition,
@@ -495,10 +688,7 @@ function getOrCreateView(providerId, account, initialUrl = null) {
       nodeIntegration: false,
       sandbox: false,
       spellcheck: true,
-      additionalArguments: [
-        `--ai-hub-account-id=${account.id}`,
-        `--ai-hub-provider-id=${providerId}`
-      ]
+      additionalArguments: buildPreloadArgs(liveInitialAcct)
     }
   });
 
@@ -510,32 +700,38 @@ function getOrCreateView(providerId, account, initialUrl = null) {
   attachShortcutHandler(view.webContents);
   attachLoadFailurePage(view.webContents, providerId);
 
-  // Intercept main-frame navigations/redirects to accounts.google.com and hand off to Firefox
+  // Only hand off to Firefox when Google requires an unauthenticated password login or rejects an embedded flow
   const interceptGoogleAuth = (event, url) => {
-    if (isGoogleInteractiveAuthUrl(url)) {
+    if (shouldDelegateGoogleUrlForAccount(url, account.id)) {
       event.preventDefault();
-      startBrowserSignIn({
+      triggerAutoFirefoxHandoff({
         accountId: account.id,
-        targetProvider: providerId,
-        mode: 'single'
+        providerId,
+        viewWebContents: view.webContents
       });
     }
   };
   view.webContents.on('will-navigate', interceptGoogleAuth);
   view.webContents.on('will-redirect', interceptGoogleAuth);
 
-  // Intercept Google OAuth popups ("Continue with Google" on Claude / ChatGPT)
+  const popupState = {
+    openPopups: new Set(),
+    lastPopupCreatedAt: 0
+  };
+
+  // Allow 1-click Google OAuth Account Chooser popups inside Electron when Google cookies are already synced
   view.webContents.setWindowOpenHandler(({ url }) => {
-    if (isGoogleInteractiveAuthUrl(url)) {
-      startBrowserSignIn({
+    if (shouldDelegateGoogleUrlForAccount(url, account.id)) {
+      popupState.lastPopupCreatedAt = Date.now();
+      triggerAutoFirefoxHandoff({
         accountId: account.id,
-        targetProvider: providerId,
-        mode: 'single'
+        providerId
       });
       return { action: 'deny' };
     }
 
     if (isOAuthOrAppPopupUrl(url)) {
+      const liveAcct = store.getAccountById(account.id) || account;
       return {
         action: 'allow',
         overrideBrowserWindowOptions: {
@@ -544,17 +740,15 @@ function getOrCreateView(providerId, account, initialUrl = null) {
           parent: mainWindow,
           modal: false,
           autoHideMenuBar: true,
-          title: `Sign in: ${account.label}`,
+          backgroundColor: '#111214',
+          title: `Sign in: ${liveAcct.label}`,
           webPreferences: {
             partition: account.partition,
             preload: path.join(__dirname, 'preload-ai.js'),
             contextIsolation: true,
             nodeIntegration: false,
             sandbox: false,
-            additionalArguments: [
-              `--ai-hub-account-id=${account.id}`,
-              `--ai-hub-provider-id=${providerId}`
-            ]
+            additionalArguments: buildPreloadArgs(liveAcct)
           }
         }
       };
@@ -566,28 +760,57 @@ function getOrCreateView(providerId, account, initialUrl = null) {
     return { action: 'deny' };
   });
 
-  // Also watch child popups (e.g. about:blank popup that subsequently redirects to accounts.google.com!)
+  // Watch child OAuth popups (e.g. if Google rejects an expired session inside the popup)
   view.webContents.on('did-create-window', (popupWin) => {
+    popupState.openPopups.add(popupWin);
+    popupState.lastPopupCreatedAt = Date.now();
     popupWin.webContents.setUserAgent(cleanUserAgent);
+    if (!popupWin.isDestroyed()) {
+      popupWin.focus();
+    }
     const interceptPopupGoogle = (event, url) => {
-      if (isGoogleInteractiveAuthUrl(url)) {
+      if (shouldDelegateGoogleUrlForAccount(url, account.id)) {
         event.preventDefault();
         if (!popupWin.isDestroyed()) popupWin.close();
-        startBrowserSignIn({
+        triggerAutoFirefoxHandoff({
           accountId: account.id,
-          targetProvider: providerId,
-          mode: 'single'
+          providerId
         });
       }
     };
     popupWin.webContents.on('will-navigate', interceptPopupGoogle);
     popupWin.webContents.on('will-redirect', interceptPopupGoogle);
+    popupWin.webContents.on('dom-ready', () => {
+      sendAccountConfigToView(popupWin.webContents, account, providerId);
+    });
     popupWin.webContents.on('did-finish-load', () => {
-      sendAccountConfigToView(popupWin.webContents, account);
+      sendAccountConfigToView(popupWin.webContents, account, providerId);
       refreshAccountAuthStatus(account.id);
     });
+
+    // Remember how far the popup got, so a popup that finished its trip but left the page signed out
+    // can be told apart from one the user simply closed
+    let visitedGoogle = false;
+    let reachedProviderAfterGoogle = false;
+    popupWin.webContents.on('did-navigate', (_e, navUrl) => {
+      try {
+        const u = new URL(navUrl);
+        const h = u.hostname.toLowerCase();
+        console.log(`[sso-popup:${providerId}] ${h}${u.pathname}`);
+        if (h === 'accounts.google.com') visitedGoogle = true;
+        else if (visitedGoogle && /(^|\.)(claude\.ai|anthropic\.com|chatgpt\.com|openai\.com)$/.test(h)) {
+          reachedProviderAfterGoogle = true;
+        }
+      } catch (_) {}
+    });
     popupWin.on('closed', () => {
-      refreshAccountAuthStatus(account.id);
+      popupState.openPopups.delete(popupWin);
+      reconcileAfterOAuthPopup({
+        accountId: account.id,
+        providerId,
+        view,
+        completedTrip: reachedProviderAfterGoogle
+      });
     });
   });
 
@@ -617,14 +840,15 @@ function getOrCreateView(providerId, account, initialUrl = null) {
   mainWindow.contentView.addChildView(view);
   view.setVisible(false);
 
-  const targetUrl = initialUrl || PROVIDERS[providerId].url;
+  const targetUrl = initialUrl || getProviderUrlForAccount(providerId, account);
   view.webContents.loadURL(targetUrl);
 
   const entry = {
     view,
     providerId,
     accountId: account.id,
-    lastTouched: Date.now()
+    lastTouched: Date.now(),
+    popupState
   };
   viewPool.set(key, entry);
   return entry;
@@ -633,6 +857,9 @@ function getOrCreateView(providerId, account, initialUrl = null) {
 function destroyViewByKey(key) {
   const entry = viewPool.get(key);
   if (!entry) return;
+  if (entry.popupState) {
+    entry.popupState.openPopups.clear();
+  }
   viewPool.delete(key);
   if (activeViewKey === key) activeViewKey = null;
   try {
@@ -688,7 +915,7 @@ function showActiveProviderAccount({ initialUrl = null } = {}) {
 
   broadcast('hub:view-loading', {
     loading: entry.view.webContents.isLoading(),
-    url: entry.view.webContents.getURL() || initialUrl || PROVIDERS[providerId].url
+    url: entry.view.webContents.getURL() || initialUrl || getProviderUrlForAccount(providerId, account)
   });
 
   schedulePrewarm();
@@ -1034,8 +1261,8 @@ function registerIpcHandlers() {
       contextEngine.activateEphemeralSession({ resetEphemeral: true });
     }
     if (activeViewKey && viewPool.has(activeViewKey)) {
-      const { view, providerId } = viewPool.get(activeViewKey);
-      view.webContents.loadURL(PROVIDERS[providerId].url);
+      const { view, providerId, accountId } = viewPool.get(activeViewKey);
+      view.webContents.loadURL(getProviderUrlForAccount(providerId, store.getAccountById(accountId)));
     }
     broadcastSnapshot();
     return store.getSnapshot();
@@ -1264,7 +1491,7 @@ function registerIpcHandlers() {
     } else if (action === 'reload') {
       wc.reload();
     } else if (action === 'home' || action === 'new-chat') {
-      wc.loadURL(PROVIDERS[providerId].url);
+      wc.loadURL(getProviderUrlForAccount(providerId, store.getAccountById(accountId)));
     } else if (action === 'google-sso') {
       startBrowserSignIn({ accountId, targetProvider: providerId, mode: 'all' });
     }
@@ -1302,6 +1529,20 @@ function registerIpcHandlers() {
     if (acct) {
       sendAccountConfigToView(event.sender, acct, providerId || store.getActiveProvider());
     }
+  });
+
+  ipcMain.on('ai-view:provider-authenticated', async (_e, { accountId, providerId, email }) => {
+    if (!accountId || !PROVIDER_IDS.includes(providerId)) return;
+    const acct = store.getAccountById(accountId);
+    if (!acct) return;
+
+    const prevLive = liveVerifiedAuthByAccount.get(accountId) || {};
+    liveVerifiedAuthByAccount.set(accountId, { ...prevLive, [providerId]: true });
+
+    if (email && !acct.email) {
+      store.updateAccount(accountId, { email });
+    }
+    await refreshAccountAuthStatus(accountId);
   });
 
   ipcMain.on('ai-view:user-turn', (_e, { accountId, providerId, text }) => {
@@ -1378,8 +1619,8 @@ function registerIpcHandlers() {
       activate: true
     });
     if (startNewChat && activeViewKey && viewPool.has(activeViewKey)) {
-      const { view, providerId } = viewPool.get(activeViewKey);
-      view.webContents.loadURL(PROVIDERS[providerId].url);
+      const { view, providerId, accountId } = viewPool.get(activeViewKey);
+      view.webContents.loadURL(getProviderUrlForAccount(providerId, store.getAccountById(accountId)));
     }
     broadcastSnapshot();
     return { project, snapshot: store.getSnapshot() };
@@ -1388,8 +1629,8 @@ function registerIpcHandlers() {
   ipcMain.handle('hub:select-project', (_e, { projectId, startNewChat = false } = {}) => {
     const project = contextEngine.selectProject(projectId);
     if (startNewChat && activeViewKey && viewPool.has(activeViewKey)) {
-      const { view, providerId } = viewPool.get(activeViewKey);
-      view.webContents.loadURL(PROVIDERS[providerId].url);
+      const { view, providerId, accountId } = viewPool.get(activeViewKey);
+      view.webContents.loadURL(getProviderUrlForAccount(providerId, store.getAccountById(accountId)));
     }
     broadcastSnapshot();
     return { project, snapshot: store.getSnapshot() };
@@ -1398,8 +1639,8 @@ function registerIpcHandlers() {
   ipcMain.handle('hub:start-ephemeral-session', (_e, { resetEphemeral = false, startNewChat = true } = {}) => {
     contextEngine.activateEphemeralSession({ resetEphemeral });
     if (startNewChat && activeViewKey && viewPool.has(activeViewKey)) {
-      const { view, providerId } = viewPool.get(activeViewKey);
-      view.webContents.loadURL(PROVIDERS[providerId].url);
+      const { view, providerId, accountId } = viewPool.get(activeViewKey);
+      view.webContents.loadURL(getProviderUrlForAccount(providerId, store.getAccountById(accountId)));
     }
     broadcastSnapshot();
     return { snapshot: store.getSnapshot() };
@@ -1501,6 +1742,146 @@ function registerIpcHandlers() {
 
   ipcMain.on('ai-view:limit-detected', (_e, payload) => {
     handleDetectedRateLimit(payload);
+  });
+
+  ipcMain.on('ai-view:sso-gate-detected', (_e, { accountId, providerId, reason }) => {
+    if (!ssoBatchRunner.active) return;
+    const curStep = ssoBatchRunner.steps[ssoBatchRunner.index];
+    if (curStep && curStep.accountId === accountId && curStep.providerId === providerId) {
+      ssoBatchRunner.pausedReason = reason || 'Complete the verification step on screen to continue';
+      broadcastSsoBatchState();
+    }
+  });
+
+  // Synthesize a trusted mouse click inside the active WebContentsView or child OAuth popup
+  // so Chromium grants transient user activation for OAuth `window.open()` popups.
+  ipcMain.handle(
+    'ai-view:trusted-click',
+    async (event, { x, y, canHitPoint = false, isRetry = false, previousClickAt = 0 } = {}) => {
+      const wc = event.sender;
+      if (!wc || wc.isDestroyed()) return { sent: false };
+
+      let matchedKey = null;
+      let matchedEntry = null;
+      for (const [k, entry] of viewPool.entries()) {
+        if (entry.view && entry.view.webContents === wc) {
+          matchedKey = k;
+          matchedEntry = entry;
+          break;
+        }
+      }
+
+      if (matchedEntry) {
+        if (
+          matchedKey !== activeViewKey ||
+          layoutMetrics.overlayOpen ||
+          layoutMetrics.width <= 10 ||
+          layoutMetrics.height <= 10
+        ) {
+          return { sent: false, skippedHidden: true };
+        }
+        const ps = matchedEntry.popupState;
+        if (ps) {
+          if (ps.openPopups.size > 0) {
+            return { sent: false, popupAlreadyOpen: true };
+          }
+          if (isRetry && previousClickAt > 0 && ps.lastPopupCreatedAt >= previousClickAt) {
+            return { sent: false, popupAlreadyHandled: true };
+          }
+        }
+      } else {
+        const hostWin = BrowserWindow.fromWebContents(wc);
+        if (!hostWin || hostWin.isDestroyed() || !hostWin.isVisible()) {
+          return { sent: false, skippedHidden: true };
+        }
+      }
+
+      if (!canHitPoint || !Number.isFinite(x) || !Number.isFinite(y)) {
+        return { sent: false, useFallbackGesture: true };
+      }
+
+      const px = Math.max(1, Math.round(x));
+      const py = Math.max(1, Math.round(y));
+      try {
+        wc.focus();
+        wc.sendInputEvent({ type: 'mouseMove', x: px, y: py });
+        wc.sendInputEvent({ type: 'mouseDown', x: px, y: py, button: 'left', clickCount: 1 });
+        wc.sendInputEvent({ type: 'mouseUp', x: px, y: py, button: 'left', clickCount: 1 });
+        await new Promise((resolve) => setTimeout(resolve, 45));
+        const popupOpened = Boolean(
+          matchedEntry && matchedEntry.popupState && matchedEntry.popupState.openPopups.size > 0
+        );
+        return { sent: true, popupOpened };
+      } catch (_) {
+        return { sent: false, useFallbackGesture: true };
+      }
+    }
+  );
+
+  ipcMain.handle('hub:start-sso-batch', async () => {
+    // First, if default-release Firefox profile has Google cookies, seed any un-synced accounts automatically
+    const defaultProf = findDefaultReleaseFirefoxProfile();
+    if (defaultProf && defaultProf.dir) {
+      try {
+        const { cookies } = await extractProfileCookiesAndEmail(defaultProf.dir);
+        const ffAuth = hasAuthenticatedProviderCookies(cookies);
+        if (ffAuth.google && cookies.length > 0) {
+          const googleOnlyCookies = cookies.filter((c) => String(c.host || '').toLowerCase().endsWith('google.com'));
+          for (const acct of store.getAccounts()) {
+            if (!acct.authStatus.google && googleOnlyCookies.length > 0) {
+              ensurePartitionConfigured(acct);
+              const sess = session.fromPartition(acct.partition);
+              await importCookiesIntoElectronSession(sess, googleOnlyCookies);
+              await refreshAccountAuthStatus(acct.id);
+            }
+          }
+        }
+      } catch (_) {}
+    }
+
+    const steps = [];
+    for (const acct of store.getAccounts()) {
+      if (!acct.authStatus || !acct.authStatus.google) continue;
+      for (const pid of ['claude', 'gpt']) {
+        if (acct.enabledProviders && acct.enabledProviders[pid] === false) continue;
+        if (!acct.authStatus[pid]) {
+          steps.push({ accountId: acct.id, providerId: pid });
+        }
+      }
+    }
+
+    if (steps.length === 0) {
+      const anyGoogle = store.getAccounts().some((a) => a.authStatus && a.authStatus.google);
+      sendToast(
+        anyGoogle
+          ? 'All Google-synced accounts are already signed into Claude and ChatGPT'
+          : 'Sign into Google in Firefox first so accounts have Google SSO cookies',
+        anyGoogle ? 'success' : 'warning'
+      );
+      return { started: false, totalSteps: 0, snapshot: store.getSnapshot() };
+    }
+
+    ssoBatchRunner = {
+      active: true,
+      steps,
+      index: 0,
+      pausedReason: null,
+      stepTimer: null
+    };
+    runCurrentSsoBatchStep();
+    return { started: true, totalSteps: steps.length, snapshot: store.getSnapshot() };
+  });
+
+  ipcMain.handle('hub:skip-sso-batch-step', () => {
+    if (!ssoBatchRunner.active) return { active: false };
+    ssoBatchRunner.index++;
+    runCurrentSsoBatchStep();
+    return { active: ssoBatchRunner.active };
+  });
+
+  ipcMain.handle('hub:stop-sso-batch', () => {
+    stopSsoBatchRunner('Stopped SSO auto-connect queue');
+    return { active: false };
   });
 }
 

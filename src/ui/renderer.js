@@ -79,6 +79,14 @@
   const browserAuthTitleEl = $('browser-auth-title');
   const browserAuthPillsEl = $('browser-auth-pills');
 
+  const ssoConnectCalloutEl = $('sso-connect-callout');
+  const ssoPendingChipEl = $('sso-pending-chip');
+  const ssoBatchBannerEl = $('sso-batch-banner');
+  const ssoBatchTitleEl = $('sso-batch-title');
+  const ssoBatchDescEl = $('sso-batch-desc');
+
+  let ssoBatchState = { active: false };
+
   const stageEl = $('webview-stage');
   const stageStatusTextEl = $('stage-status-text');
   const overlayBackdropEl = $('overlay-backdrop');
@@ -278,6 +286,20 @@
     searchWrapEl.classList.toggle('hidden', snapshot.accounts.length < 6 && !searchQuery);
     tabAccountsCountEl.textContent = String(snapshot.accounts.length);
 
+    // Count accounts that have Google SSO cookies ready but still need Claude or ChatGPT login
+    let ssoPendingLogins = 0;
+    for (const a of snapshot.accounts) {
+      if (a.authStatus && a.authStatus.google) {
+        if ((!a.enabledProviders || a.enabledProviders.claude !== false) && !a.authStatus.claude) ssoPendingLogins++;
+        if ((!a.enabledProviders || a.enabledProviders.gpt !== false) && !a.authStatus.gpt) ssoPendingLogins++;
+      }
+    }
+    const showSsoCallout = ssoPendingLogins > 0 && !ssoBatchState.active;
+    ssoConnectCalloutEl.classList.toggle('hidden', !showSsoCallout);
+    if (showSsoCallout) {
+      ssoPendingChipEl.textContent = `${ssoPendingLogins} login${ssoPendingLogins === 1 ? '' : 's'}`;
+    }
+
     const filtered = snapshot.accounts.filter((acct) => {
       if (acct.enabledProviders && acct.enabledProviders[pid] === false) return false;
       if (searchQuery) {
@@ -338,7 +360,7 @@
     topUsageBadgeEl.textContent = d.long;
 
     // Only show "Sign in" when the current account needs it
-    const needsSignIn = d.kind === 'signedout' && !browserAuthStatus.active;
+    const needsSignIn = d.kind === 'signedout' && !browserAuthStatus.active && !ssoBatchState.active;
     topSignInBtn.classList.toggle('hidden', !needsSignIn);
 
     const ctxSnap = snapshot.context;
@@ -479,6 +501,22 @@
     }).join(''));
   }
 
+  function renderSsoBatchBanner() {
+    if (!ssoBatchState || !ssoBatchState.active) {
+      ssoBatchBannerEl.classList.add('hidden');
+      return;
+    }
+    ssoBatchBannerEl.classList.remove('hidden');
+    const stepInfo = `(${ssoBatchState.stepNumber}/${ssoBatchState.totalSteps})`;
+    if (ssoBatchState.pausedReason) {
+      ssoBatchTitleEl.textContent = `Manual step needed ${stepInfo}: ${ssoBatchState.providerName} (${ssoBatchState.accountLabel})`;
+      ssoBatchDescEl.textContent = `${ssoBatchState.pausedReason}. Queue continues automatically once signed in.`;
+    } else {
+      ssoBatchTitleEl.textContent = `Auto-Connecting SSO ${stepInfo}: ${ssoBatchState.providerName} (${ssoBatchState.accountLabel})`;
+      ssoBatchDescEl.textContent = 'Signing in automatically with synced Google SSO...';
+    }
+  }
+
   function renderAll() {
     if (!snapshot) return;
     renderProviders();
@@ -487,6 +525,7 @@
     renderProjectsTab();
     renderTopBar();
     renderBrowserAuthBanner();
+    renderSsoBatchBanner();
     renderRapidBanner();
     renderInterruptedBanner();
     if (activeModalId === 'modal-project-inspector') {
@@ -883,6 +922,7 @@
     }).join('');
 
     $('pref-autofill-email').checked = Boolean(snapshot.preferences.autoFillLoginEmail);
+    $('pref-autoconnect-sso').checked = Boolean(snapshot.preferences.autoConnectSso !== false);
     $('pref-autoswitch-limit').checked = Boolean(snapshot.preferences.autoSwitchOnLimitDetected);
     $('pref-sync-providers').checked = Boolean(snapshot.preferences.syncAccountSwitchAcrossProviders);
 
@@ -947,6 +987,7 @@
     }
     await window.aiHub.updatePreferences({
       autoFillLoginEmail: $('pref-autofill-email').checked,
+      autoConnectSso: $('pref-autoconnect-sso').checked,
       autoSwitchOnLimitDetected: $('pref-autoswitch-limit').checked,
       syncAccountSwitchAcrossProviders: $('pref-sync-providers').checked,
       signInBrowser: browserPreferenceToSave()
@@ -1011,6 +1052,16 @@
   });
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && activeModalId) closeModal();
+  });
+
+  $('btn-auto-connect-sso').addEventListener('click', async () => {
+    await window.aiHub.startSsoBatchConnect();
+  });
+  $('btn-sso-batch-skip').addEventListener('click', async () => {
+    await window.aiHub.skipSsoBatchStep();
+  });
+  $('btn-sso-batch-stop').addEventListener('click', async () => {
+    await window.aiHub.stopSsoBatchConnect();
   });
 
   /* ---------- projects ---------- */
@@ -1267,6 +1318,16 @@
   window.aiHub.onViewLoading((state) => {
     stageStatusTextEl.textContent = state.loading ? 'Opening...' : '';
   });
+
+  if (window.aiHub.onSsoBatchState) {
+    window.aiHub.onSsoBatchState((state) => {
+      ssoBatchState = state || { active: false };
+      renderSsoBatchBanner();
+      renderAccounts();
+      renderTopBar();
+      requestAnimationFrame(syncStageBounds);
+    });
+  }
 
   // Keep the page view lined up with the window on every resize or banner change
   new ResizeObserver(syncStageBounds).observe(stageEl);

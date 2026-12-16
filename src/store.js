@@ -229,6 +229,7 @@ class AccountStore {
         autoSwitchOnLimitDetected: false,
         autoAdvanceRapidAdd: false,
         autoFillLoginEmail: true,
+        autoConnectSso: true,
         syncAccountSwitchAcrossProviders: false,
         signInBrowser: 'auto'
       },

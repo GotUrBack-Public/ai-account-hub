@@ -2,6 +2,10 @@
 
 const { ipcRenderer, webFrame } = require('electron');
 const { extractPartialToolJsonFields } = require('./context-engine');
+const {
+  isGooglePopupRetryPromptText,
+  evaluateSsoStepAttempt
+} = require('./sso-helper');
 
 function parseArg(prefix) {
   const found = (process.argv || []).find((a) => a.startsWith(prefix));
@@ -10,10 +14,16 @@ function parseArg(prefix) {
 
 const ACCOUNT_ID = parseArg('--ai-hub-account-id=');
 const PROVIDER_ID = parseArg('--ai-hub-provider-id=');
+const INITIAL_EMAIL = parseArg('--ai-hub-account-email=');
+const INITIAL_HAS_GOOGLE = parseArg('--ai-hub-has-google-sso=') === '1';
+const INITIAL_AUTOCONNECT = parseArg('--ai-hub-autoconnect-sso=') !== '0';
 
 let accountConfig = {
-  email: '',
-  autoFillLoginEmail: true
+  email: INITIAL_EMAIL || '',
+  autoFillLoginEmail: true,
+  hasGoogleSso: INITIAL_HAS_GOOGLE,
+  isProviderAuthed: false,
+  autoConnectSso: INITIAL_AUTOCONNECT
 };
 
 let contextSyncMeta = {
@@ -47,6 +57,7 @@ ipcRenderer.on('ai-view:config', (_event, cfg) => {
   if (cfg && typeof cfg === 'object') {
     accountConfig = { ...accountConfig, ...cfg };
     tryAutoFillLoginEmail();
+    tryAutoConnectGoogleSso();
   }
 });
 
@@ -122,12 +133,42 @@ function isLoginHost(hostname, pathname) {
   return false;
 }
 
+function highlightMatchingGoogleChooserAccount(targetEmail) {
+  if (!targetEmail || !document || !document.body) return false;
+  const low = targetEmail.trim().toLowerCase();
+  const candidates = document.querySelectorAll('[data-identifier], [data-email]');
+  for (const el of candidates) {
+    const val = String(el.getAttribute('data-identifier') || el.getAttribute('data-email') || '').trim().toLowerCase();
+    if (val === low) {
+      const row = el.closest('li, [role="link"], [role="button"]') || el;
+      if (!row.dataset.aiHubHighlighted) {
+        row.dataset.aiHubHighlighted = '1';
+        row.style.outline = '2px solid #10b981';
+        row.style.outlineOffset = '-2px';
+        row.style.borderRadius = '8px';
+        row.style.background = 'rgba(16, 185, 129, 0.08)';
+        try {
+          row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        } catch (_) {}
+        showSubtleBadge(`AI Hub: click ${targetEmail} to connect this account`, 4500);
+      }
+      return true;
+    }
+  }
+  return false;
+}
+
 function tryAutoFillLoginEmail() {
   if (!accountConfig.autoFillLoginEmail || !accountConfig.email) return;
   if (!document || !document.body) return;
 
   const { hostname, pathname, href } = window.location;
   if (!isLoginHost(hostname, pathname)) return;
+
+  if (hostname === 'accounts.google.com') {
+    highlightMatchingGoogleChooserAccount(accountConfig.email);
+  }
+
   if (autoFilledOnThisUrl === href) return;
 
   const selectors = [
@@ -1145,8 +1186,443 @@ function installInteractionListeners() {
   }, true);
 }
 
+const ssoClickedSteps = new Map();
+let ssoClickInFlight = false;
+let lastReportedGateUrl = '';
+let lastReportedPopupGateKey = '';
+
+function isElementVisible(el) {
+  if (!el || el.disabled) return false;
+  if (
+    typeof el.getAttribute === 'function' &&
+    (el.getAttribute('aria-disabled') === 'true' ||
+      el.getAttribute('aria-busy') === 'true' ||
+      el.getAttribute('data-loading') === 'true')
+  ) {
+    return false;
+  }
+  const style = window.getComputedStyle(el);
+  if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+  const rect = el.getBoundingClientRect();
+  return rect.width > 8 && rect.height > 8;
+}
+
+/**
+ * Detect any anti-bot, CAPTCHA, or human-verification challenge on the page.
+ * If present, automation halts immediately so the user can complete it directly in the visible UI.
+ */
+function hasHumanVerificationGate() {
+  if (!document) return false;
+  const title = (document.title || '').toLowerCase();
+  if (/just a moment|attention required|security check|verify you are human/i.test(title)) {
+    return true;
+  }
+  const challengeSelectors = [
+    'iframe[src*="challenges.cloudflare.com"]',
+    'iframe[src*="turnstile"]',
+    '#challenge-running',
+    '#challenge-form',
+    '#challenge-stage',
+    '[id*="cf-chl"]',
+    'iframe[src*="recaptcha"]',
+    'iframe[src*="hcaptcha"]',
+    'altcha-widget'
+  ];
+  for (const sel of challengeSelectors) {
+    const el = document.querySelector(sel);
+    if (el && isElementVisible(el)) return true;
+  }
+  return false;
+}
+
+function findClickableByText(selector, regex) {
+  const nodes = document.querySelectorAll(selector);
+  for (const node of nodes) {
+    if (!isElementVisible(node)) continue;
+    const txt = (node.innerText || node.textContent || '').replace(/\s+/g, ' ').trim();
+    if (regex.test(txt)) return node;
+  }
+  return null;
+}
+
+function hasGooglePopupRetryPrompt() {
+  if (!document || !document.body) return false;
+  return isGooglePopupRetryPromptText(document.body.innerText || '');
+}
+
+async function performTrustedElementClick(element, { isRetry = false, previousClickAt = 0 } = {}) {
+  if (!element || !document || !document.body) return { clicked: false, skipped: true };
+  if (window.innerWidth < 20 || window.innerHeight < 20) {
+    return { clicked: false, skipped: true };
+  }
+
+  let rect = element.getBoundingClientRect();
+  if (
+    rect.top < 0 ||
+    rect.left < 0 ||
+    rect.bottom > window.innerHeight ||
+    rect.right > window.innerWidth
+  ) {
+    try {
+      element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    } catch (_) {
+      element.scrollIntoView(false);
+    }
+    rect = element.getBoundingClientRect();
+  }
+
+  if (rect.width <= 4 || rect.height <= 4) {
+    return { clicked: false, skipped: true };
+  }
+
+  const cx = Math.round(rect.left + rect.width / 2);
+  const cy = Math.round(rect.top + rect.height / 2);
+  const inViewport =
+    cx >= 1 &&
+    cy >= 1 &&
+    cx < window.innerWidth &&
+    cy < window.innerHeight;
+
+  let canHitPoint = false;
+  if (inViewport && typeof document.elementFromPoint === 'function') {
+    const hit = document.elementFromPoint(cx, cy);
+    canHitPoint = Boolean(
+      hit && (hit === element || element.contains(hit) || hit.contains(element))
+    );
+  }
+
+  let domClickObserved = false;
+  const onCaptureClick = () => {
+    domClickObserved = true;
+  };
+  element.addEventListener('click', onCaptureClick, { capture: true, once: true });
+
+  try {
+    const res = await ipcRenderer.invoke('ai-view:trusted-click', {
+      x: cx,
+      y: cy,
+      canHitPoint,
+      isRetry,
+      previousClickAt
+    });
+
+    if (res && (res.skippedHidden || res.popupAlreadyOpen)) {
+      return { clicked: false, skipped: true };
+    }
+    if (res && res.popupAlreadyHandled) {
+      return { clicked: false, exhausted: true };
+    }
+
+    if (!domClickObserved && !(res && res.popupOpened)) {
+      await new Promise((resolve) => setTimeout(resolve, 40));
+    }
+
+    if (!domClickObserved && !(res && res.popupOpened)) {
+      const token = `aihub_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      element.setAttribute('data-ai-hub-click-target', token);
+      try {
+        await webFrame.executeJavaScript(
+          `(() => {
+            const el = document.querySelector('[data-ai-hub-click-target="${token}"]');
+            if (el && typeof el.click === 'function') el.click();
+          })()`,
+          true
+        );
+      } finally {
+        element.removeAttribute('data-ai-hub-click-target');
+      }
+    }
+
+    return { clicked: true };
+  } catch (_) {
+    return { clicked: false, skipped: true };
+  } finally {
+    element.removeEventListener('click', onCaptureClick, true);
+  }
+}
+
+function maybeReportExhaustedPopupRetry(stepKey, retryPromptVisible) {
+  if (!retryPromptVisible) return;
+  const state = ssoClickedSteps.get(stepKey);
+  if (!state) return;
+  if ((state.retriedForPrompt || state.exhausted) && Date.now() - state.lastClickedAt >= 3500) {
+    if (lastReportedPopupGateKey !== stepKey) {
+      lastReportedPopupGateKey = stepKey;
+      ipcRenderer.send('ai-view:sso-gate-detected', {
+        accountId: ACCOUNT_ID,
+        providerId: PROVIDER_ID,
+        reason: 'Google sign-in popup did not open — click Continue with Google on screen'
+      });
+    }
+  }
+}
+
+function clickStepOnce(stepId, element, badgeText = '', options = {}) {
+  if (!element || ssoClickInFlight) return false;
+  const key = `${stepId}::${window.location.origin}${window.location.pathname}`;
+  const now = Date.now();
+  const prev = ssoClickedSteps.get(key);
+  const allowPopupRetry = Boolean(options.allowPopupRetry);
+  const retryPromptVisible = Boolean(options.retryPromptVisible);
+
+  const decision = evaluateSsoStepAttempt(prev, {
+    now,
+    allowPopupRetry,
+    retryPromptVisible
+  });
+
+  if (!decision.shouldClick) {
+    maybeReportExhaustedPopupRetry(key, retryPromptVisible);
+    return false;
+  }
+
+  const snapshotBefore = prev ? { ...prev } : null;
+  ssoClickedSteps.set(key, {
+    count: (prev ? prev.count : 0) + 1,
+    lastClickedAt: now,
+    retriedForPrompt: Boolean((prev && prev.retriedForPrompt) || decision.markPromptRetried),
+    exhausted: false
+  });
+  ssoClickInFlight = true;
+
+  performTrustedElementClick(element, {
+    isRetry: decision.isRetry,
+    previousClickAt: prev ? prev.lastClickedAt : 0
+  })
+    .then((result) => {
+      if (result.skipped) {
+        if (snapshotBefore) {
+          ssoClickedSteps.set(key, snapshotBefore);
+        } else {
+          ssoClickedSteps.delete(key);
+        }
+        return;
+      }
+      if (result.exhausted) {
+        ssoClickedSteps.set(key, {
+          ...(snapshotBefore || {
+            count: 1,
+            lastClickedAt: now,
+            retriedForPrompt: true
+          }),
+          exhausted: true
+        });
+        return;
+      }
+      if (result.clicked && badgeText) {
+        showSubtleBadge(badgeText, 3200);
+      }
+    })
+    .finally(() => {
+      ssoClickInFlight = false;
+    });
+
+  return true;
+}
+
+let lastLiveAuthProbeAt = 0;
+let liveAuthConfirmed = false;
+let gptConfirmedLoggedOut = false;
+
+async function verifyLiveProviderSession() {
+  if (liveAuthConfirmed || accountConfig.isProviderAuthed) return;
+  const now = Date.now();
+  if (now - lastLiveAuthProbeAt < 2400) return;
+  lastLiveAuthProbeAt = now;
+
+  const { hostname, pathname } = window.location;
+  try {
+    if (hostname.endsWith('chatgpt.com')) {
+      const res = await window.fetch('/api/auth/session', {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json' }
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.user && (data.user.id || data.user.email)) {
+          liveAuthConfirmed = true;
+          accountConfig.isProviderAuthed = true;
+          gptConfirmedLoggedOut = false;
+          ipcRenderer.send('ai-view:provider-authenticated', {
+            accountId: ACCOUNT_ID,
+            providerId: 'gpt',
+            email: data.user.email || ''
+          });
+          return;
+        }
+        gptConfirmedLoggedOut = true;
+        tryAutoConnectGoogleSso();
+      }
+      return;
+    }
+
+    if (hostname.endsWith('claude.ai') && !pathname.startsWith('/login')) {
+      const res = await window.fetch('/api/organizations', {
+        method: 'GET',
+        credentials: 'include',
+        headers: { Accept: 'application/json' }
+      });
+      if (res.ok) {
+        const orgs = await res.json();
+        if (Array.isArray(orgs) && orgs.length > 0) {
+          liveAuthConfirmed = true;
+          accountConfig.isProviderAuthed = true;
+          ipcRenderer.send('ai-view:provider-authenticated', {
+            accountId: ACCOUNT_ID,
+            providerId: 'claude',
+            email: ''
+          });
+        }
+      }
+    }
+  } catch (_) {}
+}
+
+function tryAutoConnectGoogleSso() {
+  if (!accountConfig.autoConnectSso) return;
+  if (!document || !document.body) return;
+
+  if (hasHumanVerificationGate()) {
+    if (lastReportedGateUrl !== window.location.href) {
+      lastReportedGateUrl = window.location.href;
+      ipcRenderer.send('ai-view:sso-gate-detected', {
+        accountId: ACCOUNT_ID,
+        providerId: PROVIDER_ID,
+        reason: 'Complete the verification check on screen to continue sign-in'
+      });
+    }
+    return;
+  }
+
+  const { hostname, pathname, search } = window.location;
+
+  // 1. Inside Google's OAuth Account Chooser / Consent popup
+  if (hostname === 'accounts.google.com') {
+    const isOAuthFlow =
+      pathname.includes('/oauth') ||
+      pathname.includes('/accountchooser') ||
+      pathname.includes('/consent') ||
+      pathname.includes('/confirmidentifier') ||
+      search.includes('client_id=');
+    if (!isOAuthFlow) return;
+
+    // Never auto-click if Google is asking for a password or 2FA input
+    const pwdInput = document.querySelector('input[type="password"]');
+    if (pwdInput && isElementVisible(pwdInput)) return;
+
+    // Step 1A: Relying-party OAuth confirmation ("Continue" / "Continue as <Name>" / "Allow")
+    // Must check BEFORE [data-email] chips because Google's confirmation screen also displays a [data-email] header pill!
+    const continueBtn = findClickableByText(
+      'button, [role="button"]',
+      /^(?:continue(?:\s+as\b.*)?|allow)$/i
+    );
+    if (continueBtn) {
+      clickStepOnce('google-oauth-continue', continueBtn, 'AI Hub: confirming Google OAuth...');
+      return;
+    }
+
+    // Step 1B: Account Chooser list rows
+    const chooserRows = [...document.querySelectorAll('li [data-identifier], [role="link"][data-identifier], [role="button"][data-identifier], div[data-identifier], [data-email]')]
+      .filter((el) => Boolean(el.closest('li, [role="link"], [role="button"]')));
+
+    if (chooserRows.length > 0) {
+      const targetLow = (accountConfig.email || '').trim().toLowerCase();
+      let matchEl = null;
+
+      if (targetLow) {
+        matchEl = chooserRows.find((el) => {
+          const val = String(el.getAttribute('data-identifier') || el.getAttribute('data-email') || '').trim().toLowerCase();
+          return val === targetLow;
+        });
+      } else if (chooserRows.length === 1) {
+        matchEl = chooserRows[0];
+      }
+
+      if (matchEl) {
+        const clickableRow = matchEl.closest('li, [role="link"], [role="button"]') || matchEl;
+        const rowText = (clickableRow.innerText || '').toLowerCase();
+        if (!rowText.includes('signed out') && !rowText.includes('session expired')) {
+          clickStepOnce(
+            `google-chooser-${targetLow || 'single'}`,
+            clickableRow,
+            `AI Hub: selecting ${targetLow || 'Google account'}...`
+          );
+          return;
+        }
+      } else if (targetLow && lastReportedGateUrl !== window.location.href) {
+        lastReportedGateUrl = window.location.href;
+        ipcRenderer.send('ai-view:sso-gate-detected', {
+          accountId: ACCOUNT_ID,
+          providerId: PROVIDER_ID,
+          reason: `${accountConfig.email} is not signed into Google in this session — choose an account in the popup`
+        });
+      }
+    }
+    return;
+  }
+
+  // Only auto-initiate "Continue with Google" on Claude / ChatGPT when Google SSO cookies are ready and provider isn't authed yet
+  if (!accountConfig.hasGoogleSso || accountConfig.isProviderAuthed || liveAuthConfirmed) return;
+
+  // 2. Claude login page
+  if (hostname.endsWith('claude.ai')) {
+    const googleBtn =
+      document.querySelector('button[data-testid*="google" i], [data-provider="google"]') ||
+      findClickableByText('button, a, [role="button"]', /continue with google|sign in with google/i);
+    if (googleBtn && isElementVisible(googleBtn)) {
+      const retryPromptVisible = hasGooglePopupRetryPrompt();
+      clickStepOnce(
+        'claude-google-sso',
+        googleBtn,
+        retryPromptVisible
+          ? 'AI Hub: retrying Continue with Google...'
+          : 'AI Hub: connecting Claude via Google SSO...',
+        {
+          allowPopupRetry: true,
+          retryPromptVisible
+        }
+      );
+    }
+    return;
+  }
+
+  // 3. ChatGPT / OpenAI Auth pages (including chatgpt.com/ guest view after /auth/login redirects to /)
+  if (hostname.endsWith('chatgpt.com') || hostname === 'auth.openai.com' || hostname === 'auth0.openai.com') {
+    const googleBtn =
+      document.querySelector('button[data-provider="google"], form[action*="google" i] button[type="submit"]') ||
+      findClickableByText('button, a, [role="button"]', /continue with google|sign in with google/i);
+    if (googleBtn && isElementVisible(googleBtn)) {
+      const retryPromptVisible = hasGooglePopupRetryPrompt();
+      clickStepOnce(
+        'gpt-google-sso',
+        googleBtn,
+        retryPromptVisible
+          ? 'AI Hub: retrying Continue with Google...'
+          : 'AI Hub: connecting ChatGPT via Google SSO...',
+        {
+          allowPopupRetry: true,
+          retryPromptVisible
+        }
+      );
+      return;
+    }
+
+    if (hostname.endsWith('chatgpt.com') && (pathname.includes('/auth') || gptConfirmedLoggedOut)) {
+      const loginBtn =
+        document.querySelector('button[data-testid="login-button"], [data-testid*="login" i]') ||
+        findClickableByText('button, a, [role="button"]', /^(?:log\s*in|sign\s*in)$/i);
+      if (loginBtn && isElementVisible(loginBtn)) {
+        clickStepOnce('gpt-open-login', loginBtn, 'AI Hub: opening ChatGPT Google sign-in...');
+      }
+    }
+  }
+}
+
 function runPeriodicChecks() {
+  verifyLiveProviderSession();
   tryAutoFillLoginEmail();
+  tryAutoConnectGoogleSso();
   tryDetectSignedInEmail();
   scanForUsageAndRateLimits();
   captureDomConversationProgress({ forceFlushPartial: false });

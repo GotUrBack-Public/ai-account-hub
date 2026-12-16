@@ -206,12 +206,15 @@ function parseProfilesIni(iniPath) {
     const resolvedDir = isRel ? path.resolve(rootDir, rawPath) : path.resolve(rawPath);
     const folderName = path.basename(resolvedDir);
     const iniName = sec.props.Name || folderName.replace(/^[a-z0-9]+\./i, '') || folderName;
-    const isDefault = sec.props.Default === '1' || installDefaults.has(resolvedDir);
+    const isInstallDefault = installDefaults.has(resolvedDir);
+    const isDefault = sec.props.Default === '1' || isInstallDefault;
 
     entries.push({
       iniName,
+      hasExplicitIniName: Boolean(sec.props.Name),
       folderName,
       dir: resolvedDir,
+      isInstallDefault,
       isDefault
     });
   }
@@ -266,7 +269,7 @@ function findFirefoxProfiles(roots = getDefaultFirefoxRoots()) {
   const profiles = [];
   const seenDirs = new Set();
 
-  const addProfile = ({ iniName, folderName, dir, isDefault = false }) => {
+  const addProfile = ({ iniName, hasExplicitIniName = false, folderName, dir, isInstallDefault = false, isDefault = false }) => {
     if (!fs.existsSync(dir)) return;
     let realDir = dir;
     try {
@@ -277,8 +280,10 @@ function findFirefoxProfiles(roots = getDefaultFirefoxRoots()) {
 
     profiles.push({
       iniName: iniName || folderName.replace(/^[a-z0-9]+\./i, '') || folderName,
+      hasExplicitIniName: Boolean(hasExplicitIniName),
       folderName,
       dir: realDir,
+      isInstallDefault: Boolean(isInstallDefault),
       isDefault,
       cookiesDb: path.join(realDir, 'cookies.sqlite'),
       containersFile: path.join(realDir, 'containers.json')
@@ -326,6 +331,43 @@ function findFirefoxProfiles(roots = getDefaultFirefoxRoots()) {
   return profiles;
 }
 
+function isDefaultReleaseProfileEntry(profile) {
+  if (!profile) return false;
+  const ini = String(profile.iniName || '').trim().toLowerCase();
+  const folder = String(profile.folderName || '').trim().toLowerCase();
+  return (
+    ini === 'default-release' ||
+    /^default-release-\d+$/.test(ini) ||
+    /(?:^|\.)default-release(?:-\d+)?$/.test(folder)
+  );
+}
+
+/**
+ * Resolve Firefox's `default-release` profile directly so auth flows open it immediately
+ * without prompting a profile picker dialog.
+ */
+function findDefaultReleaseFirefoxProfile(roots = getDefaultFirefoxRoots()) {
+  const profiles = findFirefoxProfiles(roots);
+  if (profiles.length === 0) return null;
+
+  const chosen =
+    profiles.find((p) => isDefaultReleaseProfileEntry(p) && p.isInstallDefault) ||
+    profiles.find((p) => isDefaultReleaseProfileEntry(p) && p.isDefault) ||
+    profiles.find((p) => isDefaultReleaseProfileEntry(p)) ||
+    profiles.find((p) => p.isInstallDefault) ||
+    profiles.find((p) => p.isDefault) ||
+    profiles[0];
+
+  if (!chosen) return null;
+  return {
+    name: chosen.iniName,
+    hasExplicitIniName: Boolean(chosen.hasExplicitIniName),
+    dir: chosen.dir,
+    folderName: chosen.folderName,
+    isDefault: Boolean(chosen.isDefault)
+  };
+}
+
 function readContainerMap(containersFile) {
   const map = new Map();
   try {
@@ -354,7 +396,8 @@ function isGptAuthCookieName(name) {
     name.startsWith('__Secure-next-auth.session-token') ||
     name.startsWith('next-auth.session-token') ||
     name.startsWith('__Secure-oai-client-auth-session') ||
-    name.startsWith('oai-client-auth-session')
+    name.startsWith('oai-client-auth-session') ||
+    name === '__Secure-oai-sc'
   );
 }
 
@@ -570,7 +613,13 @@ async function importCookiesIntoElectronSession(electronSession, cookies) {
       let expirySec = 0;
       if (c.expiry && Number(c.expiry) > 0) {
         const rawExp = Number(c.expiry);
-        expirySec = rawExp > 1e11 ? Math.floor(rawExp / 1000) : Math.floor(rawExp);
+        if (rawExp > 1e14) {
+          expirySec = Math.floor(rawExp / 1e6);
+        } else if (rawExp > 1e11) {
+          expirySec = Math.floor(rawExp / 1e3);
+        } else {
+          expirySec = Math.floor(rawExp);
+        }
         if (expirySec < nowSec) {
           continue;
         }
@@ -627,6 +676,7 @@ module.exports = {
   applyWalFrames,
   parseProfilesIni,
   inspectFirefoxProfileLock,
+  findDefaultReleaseFirefoxProfile,
   listFirefoxProfiles,
   discoverFirefoxSessions,
   extractProfileCookiesAndEmail,

@@ -26,6 +26,9 @@ contextBridge.exposeInMainWorld('aiHub', {
   listBrowsers: () => ipcRenderer.invoke('hub:list-browsers'),
   openLoginPage: (accountId) => ipcRenderer.invoke('hub:open-login-page', { accountId }),
   newChat: () => ipcRenderer.invoke('hub:new-chat'),
+  startSsoBatchConnect: () => ipcRenderer.invoke('hub:start-sso-batch'),
+  skipSsoBatchStep: () => ipcRenderer.invoke('hub:skip-sso-batch-step'),
+  stopSsoBatchConnect: () => ipcRenderer.invoke('hub:stop-sso-batch'),
 
   updatePreferences: (patch) => ipcRenderer.invoke('hub:update-preferences', patch),
   updateProviderSettings: (providerId, patch) => ipcRenderer.invoke('hub:update-provider-settings', { providerId, patch }),
@@ -90,5 +93,10 @@ contextBridge.exposeInMainWorld('aiHub', {
     const listener = (_event, data) => callback(data);
     ipcRenderer.on('hub:open-new-chat-modal', listener);
     return () => ipcRenderer.removeListener('hub:open-new-chat-modal', listener);
+  },
+  onSsoBatchState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('hub:sso-batch-state', listener);
+    return () => ipcRenderer.removeListener('hub:sso-batch-state', listener);
   }
 });

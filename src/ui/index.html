@@ -64,6 +64,19 @@
       </div>
 
       <div id="sidebar-pane-accounts" class="sidebar-pane">
+        <div id="sso-connect-callout" class="active-context-box hidden">
+          <div class="active-ctx-top">
+            <div class="active-ctx-title">
+              <span class="provider-dot" style="background:#3b82f6"></span>
+              <span>Google SSO Ready</span>
+            </div>
+            <span id="sso-pending-chip" class="sso-pill mono-num">0 pending</span>
+          </div>
+          <div class="active-ctx-actions">
+            <button id="btn-auto-connect-sso" class="banner-btn primary" type="button" title="Automatically sign all Google-synced accounts into Claude and ChatGPT">Auto-Connect Claude &amp; GPT</button>
+          </div>
+        </div>
+
         <div id="search-wrap" class="search-wrap hidden">
           <svg class="search-icon" viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="11" cy="11" r="8"></circle>
@@ -195,6 +208,19 @@
           <div class="banner-actions">
             <div id="browser-auth-pills" class="auth-sync-pills"></div>
             <button id="btn-finish-browser-auth" class="banner-btn primary">Done</button>
+          </div>
+        </div>
+
+        <div id="sso-batch-banner" class="context-banner auth-sync hidden">
+          <div class="banner-left">
+            <div class="banner-text-group">
+              <strong id="sso-batch-title">Auto-Connecting Claude &amp; ChatGPT via Google SSO</strong>
+              <span id="sso-batch-desc" class="banner-sub">Signing in sequentially using synced Google sessions.</span>
+            </div>
+          </div>
+          <div class="banner-actions">
+            <button id="btn-sso-batch-skip" class="banner-btn" type="button">Skip Step</button>
+            <button id="btn-sso-batch-stop" class="banner-btn" type="button">Stop</button>
           </div>
         </div>
 
@@ -383,6 +409,13 @@
               <p>Saves typing when you sign in.</p>
             </div>
             <input type="checkbox" id="pref-autofill-email" />
+          </label>
+          <label class="setting-row">
+            <div>
+              <strong>Auto-sign into Claude and ChatGPT with Google</strong>
+              <p>Clicks Continue with Google and picks the matching Google account when Google login is ready (pauses for verification checks).</p>
+            </div>
+            <input type="checkbox" id="pref-autoconnect-sso" />
           </label>
           <label class="setting-row">
             <div>
