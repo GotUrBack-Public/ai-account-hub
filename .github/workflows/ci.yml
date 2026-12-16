@@ -1,3 +1,4 @@
+# Runs syntax and unit tests on Ubuntu and Windows. See CONTRIBUTING.md to run these locally.
 name: CI
 
 on:

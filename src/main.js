@@ -375,10 +375,7 @@ function attachShortcutHandler(webContents) {
 
     if (input.alt && !input.control && !input.meta) {
       const k = input.key.toLowerCase();
-      if (k === 'n') {
-        event.preventDefault();
-        performSmartSwitch({ markCurrentLimitHit: false });
-      } else if (k === 'l') {
+      if (k === 'l') {
         event.preventDefault();
         performSmartSwitch({ markCurrentLimitHit: true, reason: 'Marked via Alt+L shortcut' });
       } else if (k === '1') {

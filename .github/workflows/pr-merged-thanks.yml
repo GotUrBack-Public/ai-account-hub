@@ -91,7 +91,7 @@ jobs:
               ``,
               `Thank you for contributing to [${repo}](https://github.com/${owner}/${repo}).`,
               ``,
-              `If you want to pick up another task, check the [open issues](https://github.com/${owner}/${repo}/issues).`
+              `If you want to pick up another task, check the [open issues](https://github.com/${owner}/${repo}/issues) or review [CONTRIBUTING.md](https://github.com/${owner}/${repo}/blob/main/CONTRIBUTING.md).`
             ].join('\n');
 
             await github.rest.issues.createComment({

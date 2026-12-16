@@ -15,7 +15,7 @@
 [![Platform](https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey)](https://github.com/Venomous-pie/ai-account-hub)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](#license)
 
-**One desktop shell for all your AI accounts.** AI Account Hub isolates each account in its own Chromium partition, tracks rolling rate-limit windows passively, and rotates to your next fresh account with `Alt+N`.
+**One desktop shell for all your AI accounts.** AI Account Hub isolates each account in its own Chromium partition, tracks rolling rate-limit windows passively, and rotates to your next fresh account with `Ctrl+Tab`.
 
 [Download](https://github.com/Venomous-pie/ai-account-hub/releases/latest) · [Report Bug](https://github.com/Venomous-pie/ai-account-hub/issues/new?template=bug_report.yml) · [Request Feature](https://github.com/Venomous-pie/ai-account-hub/issues/new?template=feature_request.yml)
 
@@ -34,8 +34,6 @@
 - [How It Works](#how-it-works)
 - [Installation Guide](#installation-guide)
 - [Keyboard Shortcuts](#keyboard-shortcuts)
-- [Project Structure](#project-structure)
-- [Testing](#testing)
 - [Contributing](#contributing)
 - [License](#license)
 
@@ -56,15 +54,14 @@ Grab the latest prebuilt binary from [GitHub Releases](https://github.com/Venomo
 
 - **Isolated accounts with shared Google SSO.** Each slot runs in its own Chromium partition (`persist:acct_<id>`). Sign into Google once per slot to authenticate Gemini and unlock one-click Google OAuth on Claude and ChatGPT without cross-account leakage.
 - **Zero-delay provider switching.** Keep Claude, ChatGPT, and Gemini open in a fullscreen-first shell with per-provider active account memory or optional synchronized switching.
-- **Usage & availability matrix.** View rolling-window message counts, scraped usage meters, SSO badges, daily totals, and live cooldown timers side by side, and jump to any cell in one click.
-- **Smart cooldown rotation.** Tracks outgoing completions, HTTP `429` responses, and in-page limit banners against each provider's window (`5h` Claude, `5h` ChatGPT, `24h` Gemini), rotating to the next available account on `Alt+N`.
+- **Smart cooldown rotation.** Tracks outgoing completions, HTTP `429` responses, and in-page limit banners against each provider's window (`5h` Claude, `5h` ChatGPT, `24h` Gemini), rotating to the next available account on `Ctrl+Tab` and going back with `Ctrl+Shift+Tab`.
 - **Cross-account & cross-AI shared context.** Captures prompts, responses, canonical code artifacts, tool-call scripts (including mid-stream Python/JS scripts interrupted by a rate limit), and uploaded files across Claude, ChatGPT, and Gemini so you can rotate accounts or switch providers and continue prompting without losing state.
 - **Projects & token-pruned handoffs.** Organize persistent workspaces in the **Projects** tab (or track a single active session with unsaved-data warnings before starting a new chat). On switch, a just-in-time Smart Context Compiler injects only relevance-scored files and revision deltas rather than dumping raw transcripts.
-- **Out-of-band Firefox OAuth & WAL sync.** Intercepts embedded Google sign-ins before Chromium blocks them, completes login in Firefox, and live-syncs SQLite WAL cookies back into Electron.
+- **External browser OAuth & session sync.** Intercepts embedded Google sign-ins before Chromium blocks them, completes login in your installed browser (Chrome, Edge, Brave, Vivaldi, Chromium, or Firefox), and syncs cookies back into Electron.
 - **Fast account onboarding.**
-  - **Rapid Stream Mode**: Creates a slot, opens login immediately, detects the signed-in email, and advances to the next slot automatically.
+  - **Email or Google sign-in**: Sign in directly with email inside the app or open your web browser for Google SSO, with automatic signed-in email detection.
   - **Bulk Provisioning**: Imports `email@domain.com`, `Label <email@domain.com>`, or numbered lists with deduplication and a guided sign-in queue.
-  - **One-Click Firefox Sync**: Imports sessions and Multi-Account Containers (`containers.json`) from native, Snap, and Flatpak Firefox profiles on Linux.
+  - **Firefox Profile Import**: Imports already-signed-in sessions and Multi-Account Containers (`containers.json`) from Firefox profiles on Windows, Linux (native, Snap, Flatpak), and macOS.
 
 ---
 
@@ -141,7 +138,7 @@ cd <extracted-dir>
 ### Prerequisites (From Source)
 
 - **Node.js**: v18.0 or newer
-- **Firefox**: Optional, required only for Firefox profile sync and out-of-band Google OAuth
+- **Web browser** (optional): Chrome, Edge, Brave, Vivaldi, Chromium, or Firefox for external Google sign-in (Firefox is also supported for importing saved profiles and containers)
 
 ### Run from Source
 
@@ -197,8 +194,9 @@ Shortcuts work globally inside the workspace, including while focused inside an 
 
 | Shortcut | Action |
 | :--- | :--- |
-| `Alt + N` | Rotate to the next unused (or least-used available) account for the active provider |
-| `Alt + L` | Mark the current account on cooldown for the active provider and rotate immediately |
+| `Ctrl + Tab` | Switch to the next unused or least-used available account for the active provider |
+| `Ctrl + Shift + Tab` | Switch to the previous account for the active provider |
+| `Alt + L` | Mark the current account on cooldown for the active provider and switch to the next one |
 | `Alt + 1` | Switch workspace to Claude |
 | `Alt + 2` | Switch workspace to ChatGPT |
 | `Alt + 3` | Switch workspace to Gemini |
@@ -207,47 +205,9 @@ Shortcuts work globally inside the workspace, including while focused inside an 
 
 ---
 
-## Project Structure
-
-```text
-ai-account-hub/
-├── ai-hub                    # Linux launcher script, sandbox check, and .desktop installer
-├── package.json              # Project manifest and scripts
-├── icon.png                  # Application icon
-├── src/
-│   ├── main.js               # Electron main process, LRU WebContentsView pool, IPC, webRequest hooks
-│   ├── store.js              # Persistent state, rolling-window math, reset parser, rotation engine
-│   ├── context-engine.js     # Projects, ephemeral session guard, tool-call recovery, smart context compiler
-│   ├── browser-auth.js       # Out-of-band Firefox OAuth lifecycle manager and cookie polling
-│   ├── firefox-importer.js   # profiles.ini parser, container mapper, WAL-safe SQLite importer
-│   ├── preload-shell.js      # Context-isolated IPC bridge for the shell UI
-│   ├── preload-ai.js         # Context-isolated preload for embedded AI views
-│   └── ui/
-│       ├── index.html        # Workspace shell layout and modals
-│       ├── styles.css        # Dark theme and responsive viewport styling
-│       └── renderer.js       # UI state rendering, usage matrix, onboarding flows
-└── test/
-    └── store.test.js         # Unit and integration tests (node:test)
-```
-
----
-
-## Testing
-
-The test suite uses Node's built-in `node:test` runner:
-
-```bash
-npm test
-```
-
----
-
 ## Contributing
 
-Bug reports and feature ideas are welcome:
-
-- [Report a bug](https://github.com/Venomous-pie/ai-account-hub/issues/new?template=bug_report.yml)
-- [Request a feature](https://github.com/Venomous-pie/ai-account-hub/issues/new?template=feature_request.yml)
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for setup instructions, project layout, test commands, and how to open a Pull Request.
 
 ---
 
