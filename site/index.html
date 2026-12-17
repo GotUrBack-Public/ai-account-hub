@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="en" class="no-js">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AI Account Hub: all your Claude, ChatGPT and Gemini accounts in one app</title>
+  <meta name="description" content="A free desktop app for Windows and Linux that keeps your Claude, ChatGPT and Gemini accounts signed in side by side. Out of messages? Switch accounts, or switch AI, and keep working.">
+  <meta property="og:title" content="AI Account Hub">
+  <meta property="og:description" content="All your Claude, ChatGPT and Gemini accounts in one app. Out of messages? Switch accounts, or switch AI, and keep working.">
+  <meta property="og:image" content="images/app-window.png">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#111216" media="(prefers-color-scheme: dark)">
+  <link rel="icon" href="icon.png">
+  <link rel="stylesheet" href="styles.css">
+  <script>
+    document.documentElement.classList.replace('no-js', 'js');
+    try { const t = localStorage.getItem('theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch {}
+  </script>
+</head>
+<body>
+  <header class="nav">
+    <div class="wrap nav-inner">
+      <a class="brand" href="#top"><img src="icon.png" width="30" height="30" alt="">AI Account Hub</a>
+      <nav class="nav-links" aria-label="Main">
+        <a href="#features">Features</a>
+        <a href="#download">Download</a>
+        <a href="#whats-new">What’s new</a>
+        <a href="#help">Help</a>
+        <a href="{{repo_url}}">GitHub</a>
+      </nav>
+      <button class="theme-toggle" id="theme-toggle" type="button" aria-label="Switch to dark theme" hidden>
+        <svg class="icon-moon" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
+        <svg class="icon-sun" width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+      </button>
+      <a class="button button-small nav-cta" href="#download">Download</a>
+    </div>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="wrap hero-grid">
+        <div class="hero-copy">
+          <h1>All your Claude, ChatGPT and Gemini accounts in one app</h1>
+          <p class="lede">Out of messages? Switch accounts, or switch AI, and keep working. Your work comes with you.</p>
+          <div class="hero-actions">
+            <a class="button button-large" id="hero-download" href="{{hero_url}}">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+              <span id="hero-label">{{hero_label}}</span>
+            </a>
+            <a class="button button-large button-quiet" href="#features">See how it works</a>
+          </div>
+          <p class="hero-meta">Free and open source. Version {{version}}, <span id="hero-meta">{{hero_meta}}</span></p>
+          <a class="hero-other" href="#download">Other platforms and formats</a>
+        </div>
+        <figure class="hero-visual">
+          <img src="images/app-window.png" width="2080" height="1280" alt="AI Account Hub with Claude, ChatGPT and Gemini on the left, the Switch account button, and four accounts: Work with 12 messages sent, School ready, Personal back in 2h 14m, Small business ready">
+        </figure>
+      </div>
+    </section>
+
+    <section class="proof" aria-label="At a glance">
+      <ul class="wrap proof-list">
+        <li>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>
+          <h3>Stays on your computer</h3>
+          <p>Your accounts and saved work are kept in a folder on your own computer.</p>
+        </li>
+        <li>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></svg>
+          <h3>Free and open source</h3>
+          <p>Licensed under GPL-3.0. Read every line of the code on GitHub.</p>
+        </li>
+        <li>
+          <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
+          <h3>Windows and Linux</h3>
+          <p>An installer or a portable file for Windows. An AppImage or an archive for Linux.</p>
+        </li>
+      </ul>
+    </section>
+
+    <div id="features">
+      <section class="feature">
+        <div class="wrap split split-accounts">
+          <div class="split-copy">
+            <h2>Every account stays signed in</h2>
+            <p>Work, school, personal. Add each account once, pick Claude, ChatGPT or Gemini, then move between accounts in one click.</p>
+
+            <h3 class="rows-title">See which ones you can use</h3>
+            <dl class="rows legend">
+              <div><dt><span class="pill pill-ready">Ready</span></dt><dd>You can use this account now</dd></div>
+              <div><dt><span class="pill pill-used">12 messages sent</span></dt><dd>You’ve sent messages here and can keep using it</dd></div>
+              <div><dt><span class="pill pill-wait">Back in 2h 14m</span></dt><dd>Out of messages, with an estimate of the wait</dd></div>
+            </dl>
+
+            <h3 class="rows-title">Switch from the keyboard</h3>
+            <dl class="rows keys">
+              <div><dt><kbd>Ctrl</kbd>+<kbd>Tab</kbd></dt><dd>Go to the next account</dd></div>
+              <div><dt><kbd>Alt</kbd>+<kbd>L</kbd></dt><dd>Mark this one out of messages and go to the next</dd></div>
+              <div><dt><kbd>Alt</kbd>+<kbd>1</kbd></dt><dd>Open Claude. Use 2 for ChatGPT, 3 for Gemini</dd></div>
+            </dl>
+            <a class="more" href="{{docs_url}}/HOW-TO-USE.md#keys-you-can-press">All keyboard shortcuts</a>
+          </div>
+          <figure class="split-visual visual-tall">
+            <img src="images/app-accounts.png" width="624" height="1304" alt="The left panel of the app: Claude, ChatGPT and Gemini with ready counts, Switch account, and four accounts with their status" loading="lazy">
+          </figure>
+        </div>
+      </section>
+
+      <section class="feature feature-tinted">
+        <div class="wrap">
+          <div class="feature-head">
+            <h2>Never explain your work twice</h2>
+            <div>
+              <p>When one AI runs out of messages in the middle of your work, open another account or another AI and click <strong>Continue here</strong>. It gets your goal, your files and the unfinished answer, and carries on.</p>
+              <a class="more" href="{{docs_url}}/CONTINUE-YOUR-WORK.md">How continuing works</a>
+            </div>
+          </div>
+          <figure class="feature-wide">
+            <picture>
+              <source media="(max-width: 767px)" srcset="images/app-handoff-narrow.png" width="936" height="194">
+              <img src="images/app-handoff.png" width="1616" height="210" alt="ChatGPT open on the School account, with the message: Claude's last answer was cut off. We saved what was written so far. Click Continue here to finish it on this account. Buttons: Continue here and Dismiss" loading="lazy">
+            </picture>
+          </figure>
+          <ol class="sequence">
+            <li><h3>Claude stops mid-answer</h3><p>The app saves what was written so far.</p></li>
+            <li><h3>You open ChatGPT</h3><p>Or Gemini, or another Claude account that is ready.</p></li>
+            <li><h3>You click Continue here</h3><p>ChatGPT gets the half-finished answer and continues it.</p></li>
+          </ol>
+        </div>
+      </section>
+
+      <section class="feature">
+        <div class="wrap split split-reverse">
+          <div class="split-copy">
+            <h2>Save your work as a Project</h2>
+            <p>Come back to it any day, on any account. A project keeps your goal, your rules for the AI and the files the AI wrote for you.</p>
+            <p>A file that was cut off is marked, so the next AI knows where to pick up.</p>
+            <a class="more" href="{{docs_url}}/CONTINUE-YOUR-WORK.md">Read about Projects</a>
+          </div>
+          <figure class="split-visual">
+            <img src="images/app-saved-work.png" width="1824" height="1376" alt="The saved work of the Bakery website project: its name, what it is about, rules for the AI, and two files. index.html is complete. menu.html is marked Cut off" loading="lazy">
+          </figure>
+        </div>
+      </section>
+
+    </div>
+
+    <section class="download" id="download">
+      <div class="wrap">
+        <h2>AI Account Hub downloads</h2>
+        <p class="download-intro">Download version {{version}}. New to installing apps? Follow the <a href="{{docs_url}}/INSTALL-ON-WINDOWS.md">Windows install guide</a>. On Linux, see the <a href="{{docs_url}}/ADVANCED-SETUP.md">advanced setup</a>.</p>
+        <table class="files">
+          <thead>
+            <tr>
+              <th scope="col">Platform</th>
+              <th scope="col">Package</th>
+              <th scope="col">Size</th>
+              <th scope="col">SHA-256 checksum</th>
+            </tr>
+          </thead>
+          <tbody>{{files_rows}}
+          </tbody>
+        </table>
+        <p class="download-foot">Older versions are on the <a href="{{repo_url}}/releases">releases page</a>.{{mac_note}}</p>
+      </div>
+    </section>
+
+    <section class="notes" id="whats-new">
+      <div class="wrap notes-grid">
+        <div class="section-head">
+          <h2>{{notes_title}}</h2>
+          <p>{{date}}</p>
+          <a class="more" href="{{release_url}}">Full release notes</a>
+        </div>
+        <div class="notes-body">
+{{notes}}
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer" id="help">
+    <div class="wrap">
+      <div class="footer-grid">
+        <div class="footer-about">
+          <p class="brand"><img src="icon.png" width="30" height="30" alt="">AI Account Hub</p>
+          <p>All your Claude, ChatGPT and Gemini accounts in one desktop app. Made by Claire Jem Dedicatoria and Jerald Huerte.</p>
+        </div>
+        <nav aria-labelledby="footer-guides">
+          <h2 id="footer-guides">Guides</h2>
+          <ul>
+            <li><a href="{{docs_url}}/INSTALL-ON-WINDOWS.md">Install on Windows</a></li>
+            <li><a href="{{docs_url}}/HOW-TO-USE.md">How to use the app</a></li>
+            <li><a href="{{docs_url}}/CONTINUE-YOUR-WORK.md">Continue your work</a></li>
+            <li><a href="{{docs_url}}/ADVANCED-SETUP.md">Advanced setup</a></li>
+          </ul>
+        </nav>
+        <nav aria-labelledby="footer-support">
+          <h2 id="footer-support">Support</h2>
+          <ul>
+            <li><a href="{{repo_url}}/issues/new?template=bug_report.yml">Report a problem</a></li>
+            <li><a href="{{repo_url}}/issues/new?template=feature_request.yml">Suggest an idea</a></li>
+            <li><a href="{{repo_url}}/blob/main/CONTRIBUTING.md">Help build the app</a></li>
+          </ul>
+        </nav>
+        <nav aria-labelledby="footer-project">
+          <h2 id="footer-project">Project</h2>
+          <ul>
+            <li><a href="{{repo_url}}">Source code</a></li>
+            <li><a href="{{repo_url}}/releases">Releases</a></li>
+            <li><a href="{{repo_url}}/blob/main/LICENSE">GPL-3.0 license</a></li>
+          </ul>
+        </nav>
+      </div>
+      <p class="footer-note">Not affiliated with Anthropic, OpenAI or Google. Claude, ChatGPT and Gemini are trademarks of their owners.</p>
+    </div>
+  </footer>
+
+  <script id="release-data" type="application/json">{{hero_json}}</script>
+  <script src="main.js" defer></script>
+</body>
+</html>

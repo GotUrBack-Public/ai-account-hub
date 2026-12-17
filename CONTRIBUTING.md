@@ -97,6 +97,11 @@ ai-account-hub/
 ├── ai-hub                    # Linux launcher script and .desktop installer
 ├── package.json              # Scripts, dependencies, and electron-builder config
 ├── icon.png                  # Application icon
+├── site/                     # Download site (GitHub Pages)
+│   ├── index.html            # Page template, filled in from the latest release
+│   ├── build.mjs             # Builds _site/ from the template and the release
+│   ├── styles.css
+│   └── main.js               # Picks the download for the visitor's system
 ├── src/
 │   ├── main.js               # Electron main window, view pool, IPC, request hooks
 │   ├── store.js              # Account list, rolling-window counts, cooldown rotation
@@ -134,7 +139,12 @@ node -e "const fs=require('fs'),cp=require('child_process');for(const dir of['sr
 npm run dist:win
 npm run dist:linux
 npm run dist:mac
+
+# Build the download site into _site/ (reads the latest release from GitHub)
+node site/build.mjs
 ```
+
+The download site is published by `.github/workflows/pages.yml`. It rebuilds after every release, when release notes change, and when `site/` changes on `main`, so version numbers, file sizes and checksums never need editing by hand.
 
 Tests use `node:test` and `node:assert/strict`. CI runs on Ubuntu and Windows.
 
@@ -183,7 +193,7 @@ git commit -m "update"
 2. Open a Pull Request against `hubforge-labs/ai-account-hub:main`.
 3. Fill in **Type**, **Changes**, and **Checklist** in the PR template, and add `Closes #<issue-number>` if it resolves an issue.
 4. Confirm CI passes on Ubuntu and Windows.
-5. If you changed something users see, update the docs: `README.md` for the short overview, `docs/HOW-TO-USE.md` for steps and shortcuts, `docs/ADVANCED-SETUP.md` for technical install steps. Keep the first two in simple English.
+5. If you changed something users see, update the docs: `README.md` for the short overview, `docs/HOW-TO-USE.md` for steps and shortcuts, `docs/ADVANCED-SETUP.md` for technical install steps, `site/index.html` for the download site. Keep the first two in simple English.
 
 ## Good First Issues
 

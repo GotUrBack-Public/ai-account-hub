@@ -4,7 +4,7 @@ You ran out of messages in the middle of something. You don't have to start over
 
 We will use an example: **you are making a website for your bakery.**
 
-The pictures show sample accounts and a sample project. Where you see "Your Claude page shows up here", you will see the real Claude.
+The pictures show sample accounts and a sample project. Where a picture says "The real Claude website opens here", you will see Claude itself.
 
 ## Step 1: Open Projects
 
@@ -62,4 +62,4 @@ Yes. That is how it can continue. If something is private, don't send it on to a
 
 ---
 
-[Back to the main page](../README.md) · [How to use the app](HOW-TO-USE.md)
+[Back to the main page](../README.md). Next: [how to use the app](HOW-TO-USE.md).

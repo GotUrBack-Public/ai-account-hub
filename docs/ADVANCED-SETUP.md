@@ -6,28 +6,28 @@ On Windows and just want to use the app? Follow the [simple steps](../README.md#
 
 ## Ready-made downloads
 
-Get them from the [latest release](https://github.com/hubforge-labs/ai-account-hub/releases/latest). You don't need Node.js, npm or Python for these.
+Get them from the [download page](https://hubforge-labs.github.io/ai-account-hub/). It always has the latest version, with file sizes and SHA-256 checksums. Older versions are on the [releases page](https://github.com/hubforge-labs/ai-account-hub/releases). You don't need Node.js, npm or Python for these.
 
-### Windows
+### Windows (64-bit)
 
-- **Installer:** run `AI Account Hub Setup <version>.exe`. It adds the app to your Start menu and Desktop.
-- **Portable:** run `AI Account Hub <version>.exe`. Nothing gets installed.
+- **Installer:** adds the app to your Start menu and Desktop.
+- **Portable:** one `.exe` that runs without installing.
 
-### Linux
+### Linux (x64)
 
 **AppImage:**
 
 ```bash
-chmod +x <package>.AppImage
-./<package>.AppImage
+chmod +x AI*.AppImage
+./AI*.AppImage
 ```
 
 **Archive (`.tar.gz`):**
 
 ```bash
 sha256sum -c SHA256SUMS.txt --ignore-missing
-tar -xzf <package>.tar.gz
-cd <extracted-dir>
+tar -xzf <archive>.tar.gz
+cd <extracted-folder>
 ./ai-hub
 ```
 

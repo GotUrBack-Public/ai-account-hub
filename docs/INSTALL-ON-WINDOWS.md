@@ -6,15 +6,10 @@ When you see a **red box** in a picture, that is where you click.
 
 ## Step 1: Download the app
 
-1. Open the **[download page](https://github.com/hubforge-labs/ai-account-hub/releases/latest)**.
-2. Scroll down until you see the word **Assets**. If you don't see a list of files under it, click **Assets**.
-3. Click the file called **AI Account Hub Setup**. It has the word **Setup** in it and ends in `.exe`.
+1. Open the **[download page](https://hubforge-labs.github.io/ai-account-hub/)**.
+2. Click the blue **Download for Windows** button. The download starts right away.
 
-<img src="images/windows-1-download.png" width="850" alt="The list of files on the download page. The file called AI Account Hub Setup is inside a red box">
-
-There are other files in the list. You don't need them.
-
-The numbers in the name, like `1.1.1`, are the version. Yours might be higher. That's fine.
+<img src="images/windows-1-download.png" width="850" alt="The AI Account Hub download page with the blue Download for Windows button inside a red box">
 
 > **Your browser says the file is not commonly downloaded?** Click the three dots `...` next to the file and choose **Keep**.
 
@@ -22,7 +17,7 @@ The numbers in the name, like `1.1.1`, are the version. Yours might be higher. T
 
 1. Wait until the download is finished.
 2. Press `Ctrl` + `J` on your keyboard. This shows your downloads.
-3. Click **AI Account Hub Setup** to open it.
+3. Click the file with **Setup** in its name to open it.
 
 Can't find it? Open the yellow folder icon at the bottom of your screen, then click **Downloads** on the left. Double-click the file there.
 
@@ -35,7 +30,7 @@ Windows will probably show a big blue message. **Don't worry.** Windows shows th
 
 <img src="images/windows-2-warning.png" width="850" alt="Drawing of the blue Windows message. First click More info, then click Run anyway">
 
-Only do this if you got the file from our download page in Step 1.
+Only do this if you got the file from the download page in Step 1.
 
 No blue message? Good. Go to Step 4.
 
@@ -79,8 +74,8 @@ The accounts in this picture are examples. Your list will be empty at first.
 
 ## If something goes wrong
 
-**I clicked the wrong file.**
-No problem. Go back to Step 1 and click the one with **Setup** in its name.
+**The download did not start.**
+Go to the [download page](https://hubforge-labs.github.io/ai-account-hub/), scroll to **AI Account Hub downloads**, and click the file name marked **Recommended**.
 
 **The blue message only has a "Don't run" button.**
 Click **More info** first. The **Run anyway** button appears after that.
