@@ -4,7 +4,7 @@ Five short steps. Follow the pictures. When you see a **red box**, that is where
 
 The accounts in these pictures are examples. Yours will have your own names.
 
-Don't have the app yet? [Install it first](../README.md#how-to-install).
+Don't have the app yet? [Install it first, step by step with pictures](INSTALL-ON-WINDOWS.md).
 
 ## Step 1: Click "Add account"
 
@@ -47,6 +47,8 @@ The app moves you to another account. The empty one shows a timer, like `Back in
 <img src="images/step-5-out-of-messages.png" width="850" alt="The Out of messages button inside a red box. Below it, the Personal account shows Back in 2h 14m">
 
 That's it. You know how to use the app.
+
+**Were you in the middle of something?** You don't have to explain it again to the next account. [See how to continue your work](CONTINUE-YOUR-WORK.md).
 
 ## What do the colors mean?
 
