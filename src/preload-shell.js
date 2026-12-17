@@ -27,8 +27,13 @@ contextBridge.exposeInMainWorld('aiHub', {
   openLoginPage: (accountId) => ipcRenderer.invoke('hub:open-login-page', { accountId }),
   newChat: () => ipcRenderer.invoke('hub:new-chat'),
   startSsoBatchConnect: () => ipcRenderer.invoke('hub:start-sso-batch'),
+  retrySsoBatchStep: () => ipcRenderer.invoke('hub:retry-sso-batch-step'),
   skipSsoBatchStep: () => ipcRenderer.invoke('hub:skip-sso-batch-step'),
   stopSsoBatchConnect: () => ipcRenderer.invoke('hub:stop-sso-batch'),
+  getConnectivityState: () => ipcRenderer.invoke('hub:get-connectivity-state'),
+  retryActiveView: () => ipcRenderer.invoke('hub:retry-active-view'),
+  dismissConnectivityError: () => ipcRenderer.invoke('hub:dismiss-connectivity-error'),
+  reportNetworkStatus: (online) => ipcRenderer.send('hub:network-status-changed', { online: Boolean(online) }),
 
   updatePreferences: (patch) => ipcRenderer.invoke('hub:update-preferences', patch),
   updateProviderSettings: (providerId, patch) => ipcRenderer.invoke('hub:update-provider-settings', { providerId, patch }),
@@ -117,6 +122,11 @@ contextBridge.exposeInMainWorld('aiHub', {
     const listener = (_event, state) => callback(state);
     ipcRenderer.on('hub:sso-batch-state', listener);
     return () => ipcRenderer.removeListener('hub:sso-batch-state', listener);
+  },
+  onConnectivityState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('hub:connectivity-state', listener);
+    return () => ipcRenderer.removeListener('hub:connectivity-state', listener);
   },
   onAgentState: (callback) => {
     const listener = (_event, state) => callback(state);

@@ -232,6 +232,28 @@
           </div>
         </div>
 
+        <div id="connectivity-banner" class="context-banner connectivity hidden">
+          <div class="banner-left">
+            <span class="banner-icon-warn" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M2 8.82a15 15 0 0 1 20 0"></path>
+                <path d="M5 12.859a10 10 0 0 1 14 0"></path>
+                <path d="M8.5 16.429a5 5 0 0 1 7 0"></path>
+                <line x1="2" x2="22" y1="2" y2="22"></line>
+              </svg>
+            </span>
+            <div class="banner-text-group">
+              <strong id="connectivity-banner-title">Connectivity issue</strong>
+              <span id="connectivity-banner-desc" class="banner-sub">Check your internet connection and try again.</span>
+              <span id="connectivity-banner-code" class="sso-pill warn mono-num hidden"></span>
+            </div>
+          </div>
+          <div class="banner-actions">
+            <button id="btn-connectivity-retry" class="banner-btn primary" type="button">Retry</button>
+            <button id="btn-connectivity-dismiss" class="banner-btn" type="button">Dismiss</button>
+          </div>
+        </div>
+
         <div id="sso-batch-banner" class="context-banner auth-sync hidden">
           <div class="banner-left">
             <div class="banner-text-group">
@@ -240,6 +262,7 @@
             </div>
           </div>
           <div class="banner-actions">
+            <button id="btn-sso-batch-retry" class="banner-btn primary hidden" type="button">Retry</button>
             <button id="btn-sso-batch-skip" class="banner-btn" type="button">Skip Step</button>
             <button id="btn-sso-batch-stop" class="banner-btn" type="button">Stop</button>
           </div>
@@ -370,7 +393,7 @@
         <div id="stage-split" class="stage-split">
           <div id="webview-stage">
             <div class="stage-placeholder">
-              <div class="spinner"></div>
+              <div id="stage-spinner" class="spinner"></div>
               <p id="stage-status-text">Loading...</p>
             </div>
           </div>

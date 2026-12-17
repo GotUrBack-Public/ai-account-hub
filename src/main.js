@@ -5,6 +5,7 @@ const {
   BrowserWindow,
   WebContentsView,
   ipcMain,
+  net,
   session,
   shell,
   dialog,
@@ -47,6 +48,15 @@ const {
 const {
   AgentController
 } = require('./agent/agent-controller');
+const {
+  POPUP_CLOSE_IPC_GRACE_MS,
+  classifyOAuthPopupNavigation,
+  shouldReloadProviderViewAfterOAuth
+} = require('./sso-helper');
+const {
+  classifyNetworkFailure,
+  buildLoadFailureHtml
+} = require('./connectivity-helper');
 
 const IS_TEST_SMOKE = process.argv.includes('--smoke-test');
 const CLI_DATA_DIR_ARG = process.argv.find((a) => a.startsWith('--data-dir='));
@@ -72,11 +82,22 @@ let mainWindow = null;
 let browserAuth = null;
 let restoreFullscreenAfterAuth = false;
 const pendingAgentSendAcks = new Map();
+const pendingHandoffSendAcks = new Map();
+const readyWebContentsIds = new Set();
+const autoContinueInFlightKeys = new Set();
+let isAppQuitting = false;
+let isMainWindowClosing = false;
 
 // Map<"providerId::accountId", { view: WebContentsView, providerId, accountId, lastTouched: number }>
 const viewPool = new Map();
 const configuredPartitions = new Set();
 let activeViewKey = null;
+
+// Connectivity & load-failure tracking per WebContentsView / OAuth popup
+let rendererOnline = true;
+const viewConnectivityErrors = new Map();
+const retryUrlByWebContentsId = new Map();
+let popupConnectivityError = null;
 
 let layoutMetrics = {
   x: 328,
@@ -162,6 +183,14 @@ function runCurrentSsoBatchStep() {
   store.setActiveAccount(step.accountId, step.providerId);
   showActiveProviderAccount({ initialUrl: PROVIDERS[step.providerId].loginUrl });
   broadcastSnapshot();
+
+  if (!getEffectiveOnline()) {
+    ssoBatchRunner.pausedReason = 'No internet connection — connect to Wi-Fi or VPN, then click Retry';
+    broadcastSsoBatchState();
+    broadcastConnectivityState();
+    return;
+  }
+
   broadcastSsoBatchState();
 
   // If automatic SSO hasn't completed within 16s (e.g. first-time account registration form), surface manual pause hint
@@ -169,7 +198,11 @@ function runCurrentSsoBatchStep() {
     if (!ssoBatchRunner.active) return;
     const cur = ssoBatchRunner.steps[ssoBatchRunner.index];
     if (cur && cur.accountId === step.accountId && cur.providerId === step.providerId && !ssoBatchRunner.pausedReason) {
-      ssoBatchRunner.pausedReason = 'Waiting for on-screen confirmation or first-time profile setup';
+      if (!getEffectiveOnline()) {
+        ssoBatchRunner.pausedReason = 'No internet connection — connect to Wi-Fi or VPN, then click Retry';
+      } else {
+        ssoBatchRunner.pausedReason = 'Waiting for on-screen confirmation or first-time profile setup';
+      }
       broadcastSsoBatchState();
     }
   }, 16_000);
@@ -233,6 +266,43 @@ function broadcastSnapshot() {
 
 function sendToast(message, type = 'info') {
   broadcast('hub:toast', { message, type, timestamp: Date.now() });
+}
+
+function isSystemOnline() {
+  try {
+    if (net && typeof net.isOnline === 'function') {
+      return net.isOnline();
+    }
+  } catch (_) {}
+  return true;
+}
+
+function getEffectiveOnline() {
+  return isSystemOnline() && rendererOnline;
+}
+
+function getConnectivitySnapshot() {
+  return {
+    online: getEffectiveOnline(),
+    activeViewError: (activeViewKey && viewConnectivityErrors.get(activeViewKey)) || null,
+    popupError: popupConnectivityError
+  };
+}
+
+function broadcastConnectivityState() {
+  broadcast('hub:connectivity-state', getConnectivitySnapshot());
+}
+
+function pauseSsoBatchForConnectivity(accountId, providerId, reason) {
+  if (!ssoBatchRunner.active) return;
+  const curStep = ssoBatchRunner.steps[ssoBatchRunner.index];
+  if (!curStep || curStep.accountId !== accountId || curStep.providerId !== providerId) return;
+  if (ssoBatchRunner.stepTimer) {
+    clearTimeout(ssoBatchRunner.stepTimer);
+    ssoBatchRunner.stepTimer = null;
+  }
+  ssoBatchRunner.pausedReason = reason;
+  broadcastSsoBatchState();
 }
 
 function shouldDelegateGoogleUrlForAccount(rawUrl, accountId) {
@@ -419,6 +489,11 @@ async function startBrowserSignIn({ accountId, targetProvider = null, mode = 'al
     }
   }
 
+  if (!getEffectiveOnline()) {
+    sendToast('No internet connection detected — browser sign-in may fail until your connection returns.', 'warning');
+    broadcastConnectivityState();
+  }
+
   try {
     const status = await browserAuth.launchSignIn({
       account: acct,
@@ -458,9 +533,13 @@ function restoreFullscreenIfNeeded() {
  * login is already in this account's session, so reloading the provider page picks it up.
  * If no login arrived at all, fall back to the external sign-in browser, which is known to work.
  */
-async function reconcileAfterOAuthPopup({ accountId, providerId, view, completedTrip }) {
+async function reconcileAfterOAuthPopup({ accountId, providerId, view, completedTrip, popupFailure = null }) {
   if (providerId === 'gemini') {
     refreshAccountAuthStatus(accountId);
+    return;
+  }
+  if (popupFailure && !completedTrip) {
+    sendToast(`${popupFailure.title}: ${popupFailure.message}`, 'warning');
     return;
   }
   const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -473,7 +552,7 @@ async function reconcileAfterOAuthPopup({ accountId, providerId, view, completed
     const live = store.getAccountById(accountId);
     if (live && live.authStatus && live.authStatus[providerId]) {
       const wc = view && view.webContents;
-      if (wc && !wc.isDestroyed()) {
+      if (wc && !wc.isDestroyed() && shouldReloadProviderViewAfterOAuth(providerId, wc.getURL())) {
         wc.loadURL(getProviderUrlForAccount(providerId, live));
       }
       return;
@@ -483,6 +562,14 @@ async function reconcileAfterOAuthPopup({ accountId, providerId, view, completed
   const acct = store ? store.getAccountById(accountId) : null;
   if (!acct) return;
   console.warn(`[sso-popup:${providerId}] popup closed but no ${providerId} login cookie arrived (completedTrip=${completedTrip})`);
+  if (popupFailure || !getEffectiveOnline()) {
+    const msg = popupFailure
+      ? `${popupFailure.title}. ${popupFailure.message}`
+      : 'No internet connection — Google sign-in could not complete.';
+    sendToast(msg, 'warning');
+    pauseSsoBatchForConnectivity(accountId, providerId, msg);
+    return;
+  }
   // Only step in when the popup went all the way through; a popup the user just closed stays closed
   if (completedTrip && !(browserAuth && browserAuth.isRunning())) {
     sendToast(`${PROVIDERS[providerId].name} didn't accept the in-app Google sign-in. Finishing it in your browser instead.`, 'warning');
@@ -606,30 +693,126 @@ function syncAllDirectAgentConfigs() {
   }
 }
 
-/** Show a plain "can't open" message instead of an empty page when a site fails to load */
-function attachLoadFailurePage(webContents, providerId) {
-  const SLOW_LOAD_LIMIT_MS = 25000;
-  let timer = null;
-  const clear = () => {
-    clearTimeout(timer);
-    timer = null;
+function recordWebContentsConnectivityError({
+  viewKey = null,
+  accountId = null,
+  providerId,
+  isPopup = false,
+  popupState = null,
+  failure,
+  retryUrl
+}) {
+  const payload = {
+    viewKey,
+    accountId,
+    providerId,
+    providerName: PROVIDERS[providerId] ? PROVIDERS[providerId].name : 'AI',
+    isPopup,
+    kind: failure.kind,
+    title: failure.title,
+    message: failure.message,
+    codeLabel: failure.codeLabel || '',
+    host: failure.host || '',
+    retryUrl: retryUrl || '',
+    timestamp: Date.now()
   };
-  const show = (url) => {
-    clear();
-    if (webContents.isDestroyed() || !/^https?:/i.test(url || '')) return;
-    const name = PROVIDERS[providerId].name;
-    const href = url.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
-    const html = `<!DOCTYPE html><meta charset="utf-8"><title>Can't open ${name}</title>
-<style>
-body{margin:0;height:100vh;display:flex;align-items:center;justify-content:center;background:#16171a;color:#e7e7ea;font:15px/1.6 system-ui,sans-serif;text-align:center}
-div{max-width:420px;padding:24px}
-h1{font-size:20px;margin:0 0 10px}
-p{color:#a1a1aa;margin:0 0 22px}
-a{display:inline-block;padding:9px 20px;border-radius:8px;background:#3b82f6;color:#fff;font-weight:600;text-decoration:none}
-</style>
-<div><h1>Can't open ${name} right now</h1>
-<p>The website didn't answer. Check your internet, or try another Wi-Fi, mobile data or a VPN.</p>
-<a href="${href}">Try again</a></div>`;
+
+  if (isPopup) {
+    popupConnectivityError = payload;
+    if (popupState) popupState.lastLoadError = payload;
+  } else if (viewKey) {
+    viewConnectivityErrors.set(viewKey, payload);
+  }
+
+  if (accountId && providerId) {
+    pauseSsoBatchForConnectivity(
+      accountId,
+      providerId,
+      `${failure.title}${failure.codeLabel ? ` (${failure.codeLabel})` : ''}`
+    );
+  }
+  broadcastConnectivityState();
+  return payload;
+}
+
+function clearWebContentsConnectivityError({ viewKey = null, isPopup = false, popupState = null } = {}) {
+  let changed = false;
+  if (isPopup) {
+    if (popupConnectivityError) {
+      popupConnectivityError = null;
+      changed = true;
+    }
+    if (popupState) popupState.lastLoadError = null;
+  } else if (viewKey && viewConnectivityErrors.has(viewKey)) {
+    viewConnectivityErrors.delete(viewKey);
+    changed = true;
+  }
+  if (changed) {
+    broadcastConnectivityState();
+  }
+}
+
+/** Show a descriptive connectivity / crash page instead of a black screen when a site fails to load */
+function attachLoadFailurePage(webContents, providerId, { viewKey = null, accountId = null, isPopup = false, popupState = null, initialUrl = '' } = {}) {
+  const PROVISIONAL_TIMEOUT_MS = 22000;
+  const STOP_LOAD_TIMEOUT_MS = 35000;
+  let provisionalTimer = null;
+  let stopLoadTimer = null;
+  let lastHttpUrl = /^https?:/i.test(initialUrl || '') ? initialUrl : '';
+  if (lastHttpUrl) {
+    retryUrlByWebContentsId.set(webContents.id, lastHttpUrl);
+  }
+
+  const clearTimers = () => {
+    clearTimeout(provisionalTimer);
+    provisionalTimer = null;
+    clearTimeout(stopLoadTimer);
+    stopLoadTimer = null;
+  };
+
+  const showFailure = (rawUrl, failureOpts = {}) => {
+    clearTimers();
+    if (webContents.isDestroyed()) return;
+    const targetUrl = /^https?:/i.test(rawUrl || '') ? rawUrl : lastHttpUrl;
+    if (!targetUrl && !failureOpts.isCrash) return;
+    if (targetUrl) {
+      lastHttpUrl = targetUrl;
+      retryUrlByWebContentsId.set(webContents.id, targetUrl);
+    }
+
+    const providerName = PROVIDERS[providerId] ? PROVIDERS[providerId].name : 'AI';
+    const failure = classifyNetworkFailure({
+      providerName,
+      url: targetUrl,
+      online: getEffectiveOnline(),
+      isPopup,
+      ...failureOpts
+    });
+    if (failure.ignored) return;
+
+    const payload = recordWebContentsConnectivityError({
+      viewKey,
+      accountId,
+      providerId,
+      isPopup,
+      popupState,
+      failure,
+      retryUrl: targetUrl
+    });
+
+    if (!isPopup && activeViewKey === viewKey) {
+      broadcast('hub:view-loading', {
+        loading: false,
+        url: targetUrl,
+        error: payload
+      });
+    }
+
+    const html = buildLoadFailureHtml({
+      providerName,
+      retryUrl: targetUrl,
+      failure
+    });
     webContents.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html)).catch(() => {});
   };
 
@@ -638,20 +821,64 @@ a{display:inline-block;padding:9px 20px;border-radius:8px;background:#3b82f6;col
     const isMainFrame = details.isMainFrame ?? legacyMainFrame;
     const isSameDocument = details.isSameDocument ?? legacyInPlace;
     if (!isMainFrame || isSameDocument) return;
-    clear();
+    clearTimers();
     if (!/^https?:/i.test(url)) return;
-    timer = setTimeout(() => {
+    lastHttpUrl = url;
+    retryUrlByWebContentsId.set(webContents.id, url);
+
+    provisionalTimer = setTimeout(() => {
       if (webContents.isDestroyed()) return;
       webContents.stop();
-      show(url);
-    }, SLOW_LOAD_LIMIT_MS);
+      showFailure(url, { isTimeout: true, errorDescription: 'ERR_TIMED_OUT' });
+    }, PROVISIONAL_TIMEOUT_MS);
+
+    stopLoadTimer = setTimeout(() => {
+      if (webContents.isDestroyed() || !webContents.isLoading()) return;
+      webContents.stop();
+      showFailure(url, { isTimeout: true, errorDescription: 'ERR_CONNECTION_TIMED_OUT' });
+    }, STOP_LOAD_TIMEOUT_MS);
   });
-  webContents.on('did-navigate', clear);
-  webContents.on('destroyed', clear);
-  webContents.on('did-fail-load', (_e, errorCode, _desc, validatedURL, isMainFrame) => {
-    // -3 = the load was cancelled (a redirect or a newer click), not a real failure
+
+  webContents.on('did-navigate', (_e, navUrl) => {
+    clearTimeout(provisionalTimer);
+    provisionalTimer = null;
+    if (/^https?:/i.test(navUrl || '')) {
+      lastHttpUrl = navUrl;
+      retryUrlByWebContentsId.set(webContents.id, navUrl);
+      clearWebContentsConnectivityError({ viewKey, isPopup, popupState });
+    } else {
+      clearTimeout(stopLoadTimer);
+      stopLoadTimer = null;
+    }
+  });
+
+  webContents.on('did-stop-loading', () => {
+    clearTimers();
+    const curUrl = !webContents.isDestroyed() ? webContents.getURL() : '';
+    if (/^https?:/i.test(curUrl || '')) {
+      clearWebContentsConnectivityError({ viewKey, isPopup, popupState });
+    }
+  });
+
+  webContents.on('destroyed', () => {
+    clearTimers();
+    retryUrlByWebContentsId.delete(webContents.id);
+    if (isPopup) {
+      clearWebContentsConnectivityError({ isPopup: true });
+    }
+  });
+
+  webContents.on('did-fail-load', (_e, errorCode, errorDescription, validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return;
-    show(validatedURL);
+    showFailure(validatedURL, { errorCode, errorDescription });
+  });
+
+  webContents.on('render-process-gone', (_e, details) => {
+    if (details && details.reason === 'clean-exit') return;
+    showFailure(lastHttpUrl, {
+      isCrash: true,
+      errorDescription: details && details.reason ? details.reason : 'crashed'
+    });
   });
 }
 
@@ -708,13 +935,26 @@ function getOrCreateView(providerId, account, initialUrl = null) {
     }
   });
 
+  const targetUrl = initialUrl || getProviderUrlForAccount(providerId, account);
+
   // Dark background so a page that is still loading never flashes white
   try {
     view.setBackgroundColor('#16171a');
   } catch (_) {}
   view.webContents.setUserAgent(cleanUserAgent);
   attachShortcutHandler(view.webContents);
-  attachLoadFailurePage(view.webContents, providerId);
+
+  const popupState = {
+    openPopups: new Set(),
+    lastPopupCreatedAt: 0,
+    lastLoadError: null
+  };
+
+  attachLoadFailurePage(view.webContents, providerId, {
+    viewKey: key,
+    accountId: account.id,
+    initialUrl: targetUrl
+  });
 
   // Only hand off to Firefox when Google requires an unauthenticated password login or rejects an embedded flow
   const interceptGoogleAuth = (event, url) => {
@@ -729,11 +969,6 @@ function getOrCreateView(providerId, account, initialUrl = null) {
   };
   view.webContents.on('will-navigate', interceptGoogleAuth);
   view.webContents.on('will-redirect', interceptGoogleAuth);
-
-  const popupState = {
-    openPopups: new Set(),
-    lastPopupCreatedAt: 0
-  };
 
   // Allow 1-click Google OAuth Account Chooser popups inside Electron when Google cookies are already synced
   view.webContents.setWindowOpenHandler(({ url }) => {
@@ -780,13 +1015,24 @@ function getOrCreateView(providerId, account, initialUrl = null) {
   view.webContents.on('did-create-window', (popupWin) => {
     popupState.openPopups.add(popupWin);
     popupState.lastPopupCreatedAt = Date.now();
+    popupState.lastLoadError = null;
     popupWin.webContents.setUserAgent(cleanUserAgent);
+    attachLoadFailurePage(popupWin.webContents, providerId, {
+      viewKey: key,
+      accountId: account.id,
+      isPopup: true,
+      popupState
+    });
     if (!popupWin.isDestroyed()) {
       popupWin.focus();
     }
+    let allowPopupClose = false;
+    let closeGraceTimer = null;
+
     const interceptPopupGoogle = (event, url) => {
       if (shouldDelegateGoogleUrlForAccount(url, account.id)) {
         event.preventDefault();
+        allowPopupClose = true;
         if (!popupWin.isDestroyed()) popupWin.close();
         triggerAutoFirefoxHandoff({
           accountId: account.id,
@@ -804,33 +1050,64 @@ function getOrCreateView(providerId, account, initialUrl = null) {
       refreshAccountAuthStatus(account.id);
     });
 
+    // Electron 33 can tear down a cross-site child BrowserWindow on window.close() before a
+    // preceding window.opener.postMessage() finishes routing to the WebContentsView opener
+    // (notably Google's /gsi/transform popup). Hide immediately for UX, then flush close.
+    popupWin.on('close', (event) => {
+      if (
+        allowPopupClose ||
+        isAppQuitting ||
+        isMainWindowClosing ||
+        !mainWindow ||
+        mainWindow.isDestroyed() ||
+        view.webContents.isDestroyed()
+      ) {
+        return;
+      }
+      event.preventDefault();
+      if (!popupWin.isDestroyed()) {
+        popupWin.hide();
+      }
+      if (!closeGraceTimer) {
+        closeGraceTimer = setTimeout(() => {
+          closeGraceTimer = null;
+          allowPopupClose = true;
+          if (!popupWin.isDestroyed()) {
+            popupWin.close();
+          }
+        }, POPUP_CLOSE_IPC_GRACE_MS);
+      }
+    });
+
     // Remember how far the popup got, so a popup that finished its trip but left the page signed out
     // can be told apart from one the user simply closed
-    let visitedGoogle = false;
-    let reachedProviderAfterGoogle = false;
+    let tripState = { visitedGoogle: false, completedTrip: false };
     popupWin.webContents.on('did-navigate', (_e, navUrl) => {
-      try {
-        const u = new URL(navUrl);
-        const h = u.hostname.toLowerCase();
-        console.log(`[sso-popup:${providerId}] ${h}${u.pathname}`);
-        if (h === 'accounts.google.com') visitedGoogle = true;
-        else if (visitedGoogle && /(^|\.)(claude\.ai|anthropic\.com|chatgpt\.com|openai\.com)$/.test(h)) {
-          reachedProviderAfterGoogle = true;
-        }
-      } catch (_) {}
+      tripState = classifyOAuthPopupNavigation(navUrl, tripState);
+      if (tripState.host) {
+        console.log(`[sso-popup:${providerId}] ${tripState.host}${tripState.pathname}`);
+      }
     });
     popupWin.on('closed', () => {
+      if (closeGraceTimer) {
+        clearTimeout(closeGraceTimer);
+        closeGraceTimer = null;
+      }
       popupState.openPopups.delete(popupWin);
+      const popupFailure = popupState.lastLoadError || null;
+      popupState.lastLoadError = null;
       reconcileAfterOAuthPopup({
         accountId: account.id,
         providerId,
         view,
-        completedTrip: reachedProviderAfterGoogle
+        completedTrip: tripState.completedTrip,
+        popupFailure
       });
     });
   });
 
   view.webContents.on('did-start-loading', () => {
+    readyWebContentsIds.delete(view.webContents.id);
     if (activeViewKey === key) {
       broadcast('hub:view-loading', { loading: true, url: view.webContents.getURL() });
     }
@@ -847,6 +1124,7 @@ function getOrCreateView(providerId, account, initialUrl = null) {
   view.webContents.on('did-stop-loading', () => {
     ensureActiveSurfaceFocused();
     sendAccountConfigToView(view.webContents, account, providerId);
+    syncViewContextMeta(view.webContents, providerId, account.id);
     refreshAccountAuthStatus(account.id);
     if (activeViewKey === key) {
       broadcast('hub:view-loading', {
@@ -862,10 +1140,13 @@ function getOrCreateView(providerId, account, initialUrl = null) {
     }
   });
 
+  view.webContents.on('destroyed', () => {
+    readyWebContentsIds.delete(view.webContents.id);
+  });
+
   mainWindow.contentView.addChildView(view);
   view.setVisible(false);
 
-  const targetUrl = initialUrl || getProviderUrlForAccount(providerId, account);
   view.webContents.loadURL(targetUrl);
 
   const entry = {
@@ -884,10 +1165,19 @@ function destroyViewByKey(key) {
   if (!entry) return;
   const wasFocused = !entry.view.webContents.isDestroyed() && entry.view.webContents.isFocused();
   if (entry.popupState) {
+    for (const popupWin of entry.popupState.openPopups) {
+      try {
+        if (popupWin && !popupWin.isDestroyed()) popupWin.destroy();
+      } catch (_) {}
+    }
     entry.popupState.openPopups.clear();
   }
   viewPool.delete(key);
-  if (activeViewKey === key) activeViewKey = null;
+  viewConnectivityErrors.delete(key);
+  if (activeViewKey === key) {
+    activeViewKey = null;
+    broadcastConnectivityState();
+  }
   try {
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.contentView.removeChildView(entry.view);
@@ -973,6 +1263,7 @@ function showActiveProviderAccount({ initialUrl = null } = {}) {
 
   const entry = getOrCreateView(providerId, account, initialUrl);
   activeViewKey = nextKey;
+  syncViewContextMeta(entry.view.webContents, providerId, account.id);
   // Show the new page first, then hide the old one, so there is no blank flash in between
   applyActiveViewBounds();
   if (prevKey && prevKey !== nextKey && viewPool.has(prevKey)) {
@@ -985,8 +1276,10 @@ function showActiveProviderAccount({ initialUrl = null } = {}) {
 
   broadcast('hub:view-loading', {
     loading: entry.view.webContents.isLoading(),
-    url: entry.view.webContents.getURL() || initialUrl || getProviderUrlForAccount(providerId, account)
+    url: entry.view.webContents.getURL() || initialUrl || getProviderUrlForAccount(providerId, account),
+    error: viewConnectivityErrors.get(nextKey) || null
   });
+  broadcastConnectivityState();
 
   schedulePrewarm();
 }
@@ -1045,6 +1338,15 @@ function performSmartSwitch({ providerId = null, markCurrentLimitHit = false, re
   });
 
   if (result.account && (!prevAccount || result.account.id !== prevAccount.id)) {
+    if (markCurrentLimitHit && prevAccount && contextEngine) {
+      contextEngine.beginPendingHandoff({
+        sourceProviderId: pid,
+        sourceAccountId: prevAccount.id,
+        targetProviderId: pid,
+        targetAccountId: result.account.id,
+        reason: resetText || reason || 'Limit reached'
+      });
+    }
     showActiveProviderAccount();
     broadcastSnapshot();
     sendToast(`Now using ${result.account.label} on ${providerName}`, 'success');
@@ -1084,24 +1386,182 @@ function switchToPreviousAccount() {
   sendToast(`Now using ${prev.label} on ${PROVIDERS[pid].name}`, 'success');
 }
 
-function handleDetectedRateLimit({ accountId, providerId, bannerText }) {
+async function waitForViewReady(entry, timeoutMs = 15_000) {
+  if (!entry || !entry.view || entry.view.webContents.isDestroyed()) return false;
+  const wc = entry.view.webContents;
+  if (!wc.isLoading() && readyWebContentsIds.has(wc.id)) {
+    return true;
+  }
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      clearInterval(poll);
+      wc.removeListener('did-stop-loading', onStop);
+      resolve(ok);
+    };
+    const onStop = () => {
+      setTimeout(() => finish(!wc.isDestroyed()), 450);
+    };
+    const poll = setInterval(() => {
+      if (wc.isDestroyed()) {
+        finish(false);
+        return;
+      }
+      if (!wc.isLoading() && readyWebContentsIds.has(wc.id)) {
+        setTimeout(() => finish(!wc.isDestroyed()), 200);
+      }
+    }, 150);
+    const timer = setTimeout(() => finish(!wc.isDestroyed()), timeoutMs);
+    wc.once('did-stop-loading', onStop);
+  });
+}
+
+async function injectAndContinueOnView({
+  providerId,
+  accountId,
+  userPrompt = '',
+  resumeInterrupted = true,
+  badgeLabel = 'AI Hub: continuing from previous account',
+  settleDelayMs = 0
+} = {}) {
+  if (!contextEngine || !providerId || !accountId) {
+    return { ok: false, error: 'Missing context or target account' };
+  }
+  const viewKey = `${providerId}::${accountId}`;
+  if (autoContinueInFlightKeys.has(viewKey)) {
+    return { ok: false, error: 'Handoff already in progress' };
+  }
+  autoContinueInFlightKeys.add(viewKey);
+
+  try {
+    if (settleDelayMs > 0) {
+      await new Promise((r) => setTimeout(r, settleDelayMs));
+    }
+
+    const acct = store.getAccountById(accountId);
+    if (!acct) return { ok: false, error: 'Account not found' };
+    const entry = viewPool.get(viewKey) || getOrCreateView(providerId, acct);
+    if (!entry || !entry.view || entry.view.webContents.isDestroyed()) {
+      return { ok: false, error: 'Target view unavailable' };
+    }
+
+    const ready = await waitForViewReady(entry, 15_000);
+    if (!ready || entry.view.webContents.isDestroyed()) {
+      return { ok: false, error: 'Target view failed to load in time' };
+    }
+
+    const curUrl = entry.view.webContents.getURL() || '';
+    if (/accounts\.google\.com|claude\.ai\/login|chatgpt\.com\/auth|auth\.openai\.com/i.test(curUrl)) {
+      return { ok: false, isLoginPage: true, error: 'Next account needs sign-in first' };
+    }
+
+    const activeCtxBefore = contextEngine.getActiveContext();
+    contextEngine.beginPendingHandoff({
+      sourceProviderId: activeCtxBefore?.pendingHandoff?.sourceProviderId || activeCtxBefore?.lastInterruptedTurn?.providerId || providerId,
+      sourceAccountId: activeCtxBefore?.pendingHandoff?.sourceAccountId || activeCtxBefore?.lastInterruptedTurn?.accountId || accountId,
+      targetProviderId: providerId,
+      targetAccountId: accountId,
+      reason: activeCtxBefore?.pendingHandoff?.reason || activeCtxBefore?.lastInterruptedTurn?.reason || badgeLabel
+    });
+
+    const compiled = contextEngine.compileHandoffForView({
+      providerId,
+      accountId,
+      userPrompt,
+      resumeInterrupted
+    });
+    if (!compiled || !compiled.combinedPrompt) {
+      return { ok: false, error: 'No context to continue' };
+    }
+
+    let finalPrompt = compiled.combinedPrompt;
+    const isDirectArmed = Boolean(agentController && agentController.isDirectAgentArmed());
+    if (isDirectArmed && !agentController.isViewSeeded(viewKey)) {
+      const directSeedPrompt = userPrompt || activeCtxBefore?.lastInterruptedTurn?.userPrompt || '';
+      const header = agentController.buildDirectHandoffHeader(directSeedPrompt);
+      if (header) {
+        finalPrompt = `${header}\n\n---\n${compiled.combinedPrompt}`;
+      }
+    }
+
+    const requestId = `handoff_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const ack = await new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        pendingHandoffSendAcks.delete(requestId);
+        resolve({ ok: false, error: 'Timed out waiting for chat composer on next account' });
+      }, 13_000);
+      pendingHandoffSendAcks.set(requestId, (payload) => {
+        clearTimeout(timer);
+        resolve(payload || { ok: false });
+      });
+      entry.view.webContents.send('ai-view:inject-and-send', {
+        requestId,
+        combinedPrompt: finalPrompt,
+        attachments: compiled.attachments || [],
+        badgeLabel,
+        markDirectAgentSeeded: isDirectArmed,
+        timeoutMs: 10_000
+      });
+    });
+
+    if (ack && ack.ok) {
+      contextEngine.markHandoffSubmitted({ providerId, accountId });
+      if (isDirectArmed) {
+        agentController.markViewSeeded(viewKey);
+      }
+      broadcastSnapshot();
+      return { ok: true, stats: compiled.stats, snapshot: store.getSnapshot() };
+    }
+
+    broadcastSnapshot();
+    return {
+      ok: false,
+      isLoginPage: Boolean(ack && ack.isLoginPage),
+      error: (ack && ack.error) || 'Could not submit continuation prompt'
+    };
+  } finally {
+    autoContinueInFlightKeys.delete(viewKey);
+  }
+}
+
+function handleDetectedRateLimit({ accountId, providerId, bannerText, pendingComposerText = '' }) {
   const acct = store.getAccountById(accountId);
   if (!acct || !PROVIDER_IDS.includes(providerId)) return;
   // Ignore "limit" signals from accounts that aren't signed in (e.g. login pages)
   if (!isSignedIn(acct, providerId)) return;
 
+  const viewKey = `${providerId}::${accountId}`;
+  const agentHandlingTurn = Boolean(agentController && agentController.isHandlingTurnForView(viewKey));
+
   if (contextEngine) {
     contextEngine.markInFlightInterrupted({
       accountId,
       providerId,
+      reason: bannerText || 'Rate limit detected',
+      pendingUserPrompt: pendingComposerText || ''
+    });
+    contextEngine.beginPendingHandoff({
+      sourceProviderId: providerId,
+      sourceAccountId: accountId,
       reason: bannerText || 'Rate limit detected'
     });
   }
-  if (agentController) {
+
+  if (agentHandlingTurn) {
+    if (store.state.preferences.autoSwitchOnLimitDetected) {
+      store.markCooldown(accountId, providerId, {
+        resetText: bannerText,
+        reason: bannerText || 'Auto-detected rate limit'
+      });
+    }
     agentController.handleWebViewRateLimit({
-      viewKey: `${providerId}::${accountId}`,
+      viewKey,
       reason: bannerText || 'Rate limit detected'
     });
+    return;
   }
 
   if (store.state.preferences.autoSwitchOnLimitDetected) {
@@ -1110,7 +1570,29 @@ function handleDetectedRateLimit({ accountId, providerId, bannerText }) {
       reason: bannerText || 'Auto-detected rate limit'
     });
     if (store.getActiveProvider() === providerId && store.getActiveAccount(providerId)?.id === accountId) {
-      performSmartSwitch({ providerId, markCurrentLimitHit: false });
+      const switchRes = performSmartSwitch({ providerId, markCurrentLimitHit: false });
+      const nextAcct = switchRes && switchRes.account;
+      if (nextAcct && nextAcct.id !== accountId && contextEngine) {
+        const ctx = contextEngine.getActiveContext();
+        const shouldAutoContinue = Boolean(ctx && ctx.lastInterruptedTurn);
+        if (shouldAutoContinue) {
+          injectAndContinueOnView({
+            providerId,
+            accountId: nextAcct.id,
+            resumeInterrupted: true,
+            badgeLabel: `AI Hub: continuing from ${acct.label}`,
+            settleDelayMs: 450
+          }).then((res) => {
+            if (res && res.ok) {
+              sendToast(`Continuing conversation on ${nextAcct.label} with shared context`, 'success');
+            } else if (res && res.isLoginPage) {
+              sendToast(`Sign in to ${nextAcct.label}, then click "Continue here" to resume`, 'warning');
+            }
+          }).catch(() => {});
+        } else if (contextEngine.hasContextData(ctx)) {
+          sendToast(`Switched to ${nextAcct.label} — shared context & files ready for your next message`, 'info');
+        }
+      }
     } else {
       broadcastSnapshot();
     }
@@ -1339,6 +1821,9 @@ function registerIpcHandlers() {
     if (activeViewKey && viewPool.has(activeViewKey)) {
       if (agentController) agentController.clearSeededView(activeViewKey);
       const { view, providerId, accountId } = viewPool.get(activeViewKey);
+      if (contextEngine && contextEngine.state.activeMode === 'project') {
+        contextEngine.resetViewSync(providerId, accountId);
+      }
       view.webContents.loadURL(getProviderUrlForAccount(providerId, store.getAccountById(accountId)));
     }
     broadcastSnapshot();
@@ -1566,12 +2051,108 @@ function registerIpcHandlers() {
     } else if (action === 'forward') {
       if (wc.navigationHistory ? wc.navigationHistory.canGoForward() : wc.canGoForward()) wc.goForward();
     } else if (action === 'reload') {
-      wc.reload();
+      const curUrl = wc.getURL() || '';
+      if (!curUrl || curUrl.startsWith('data:') || curUrl === 'about:blank') {
+        const retryUrl = retryUrlByWebContentsId.get(wc.id) || getProviderUrlForAccount(providerId, store.getAccountById(accountId));
+        wc.loadURL(retryUrl);
+      } else {
+        wc.reload();
+      }
     } else if (action === 'home' || action === 'new-chat') {
       wc.loadURL(getProviderUrlForAccount(providerId, store.getAccountById(accountId)));
     } else if (action === 'google-sso') {
       startBrowserSignIn({ accountId, targetProvider: providerId, mode: 'all' });
     }
+  });
+
+  ipcMain.handle('hub:get-connectivity-state', () => {
+    return getConnectivitySnapshot();
+  });
+
+  ipcMain.handle('hub:retry-active-view', () => {
+    if (ssoBatchRunner.active && ssoBatchRunner.pausedReason) {
+      runCurrentSsoBatchStep();
+      return { ok: true, retriedSso: true };
+    }
+    if (!activeViewKey || !viewPool.has(activeViewKey)) return { ok: false };
+    const { view, providerId, accountId } = viewPool.get(activeViewKey);
+    const wc = view.webContents;
+    if (wc.isDestroyed()) return { ok: false };
+    viewConnectivityErrors.delete(activeViewKey);
+    broadcastConnectivityState();
+    const curUrl = wc.getURL() || '';
+    if (!curUrl || curUrl.startsWith('data:') || curUrl === 'about:blank') {
+      const retryUrl = retryUrlByWebContentsId.get(wc.id) || getProviderUrlForAccount(providerId, store.getAccountById(accountId));
+      wc.loadURL(retryUrl);
+    } else {
+      wc.reload();
+    }
+    return { ok: true };
+  });
+
+  ipcMain.handle('hub:dismiss-connectivity-error', () => {
+    if (activeViewKey) viewConnectivityErrors.delete(activeViewKey);
+    popupConnectivityError = null;
+    broadcastConnectivityState();
+    return getConnectivitySnapshot();
+  });
+
+  ipcMain.on('hub:network-status-changed', (_e, { online } = {}) => {
+    if (typeof online !== 'boolean') return;
+    const prev = getEffectiveOnline();
+    rendererOnline = online;
+    const next = getEffectiveOnline();
+    if (prev !== next) {
+      broadcastConnectivityState();
+      if (next && ssoBatchRunner.active && ssoBatchRunner.pausedReason && /offline|internet|connection/i.test(ssoBatchRunner.pausedReason)) {
+        runCurrentSsoBatchStep();
+      }
+    }
+  });
+
+  ipcMain.on('ai-view:connectivity-issue', (event, { accountId, providerId, kind, title, message, codeLabel, url, isBlankRender } = {}) => {
+    const wc = event.sender;
+    if (!wc || wc.isDestroyed()) return;
+    let matchedKey = null;
+    let isPopup = false;
+    for (const [k, entry] of viewPool.entries()) {
+      if (entry.view && entry.view.webContents === wc) {
+        matchedKey = k;
+        break;
+      }
+      if (entry.popupState) {
+        for (const p of entry.popupState.openPopups) {
+          if (!p.isDestroyed() && p.webContents === wc) {
+            matchedKey = k;
+            isPopup = true;
+            break;
+          }
+        }
+      }
+      if (matchedKey) break;
+    }
+
+    const pid = providerId || (matchedKey ? matchedKey.split('::')[0] : store.getActiveProvider());
+    const aid = accountId || (matchedKey ? matchedKey.split('::')[1] : null);
+    const providerName = PROVIDERS[pid] ? PROVIDERS[pid].name : 'AI';
+    const failure = isBlankRender
+      ? classifyNetworkFailure({ providerName, url, isBlankRender: true, online: getEffectiveOnline(), isPopup })
+      : {
+          kind: kind || 'network',
+          title: title || `Connectivity issue on ${providerName}`,
+          message: message || 'Check your internet connection or VPN and try again.',
+          codeLabel: codeLabel || '',
+          host: ''
+        };
+
+    recordWebContentsConnectivityError({
+      viewKey: matchedKey,
+      accountId: aid,
+      providerId: pid,
+      isPopup,
+      failure,
+      retryUrl: retryUrlByWebContentsId.get(wc.id) || url || ''
+    });
   });
 
   ipcMain.handle('hub:set-layout-metrics', (_e, metrics) => {
@@ -1602,10 +2183,21 @@ function registerIpcHandlers() {
   });
 
   ipcMain.on('ai-view:ready', (event, { accountId, providerId }) => {
+    readyWebContentsIds.add(event.sender.id);
+    const pid = providerId || store.getActiveProvider();
     const acct = store.getAccountById(accountId);
     if (acct) {
-      sendAccountConfigToView(event.sender, acct, providerId || store.getActiveProvider());
+      sendAccountConfigToView(event.sender, acct, pid);
     }
+    syncViewContextMeta(event.sender, pid, accountId);
+  });
+
+  ipcMain.on('ai-view:inject-and-send-ack', (_e, payload) => {
+    const id = payload && payload.requestId;
+    if (!id || !pendingHandoffSendAcks.has(id)) return;
+    const resolve = pendingHandoffSendAcks.get(id);
+    pendingHandoffSendAcks.delete(id);
+    resolve(payload);
   });
 
   ipcMain.on('ai-view:provider-authenticated', async (_e, { accountId, providerId, email }) => {
@@ -1721,9 +2313,14 @@ function registerIpcHandlers() {
     if (agentController && payload && payload.providerId && payload.accountId) {
       agentController.clearSeededView(`${payload.providerId}::${payload.accountId}`);
     }
-    if (contextEngine && contextEngine.state.activeMode !== 'project') {
-      contextEngine.activateEphemeralSession({ resetEphemeral: true });
-      broadcastSnapshot();
+    if (contextEngine) {
+      if (contextEngine.state.activeMode !== 'project') {
+        contextEngine.activateEphemeralSession({ resetEphemeral: true });
+        broadcastSnapshot();
+      } else if (payload && payload.providerId && payload.accountId) {
+        contextEngine.resetViewSync(payload.providerId, payload.accountId);
+        broadcastSnapshot();
+      }
     }
   });
 
@@ -1737,7 +2334,12 @@ function registerIpcHandlers() {
       userPrompt
     });
     if (compiled && compiled.needed && pid && aid) {
-      contextEngine.markViewSynced(pid, aid);
+      const activeCtx = contextEngine.getActiveContext();
+      if (activeCtx && activeCtx.type === 'project' && (activeCtx.lastInterruptedTurn || activeCtx.pendingHandoff)) {
+        contextEngine.markHandoffSubmitted({ providerId: pid, accountId: aid });
+      } else {
+        contextEngine.markViewSynced(pid, aid);
+      }
       broadcastSnapshot();
     }
     return compiled;
@@ -1807,28 +2409,84 @@ function registerIpcHandlers() {
     });
   });
 
-  ipcMain.handle('hub:resume-interrupted-turn', () => {
-    if (!contextEngine || !activeViewKey || !viewPool.has(activeViewKey)) {
-      return { ok: false, snapshot: store.getSnapshot() };
+  ipcMain.handle('hub:resume-interrupted-turn', async () => {
+    if (!contextEngine) {
+      return { ok: false, error: 'Nothing to continue right now', snapshot: store.getSnapshot() };
     }
-    const { view, providerId, accountId } = viewPool.get(activeViewKey);
-    const compiled = contextEngine.compileHandoffForView({
+    const ctx = contextEngine.getActiveContext();
+    const interrupted = ctx && ctx.lastInterruptedTurn;
+    const pending = ctx && ctx.pendingHandoff;
+    if (!ctx || (!interrupted && !pending)) {
+      return { ok: false, error: 'Nothing to continue right now', snapshot: store.getSnapshot() };
+    }
+
+    let providerId = store.getActiveProvider();
+    let acct = store.getActiveAccount(providerId);
+    const sourcePid = (pending && pending.sourceProviderId) || (interrupted && interrupted.providerId) || null;
+    const sourceAcctId = (pending && pending.sourceAccountId) || (interrupted && interrupted.accountId) || null;
+    const currentStatus = acct ? store.computeProviderStatus(acct, providerId) : null;
+    const isOnCooldown = Boolean(currentStatus && currentStatus.status === 'cooldown');
+    const isSameInterruptedAccount = Boolean(acct && sourcePid === providerId && sourceAcctId === acct.id);
+
+    if (isSameInterruptedAccount || isOnCooldown) {
+      // Check if we can switch to a ready account on this provider first
+      const preferredTarget =
+        pending &&
+        pending.targetProviderId === providerId &&
+        pending.targetAccountId &&
+        (!acct || pending.targetAccountId !== acct.id)
+          ? store.getAccountById(pending.targetAccountId)
+          : null;
+      const preferredReady = Boolean(
+        preferredTarget &&
+        isSignedIn(preferredTarget, providerId) &&
+        store.computeProviderStatus(preferredTarget, providerId).status !== 'cooldown'
+      );
+      const nextCandidate = preferredReady
+        ? { account: preferredTarget, tier: 'ready' }
+        : store.findNextAvailableAccount(providerId, { currentAccountId: acct ? acct.id : null });
+
+      if (nextCandidate && nextCandidate.account && (!acct || nextCandidate.account.id !== acct.id) && nextCandidate.tier !== 'all_cooldown') {
+        if (isSameInterruptedAccount && !isOnCooldown && acct && isSignedIn(acct, providerId)) {
+          store.markCooldown(acct.id, providerId, {
+            resetText: pending?.reason || interrupted?.reason,
+            reason: pending?.reason || interrupted?.reason || 'Out of messages'
+          });
+        }
+        store.setActiveAccount(nextCandidate.account.id, providerId);
+        showActiveProviderAccount();
+        broadcastSnapshot();
+        acct = nextCandidate.account;
+      } else if (isOnCooldown) {
+        return {
+          ok: false,
+          allCooldown: true,
+          error: `All ${PROVIDERS[providerId].name} accounts are still resting. Switch to another AI or wait for cooldown to end.`,
+          snapshot: store.getSnapshot()
+        };
+      }
+    }
+
+    if (!acct) {
+      return { ok: false, error: 'Open a chat first, then try again', snapshot: store.getSnapshot() };
+    }
+    if (!activeViewKey || !viewPool.has(activeViewKey) || activeViewKey !== `${providerId}::${acct.id}`) {
+      showActiveProviderAccount();
+    }
+
+    const res = await injectAndContinueOnView({
       providerId,
-      accountId,
-      resumeInterrupted: true
+      accountId: acct.id,
+      resumeInterrupted: true,
+      badgeLabel: 'AI Hub: resuming interrupted turn with context'
     });
-    if (compiled && compiled.combinedPrompt) {
-      contextEngine.markViewSynced(providerId, accountId);
-      contextEngine.clearInterruptedBanner();
-      broadcastSnapshot();
-      view.webContents.send('ai-view:inject-and-send', {
-        combinedPrompt: compiled.combinedPrompt,
-        attachments: compiled.attachments || [],
-        badgeLabel: 'AI Hub: resuming interrupted turn with context'
-      });
-      return { ok: true, stats: compiled.stats, snapshot: store.getSnapshot() };
-    }
-    return { ok: false, snapshot: store.getSnapshot() };
+    return {
+      ok: Boolean(res && res.ok),
+      isLoginPage: Boolean(res && res.isLoginPage),
+      error: res ? res.error : null,
+      stats: res ? res.stats : null,
+      snapshot: store.getSnapshot()
+    };
   });
 
   ipcMain.handle('hub:dismiss-interrupted-turn', () => {
@@ -1994,6 +2652,11 @@ function registerIpcHandlers() {
       return { started: false, totalSteps: 0, snapshot: store.getSnapshot() };
     }
 
+    if (!getEffectiveOnline()) {
+      sendToast('No internet connection detected. Connect to Wi-Fi or VPN before starting Auto-Connect.', 'warning');
+      broadcastConnectivityState();
+    }
+
     ssoBatchRunner = {
       active: true,
       steps,
@@ -2003,6 +2666,12 @@ function registerIpcHandlers() {
     };
     runCurrentSsoBatchStep();
     return { started: true, totalSteps: steps.length, snapshot: store.getSnapshot() };
+  });
+
+  ipcMain.handle('hub:retry-sso-batch-step', () => {
+    if (!ssoBatchRunner.active) return { active: false };
+    runCurrentSsoBatchStep();
+    return { active: ssoBatchRunner.active };
   });
 
   ipcMain.handle('hub:skip-sso-batch-step', () => {
@@ -2120,6 +2789,7 @@ function registerIpcHandlers() {
 }
 
 function createMainWindow() {
+  isMainWindowClosing = false;
   mainWindow = new BrowserWindow({
     title: 'AI Account Hub',
     width: 1440,
@@ -2145,6 +2815,7 @@ function createMainWindow() {
 
   mainWindow.webContents.on('did-finish-load', async () => {
     broadcastSnapshot();
+    broadcastConnectivityState();
     showActiveProviderAccount();
 
     for (const acct of store.getAccounts()) {
@@ -2171,6 +2842,20 @@ function createMainWindow() {
     setImmediate(() => {
       ensureActiveSurfaceFocused();
     });
+  });
+  mainWindow.on('close', () => {
+    isMainWindowClosing = true;
+    if (contextEngine) {
+      contextEngine.flushPendingHandoffsOnClose();
+    }
+    for (const entry of viewPool.values()) {
+      if (!entry.popupState) continue;
+      for (const popupWin of entry.popupState.openPopups) {
+        try {
+          if (popupWin && !popupWin.isDestroyed()) popupWin.destroy();
+        } catch (_) {}
+      }
+    }
   });
   mainWindow.on('resize', () => {
     applyActiveViewBounds();
@@ -2350,7 +3035,7 @@ function initAgentController() {
       }
       broadcastSnapshot();
     },
-    injectDirectFollowUp: async ({ viewKey = null, providerId = null, accountId = null, prompt, badgeLabel = 'AI Hub Agent: continuing' }) => {
+    injectDirectFollowUp: async ({ viewKey = null, providerId = null, accountId = null, prompt, attachments = [], markSeeded = false, badgeLabel = 'AI Hub Agent: continuing' }) => {
       let targetEntry = viewKey && viewPool.has(viewKey) ? viewPool.get(viewKey) : null;
       if (!targetEntry && providerId && accountId) {
         const key = `${providerId}::${accountId}`;
@@ -2362,6 +3047,10 @@ function initAgentController() {
       if (!targetEntry || !targetEntry.view || targetEntry.view.webContents.isDestroyed()) {
         return { ok: false, error: 'Active AI chat tab is unavailable.' };
       }
+      await waitForViewReady(targetEntry, 12_000);
+      if (targetEntry.view.webContents.isDestroyed()) {
+        return { ok: false, error: 'Active AI chat tab closed.' };
+      }
       const targetPid = targetEntry.providerId;
       const targetKey = `${targetEntry.providerId}::${targetEntry.accountId}`;
       const requestId = `agdir_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -2370,7 +3059,7 @@ function initAgentController() {
         const timer = setTimeout(() => {
           pendingAgentSendAcks.delete(requestId);
           resolve({ ok: false, error: 'Timed out returning tool result to AI chat.' });
-        }, 9000);
+        }, 12_000);
         pendingAgentSendAcks.set(requestId, (ack) => {
           clearTimeout(timer);
           resolve({
@@ -2384,8 +3073,11 @@ function initAgentController() {
         targetEntry.view.webContents.send('ai-view:agent-send', {
           requestId,
           prompt,
+          attachments,
+          markSeeded,
           isDirectAgent: true,
           expectImage: false,
+          timeoutMs: 9500,
           badgeLabel
         });
       });
@@ -2410,28 +3102,87 @@ function initAgentController() {
         return null;
       }
     },
-    rotateActiveWebViewOnLimit: async (reason) => {
+    compileContextHandoff: ({ providerId, accountId, userPrompt = '', resumeInterrupted = true } = {}) => {
+      if (!contextEngine || !providerId || !accountId) return null;
+      return contextEngine.compileHandoffForView({
+        providerId,
+        accountId,
+        userPrompt,
+        resumeInterrupted
+      });
+    },
+    markContextSynced: ({ providerId, accountId } = {}) => {
+      if (!contextEngine || !providerId || !accountId) return;
+      contextEngine.markHandoffSubmitted({ providerId, accountId });
+      broadcastSnapshot();
+    },
+    rotateActiveWebViewOnLimit: async (reason, { failedProviderId = null, failedAccountId = null } = {}) => {
       const curPid = store.getActiveProvider();
-      const res = performSmartSwitch({ markCurrentLimitHit: true, reason });
+      const curAcct = store.getActiveAccount(curPid);
+      // If handleDetectedRateLimit already switched away from the failed account to a ready account, use it!
+      if (
+        failedProviderId &&
+        failedAccountId &&
+        (curPid !== failedProviderId || (curAcct && curAcct.id !== failedAccountId))
+      ) {
+        const curStatus = curAcct ? store.computeProviderStatus(curAcct, curPid) : null;
+        if (curAcct && isSignedIn(curAcct, curPid) && curStatus && curStatus.status !== 'cooldown') {
+          if (contextEngine) {
+            contextEngine.beginPendingHandoff({
+              sourceProviderId: failedProviderId,
+              sourceAccountId: failedAccountId,
+              targetProviderId: curPid,
+              targetAccountId: curAcct.id,
+              reason: reason || 'Rate limit reached'
+            });
+          }
+          const entry = viewPool.get(`${curPid}::${curAcct.id}`) || getOrCreateView(curPid, curAcct);
+          await waitForViewReady(entry, 12_000);
+          return { switched: true, providerId: curPid, accountId: curAcct.id };
+        }
+      }
+
+      const res = performSmartSwitch({ providerId: failedProviderId || curPid, markCurrentLimitHit: true, reason });
+      const switchedPid = failedProviderId || curPid;
       const sameProviderSwitched = Boolean(
         res && res.account && res.tier !== 'already_on_only_available' && res.tier !== 'all_cooldown' && res.tier !== 'not_signed_in'
       );
       if (sameProviderSwitched) {
-        await new Promise((r) => setTimeout(r, 900));
-        return { switched: true, providerId: curPid };
+        if (contextEngine) {
+          contextEngine.beginPendingHandoff({
+            sourceProviderId: failedProviderId || curPid,
+            sourceAccountId: failedAccountId || (curAcct && curAcct.id) || null,
+            targetProviderId: switchedPid,
+            targetAccountId: res.account.id,
+            reason: reason || 'Rate limit reached'
+          });
+        }
+        const entry = viewPool.get(`${switchedPid}::${res.account.id}`) || getOrCreateView(switchedPid, res.account);
+        await waitForViewReady(entry, 12_000);
+        return { switched: true, providerId: switchedPid, accountId: res.account.id };
       }
       // All accounts on this provider are resting: try failing over to another ready provider!
       for (const fallbackPid of ['claude', 'gpt', 'gemini']) {
-        if (fallbackPid === curPid) continue;
+        if (fallbackPid === switchedPid) continue;
         const readyAcct = pickReadyAccountForProvider(fallbackPid);
         if (readyAcct) {
           store.setActiveProvider(fallbackPid);
           store.setActiveAccount(readyAcct.id, fallbackPid);
+          if (contextEngine) {
+            contextEngine.beginPendingHandoff({
+              sourceProviderId: failedProviderId || curPid,
+              sourceAccountId: failedAccountId || (curAcct && curAcct.id) || null,
+              targetProviderId: fallbackPid,
+              targetAccountId: readyAcct.id,
+              reason: reason || 'Rate limit reached'
+            });
+          }
           showActiveProviderAccount();
           broadcastSnapshot();
-          sendToast(`All ${PROVIDERS[curPid].name} accounts are resting — continuing Agent on ${PROVIDERS[fallbackPid].name} (${readyAcct.label})`, 'info');
-          await new Promise((r) => setTimeout(r, 900));
-          return { switched: true, providerId: fallbackPid };
+          sendToast(`All ${PROVIDERS[switchedPid].name} accounts are resting — continuing Agent on ${PROVIDERS[fallbackPid].name} (${readyAcct.label})`, 'info');
+          const entry = viewPool.get(`${fallbackPid}::${readyAcct.id}`) || getOrCreateView(fallbackPid, readyAcct);
+          await waitForViewReady(entry, 12_000);
+          return { switched: true, providerId: fallbackPid, accountId: readyAcct.id };
         }
       }
       return { switched: false };
@@ -2466,6 +3217,10 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
+  isAppQuitting = true;
+  if (contextEngine) {
+    contextEngine.flushPendingHandoffsOnClose();
+  }
   if (agentController && agentController.busy) {
     agentController.stopRun();
   }

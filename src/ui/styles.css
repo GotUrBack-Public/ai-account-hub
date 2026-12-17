@@ -1048,6 +1048,15 @@ body.is-resizing * {
   background: #16241f;
 }
 
+.context-banner.connectivity {
+  background: #281d14;
+  border-bottom-color: rgba(245, 158, 11, 0.25);
+}
+
+.context-banner.connectivity .banner-icon-warn {
+  color: #fbbf24;
+}
+
 .auth-sync-pills {
   display: flex;
   align-items: center;

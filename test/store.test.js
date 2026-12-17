@@ -29,19 +29,29 @@ const {
 } = require('../src/browser-auth');
 const {
   ContextEngine,
-  extractPartialToolJsonFields
+  classifyUploadedAssetIntent,
+  extractPartialToolJsonFields,
+  isFileInputAcceptCompatible
 } = require('../src/context-engine');
 const {
   PROMPT_RETRY_COOLDOWN_MS,
   SILENT_STALL_RETRY_COOLDOWN_MS,
+  POPUP_CLOSE_IPC_GRACE_MS,
   isGooglePopupRetryPromptText,
-  evaluateSsoStepAttempt
+  evaluateSsoStepAttempt,
+  classifyOAuthPopupNavigation,
+  shouldReloadProviderViewAfterOAuth
 } = require('../src/sso-helper');
 const {
   isLayoutReadyForActiveView,
   resolveFocusTarget,
   matchAppShortcut
 } = require('../src/view-focus');
+const {
+  classifyNetworkFailure,
+  classifyFetchConnectivityError,
+  buildLoadFailureHtml
+} = require('../src/connectivity-helper');
 
 let nodeSqlite = null;
 try {
@@ -911,7 +921,6 @@ test('SSO popup retry helper detects "Google didn\'t open" banners and bounds re
     { shouldClick: false }
   );
 });
-
 test('view-focus keeps keyboard shortcuts working across consecutive AI view switches and navigations', () => {
   assert.equal(isLayoutReadyForActiveView({ overlayOpen: false, width: 900, height: 640 }), true);
   assert.equal(isLayoutReadyForActiveView({ overlayOpen: true, width: 900, height: 640 }), false);
@@ -1020,4 +1029,805 @@ test('UI contract: account search input preserves left icon padding above generi
   assert.ok(Number(paddingMatch[1]) >= 30, `Expected left padding >= 30px to clear search icon, got ${paddingMatch[1]}px`);
 
   assert.match(css, /#sidebar\.collapsed\s+\.search-wrap\b/, 'Expected collapsed sidebar to hide .search-wrap');
+});
+
+test('classifyOAuthPopupNavigation tracks Google GIS transform, provider callbacks, and aborted flows', () => {
+  assert.equal(POPUP_CLOSE_IPC_GRACE_MS, 450);
+
+  // 1. GIS gis_transform flow: Account Chooser -> /gsi/transform (stays on accounts.google.com)
+  let state = classifyOAuthPopupNavigation(
+    'https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=gis_transform&client_id=123'
+  );
+  assert.equal(state.visitedGoogle, true);
+  assert.equal(state.completedTrip, false);
+  assert.equal(state.host, 'accounts.google.com');
+
+  state = classifyOAuthPopupNavigation('https://accounts.google.com/gsi/transform', state);
+  assert.equal(state.visitedGoogle, true);
+  assert.equal(state.completedTrip, true);
+  assert.equal(state.pathname, '/gsi/transform');
+
+  // Sub-path under /gsi/transform/ also counts as completedTrip
+  const subPathState = classifyOAuthPopupNavigation('https://accounts.google.com/gsi/transform/callback', {
+    visitedGoogle: false,
+    completedTrip: false
+  });
+  assert.equal(subPathState.visitedGoogle, true);
+  assert.equal(subPathState.completedTrip, true);
+
+  // 2. Traditional redirect callback flow: Google -> Claude /login/popup-google-auth
+  let redirectState = classifyOAuthPopupNavigation('https://accounts.google.com/v3/signin/accountchooser');
+  assert.equal(redirectState.visitedGoogle, true);
+  assert.equal(redirectState.completedTrip, false);
+
+  redirectState = classifyOAuthPopupNavigation('https://claude.ai/login/popup-google-auth?code=abc', redirectState);
+  assert.equal(redirectState.visitedGoogle, true);
+  assert.equal(redirectState.completedTrip, true);
+  assert.equal(redirectState.host, 'claude.ai');
+  assert.equal(redirectState.pathname, '/login/popup-google-auth');
+
+  // Subsequent navigation after completion preserves completedTrip
+  redirectState = classifyOAuthPopupNavigation('about:blank', redirectState);
+  assert.equal(redirectState.visitedGoogle, true);
+  assert.equal(redirectState.completedTrip, true);
+
+  // 3. Aborted chooser flow: user closes popup while still on Google Account Chooser / Consent
+  let abortedState = classifyOAuthPopupNavigation('https://accounts.google.com/o/oauth2/v2/auth?client_id=123');
+  abortedState = classifyOAuthPopupNavigation('https://accounts.google.com/signin/oauth/consent?part=xyz', abortedState);
+  assert.equal(abortedState.visitedGoogle, true);
+  assert.equal(abortedState.completedTrip, false);
+
+  // 4. Provider domain navigation without ever visiting Google does not count as completedTrip
+  const directProvider = classifyOAuthPopupNavigation('https://claude.ai/login');
+  assert.equal(directProvider.visitedGoogle, false);
+  assert.equal(directProvider.completedTrip, false);
+});
+
+test('shouldReloadProviderViewAfterOAuth skips reloading Claude views already past /login', () => {
+  // Claude views already navigated past /login should not be interrupted
+  assert.equal(shouldReloadProviderViewAfterOAuth('claude', 'https://claude.ai/new'), false);
+  assert.equal(shouldReloadProviderViewAfterOAuth('claude', 'https://claude.ai/onboarding'), false);
+  assert.equal(shouldReloadProviderViewAfterOAuth('claude', 'https://claude.ai/chat/1234'), false);
+
+  // Claude views still on login, root, or blank/external pages should reload
+  assert.equal(shouldReloadProviderViewAfterOAuth('claude', 'https://claude.ai/login?from=logout'), true);
+  assert.equal(shouldReloadProviderViewAfterOAuth('claude', 'https://claude.ai/'), true);
+  assert.equal(shouldReloadProviderViewAfterOAuth('claude', 'https://claude.ai'), true);
+  assert.equal(shouldReloadProviderViewAfterOAuth('claude', 'about:blank'), true);
+  assert.equal(shouldReloadProviderViewAfterOAuth('claude', ''), true);
+
+  // Other providers still reload unconditionally
+  assert.equal(shouldReloadProviderViewAfterOAuth('gpt', 'https://chatgpt.com/'), true);
+  assert.equal(shouldReloadProviderViewAfterOAuth('gpt', 'https://chatgpt.com/c/123'), true);
+});
+
+test('connectivity-helper classifies offline, DNS, timeout, SSL, blank render, and crashes clearly', () => {
+  // -3 (ERR_ABORTED) is ignored so normal redirects do not show error pages
+  assert.deepEqual(
+    classifyNetworkFailure({ providerName: 'Claude', url: 'https://claude.ai/', errorCode: -3 }),
+    { ignored: true }
+  );
+
+  // Offline / ERR_INTERNET_DISCONNECTED
+  const offline = classifyNetworkFailure({
+    providerName: 'Claude',
+    url: 'https://claude.ai/login',
+    errorCode: -106,
+    errorDescription: 'ERR_INTERNET_DISCONNECTED',
+    online: false
+  });
+  assert.equal(offline.ignored, false);
+  assert.equal(offline.kind, 'offline');
+  assert.match(offline.title, /No internet connection/i);
+  assert.match(offline.codeLabel, /-106/);
+
+  // DNS failure
+  const dns = classifyNetworkFailure({
+    providerName: 'ChatGPT',
+    url: 'https://chatgpt.com/',
+    errorCode: -105,
+    errorDescription: 'ERR_NAME_NOT_RESOLVED',
+    online: true
+  });
+  assert.equal(dns.kind, 'dns');
+  assert.equal(dns.host, 'chatgpt.com');
+  assert.match(dns.message, /DNS|resolved/i);
+
+  // Timeout on OAuth popup
+  const popupTimeout = classifyNetworkFailure({
+    providerName: 'Claude',
+    url: 'https://accounts.google.com/o/oauth2/v2/auth',
+    isTimeout: true,
+    isPopup: true
+  });
+  assert.equal(popupTimeout.kind, 'timeout');
+  assert.match(popupTimeout.title, /Google sign-in/i);
+
+  // SSL / Captive portal
+  const ssl = classifyNetworkFailure({
+    providerName: 'Gemini',
+    url: 'https://gemini.google.com/app',
+    errorCode: -202,
+    errorDescription: 'ERR_CERT_AUTHORITY_INVALID'
+  });
+  assert.equal(ssl.kind, 'ssl');
+  assert.match(ssl.message, /Wi-Fi|certificate/i);
+
+  // Blank shell after navigation
+  const blank = classifyNetworkFailure({
+    providerName: 'Claude',
+    url: 'https://claude.ai/new',
+    isBlankRender: true,
+    online: true
+  });
+  assert.equal(blank.kind, 'blank-page');
+  assert.match(blank.title, /blank page/i);
+
+  // Renderer crash
+  const crash = classifyNetworkFailure({
+    providerName: 'ChatGPT',
+    url: 'https://chatgpt.com/',
+    isCrash: true,
+    errorDescription: 'oom'
+  });
+  assert.equal(crash.kind, 'crash');
+  assert.match(crash.title, /stopped unexpectedly/i);
+
+  // Fetch connectivity errors during login automation
+  const fetchOffline = classifyFetchConnectivityError(new TypeError('Failed to fetch'), { online: false });
+  assert.equal(fetchOffline.isConnectivity, true);
+  assert.equal(fetchOffline.kind, 'offline');
+
+  const fetchNet = classifyFetchConnectivityError(new TypeError('Failed to fetch'), { online: true });
+  assert.equal(fetchNet.isConnectivity, true);
+  assert.equal(fetchNet.kind, 'network');
+
+  const nonNet = classifyFetchConnectivityError(new SyntaxError('Unexpected token <'), { online: true });
+  assert.equal(nonNet.isConnectivity, false);
+
+  // Generated failure HTML includes title, code pill, and escaped retry URL
+  const html = buildLoadFailureHtml({
+    providerName: 'Claude',
+    retryUrl: 'https://claude.ai/login?from=test&a="1"',
+    failure: offline
+  });
+  assert.match(html, /No internet connection/);
+  assert.match(html, /ERR_INTERNET_DISCONNECTED \(-106\)/);
+  assert.match(html, /href="https:\/\/claude\.ai\/login\?from=test&amp;a=&quot;1&quot;"/);
+});
+
+test('Rate-limit handoff packages all generated artifacts and assets without duplicates and validates file input accept rules', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-ctx-attach-'));
+  const engine = new ContextEngine(tmpDir);
+
+  // Previous account generated multiple files (small, large, overflow, and generated image) before hitting rate limit
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_1', text: 'Build a dashboard and chart' });
+  const largeHelpers = Array.from({ length: 180 }, (_, i) => `export function helper${i}() { return ${i}; }`).join('\n');
+  const mediumScript = Array.from({ length: 45 }, (_, i) => `print("step ${i}")`).join('\n');
+
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    text: [
+      '```javascript helpers.js',
+      largeHelpers,
+      '```',
+      '```python analyze.py',
+      mediumScript,
+      '```',
+      '```html index.html',
+      '<!DOCTYPE html>\n<html><body><main id="app">Dashboard</main></body></html>',
+      '```'
+    ].join('\n')
+  });
+
+  // Also capture a generated PNG asset and a generated CSV asset
+  engine.recordAsset({
+    filename: 'chart-output.png',
+    mimeType: 'image/png',
+    base64Data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    kind: 'generated',
+    providerId: 'claude',
+    accountId: 'acct_1'
+  });
+  engine.recordAsset({
+    filename: 'results.csv',
+    mimeType: 'text/csv',
+    textContent: 'id,score\n1,98\n2,95\n',
+    kind: 'generated',
+    providerId: 'claude',
+    accountId: 'acct_1'
+  });
+
+  // User starts another prompt on account 1 and immediately hits HTTP 429 rate limit
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_1', text: 'Now add export to PDF' });
+  engine.markInFlightInterrupted({ providerId: 'claude', accountId: 'acct_1', reason: 'HTTP 429 rate limit' });
+
+  // Handoff to next account (acct_2)
+  const handoff = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'acct_2',
+    resumeInterrupted: true
+  });
+
+  const filenames = handoff.attachments.map((a) => a.filename);
+  assert.ok(filenames.includes('helpers.js'), 'Expected large generated file to be attached');
+  assert.ok(filenames.includes('analyze.py'), 'Expected medium generated file to be attached');
+  assert.ok(filenames.includes('index.html'), 'Expected small generated file to be attached');
+  assert.ok(filenames.includes('chart-output.png'), 'Expected generated image asset to be attached');
+  assert.ok(filenames.includes('results.csv'), 'Expected generated CSV asset to be attached');
+  assert.equal(new Set(filenames).size, filenames.length, 'Expected no duplicate attachment filenames');
+
+  const pngAtt = handoff.attachments.find((a) => a.filename === 'chart-output.png');
+  assert.ok(pngAtt && pngAtt.base64Data, 'Expected generated PNG attachment to be hydrated from disk');
+
+  // Even if acct_2 was marked synced before retrying resumeInterrupted, files are still included
+  engine.markViewSynced('claude', 'acct_2');
+  const retryHandoff = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'acct_2',
+    resumeInterrupted: true
+  });
+  const retryNames = retryHandoff.attachments.map((a) => a.filename);
+  assert.ok(retryNames.includes('helpers.js'));
+  assert.ok(retryNames.includes('chart-output.png'));
+
+  // File input compatibility checks: reject image-only input when attaching code files
+  assert.equal(isFileInputAcceptCompatible('image/*', [{ name: 'helpers.js', type: 'text/plain' }]), false);
+  assert.equal(isFileInputAcceptCompatible('image/*', [{ name: 'chart.png', type: 'image/png' }]), true);
+  assert.equal(isFileInputAcceptCompatible('', [{ name: 'helpers.js', type: 'text/plain' }]), true);
+  assert.equal(isFileInputAcceptCompatible('.py,.js,.html', [{ name: 'helpers.js', type: 'text/plain' }]), true);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('ContextEngine extracts Claude antArtifact blocks, recovers incomplete flushed turns & pending prompts on limit, and resets view sync on new chat', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-ctx-ant-'));
+  const engine = new ContextEngine(tmpDir);
+
+  engine.createProject({ name: 'Bakery Site', objective: 'Create bakery landing page' });
+
+  // 1. Assistant emits a closed <antArtifact> and an unclosed <antArtifact> cut off mid-stream
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_1', text: 'Create index.html and styles.css' });
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    status: 'complete',
+    text: [
+      '<antArtifact identifier="page" type="text/html" title="index.html">',
+      '<!DOCTYPE html><html><body><h1>Bakery</h1></body></html>',
+      '</antArtifact>',
+      'Now writing styles:',
+      '<antArtifact identifier="css" type="text/css" title="styles.css">',
+      'body {\n  background: #111;'
+    ].join('\n')
+  });
+
+  // Even if assistant turn was flushed as "complete" by DOM settle timer before limit banner appeared,
+  // markInFlightInterrupted detects the incomplete trailing output and sets lastInterruptedTurn!
+  engine.markInFlightInterrupted({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    reason: "You've reached the limit"
+  });
+
+  const snap = engine.getSnapshot();
+  assert.equal(snap.activeContext.artifactCount, 2);
+  assert.ok(snap.activeContext.lastInterruptedTurn, 'Incomplete flushed turn should still create lastInterruptedTurn');
+
+  // Calling markInFlightInterrupted again (e.g. duplicate 429 + DOM signal) should not bump revision
+  const revBefore = engine.getActiveContext().revision;
+  engine.markInFlightInterrupted({ providerId: 'claude', accountId: 'acct_1', reason: 'HTTP 429' });
+  assert.equal(engine.getActiveContext().revision, revBefore);
+
+  // Handoff to acct_2 shares both created files and interrupted state
+  const handoff = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'acct_2',
+    resumeInterrupted: true
+  });
+  assert.equal(handoff.needed, true);
+  assert.match(handoff.handoffText, /<h1>Bakery<\/h1>/);
+  assert.match(handoff.handoffText, /background: #111/);
+  assert.ok(handoff.attachments.some((a) => a.filename === 'index.html'));
+  assert.ok(handoff.attachments.some((a) => a.filename === 'styles.css'));
+
+  // Marking acct_2 synced skips handoff, until resetViewSync (e.g. New Chat in Project) clears it
+  engine.markViewSynced('claude', 'acct_2');
+  assert.equal(engine.compileHandoffForView({ providerId: 'claude', accountId: 'acct_2', userPrompt: 'Next' }).needed, false);
+  engine.resetViewSync('claude', 'acct_2');
+  const afterNewChat = engine.compileHandoffForView({ providerId: 'claude', accountId: 'acct_2', userPrompt: 'Next' });
+  assert.equal(afterNewChat.needed, true);
+  assert.match(afterNewChat.handoffText, /index\.html/);
+
+  // Pending composer text blocked client-side before fetch is captured on limit
+  engine.markInFlightInterrupted({
+    providerId: 'claude',
+    accountId: 'acct_2',
+    reason: 'Limit reached',
+    pendingUserPrompt: 'Add a contact form to index.html'
+  });
+  assert.equal(engine.getActiveContext().lastInterruptedTurn.userPrompt, 'Add a contact form to index.html');
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('Project handoff interrupted by closing the app recovers on reopen; ephemeral sessions do not', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-ctx-reopen-'));
+
+  // 1. Project flow: limit hit -> handoff submitted -> app closes before target account replies
+  let engine = new ContextEngine(tmpDir);
+  const proj = engine.createProject({ name: 'Bakery App', objective: 'Build bakery storefront' });
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_1', text: 'Write index.html and menu.js' });
+  engine.updateInFlightStream({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    partialText: '```html index.html\n<!DOCTYPE html><html><body><h1>Bakery</h1>'
+  });
+  engine.markInFlightInterrupted({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    reason: "You've reached your limit"
+  });
+  engine.beginPendingHandoff({
+    sourceProviderId: 'claude',
+    sourceAccountId: 'acct_1',
+    targetProviderId: 'claude',
+    targetAccountId: 'acct_2',
+    reason: "You've reached your limit"
+  });
+
+  // Handoff prompt submitted to acct_2; live UI hides banner while acct_2 is replying,
+  // but disk still preserves lastInterruptedTurn & pendingHandoff.
+  engine.markHandoffSubmitted({ providerId: 'claude', accountId: 'acct_2' });
+  assert.equal(engine.getSnapshot().activeContext.lastInterruptedTurn, null);
+  assert.equal(engine.getActiveContext().pendingHandoff.status, 'submitted');
+
+  // Simulate user closing app right after acct_2 received prompt (before any streamed reply)
+  engine.recordUserTurn({
+    providerId: 'claude',
+    accountId: 'acct_2',
+    text: 'Continue and finish the interrupted task from the exact point it stopped.'
+  });
+  engine.flushPendingHandoffsOnClose();
+
+  // Reopen app: project still active, interrupted handoff recovered & ready to continue
+  engine = new ContextEngine(tmpDir);
+  let snap = engine.getSnapshot();
+  assert.equal(snap.activeMode, 'project');
+  assert.equal(snap.activeProjectId, proj.id);
+  assert.ok(snap.activeContext.lastInterruptedTurn);
+  assert.equal(snap.activeContext.lastInterruptedTurn.userPrompt, 'Write index.html and menu.js');
+  assert.match(snap.activeContext.lastInterruptedTurn.partialText, /index\.html/);
+  assert.ok(snap.activeContext.artifacts.some((a) => a.filename === 'index.html' && /<h1>Bakery<\/h1>/.test(a.content)));
+  assert.ok(snap.activeContext.pendingHandoff);
+  assert.equal(snap.activeContext.pendingHandoff.status, 'pending');
+  assert.equal(snap.activeContext.pendingHandoff.interruptedByAppClose, true);
+  assert.equal(snap.projects[0].hasPendingHandoff, true);
+
+  // Target view sync was reset so both explicit resume AND manual prompt carry full project handoff
+  const manualHandoff = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'acct_2',
+    userPrompt: 'Finish the menu',
+    resumeInterrupted: false
+  });
+  assert.equal(manualHandoff.needed, true);
+  assert.match(manualHandoff.handoffText, /<h1>Bakery<\/h1>/);
+
+  // Simulate unclean crash while handoff was in 'submitted' state + partial stream saved on close
+  engine.markHandoffSubmitted({ providerId: 'claude', accountId: 'acct_2' });
+  engine = new ContextEngine(tmpDir); // Reopen without flushPendingHandoffsOnClose
+  snap = engine.getSnapshot();
+  assert.equal(snap.activeContext.pendingHandoff.status, 'pending');
+  assert.equal(snap.activeContext.pendingHandoff.interruptedByAppClose, true);
+  assert.ok(snap.activeContext.lastInterruptedTurn);
+
+  // Simulate partial streaming output on acct_2 before graceful close
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_2', text: 'Continue and finish' });
+  engine.updateInFlightStream({
+    providerId: 'claude',
+    accountId: 'acct_2',
+    partialText: '```javascript menu.js\nexport const items = ["Croissant", "Brioche"];'
+  });
+  engine.flushPendingHandoffsOnClose();
+
+  engine = new ContextEngine(tmpDir);
+  snap = engine.getSnapshot();
+  assert.ok(snap.activeContext.artifacts.some((a) => a.filename === 'menu.js' && /Croissant/.test(a.content)));
+  assert.match(snap.activeContext.lastInterruptedTurn.partialText, /menu\.js/);
+
+  // Completing the assistant turn on reopen clears both lastInterruptedTurn and pendingHandoff
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'acct_2',
+    text: '```javascript menu.js\nexport const items = ["Croissant", "Brioche"];\n```',
+    status: 'complete'
+  });
+  snap = engine.getSnapshot();
+  assert.equal(snap.activeContext.lastInterruptedTurn, null);
+  assert.equal(snap.activeContext.pendingHandoff, null);
+  assert.equal(snap.projects[0].hasPendingHandoff, false);
+
+  // 2. Ephemeral flow ("this only applies to projects"): interrupted handoffs never survive reopen
+  engine.activateEphemeralSession({ resetEphemeral: true });
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_1', text: 'Quick one-off question' });
+  engine.recordAsset({
+    filename: 'temp-note.txt',
+    mimeType: 'text/plain',
+    textContent: 'temporary data',
+    providerId: 'claude',
+    accountId: 'acct_1'
+  });
+  engine.markInFlightInterrupted({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    reason: 'Rate limit reached'
+  });
+  assert.equal(engine.beginPendingHandoff({ sourceProviderId: 'claude', sourceAccountId: 'acct_1' }), null);
+  assert.ok(engine.getSnapshot().activeContext.lastInterruptedTurn);
+  engine.flushPendingHandoffsOnClose();
+
+  // Reopen app in ephemeral mode: must start fresh with no interrupted turn or pending handoff
+  engine = new ContextEngine(tmpDir);
+  snap = engine.getSnapshot();
+  assert.equal(snap.activeMode, 'ephemeral');
+  assert.equal(snap.activeContext.lastInterruptedTurn, null);
+  assert.equal(snap.activeContext.pendingHandoff, null);
+  assert.equal(snap.activeContext.turnCount, 0);
+  assert.equal(engine.hasUnsavedEphemeralData(), false);
+
+  // And the saved project is still completely intact
+  const savedProj = engine.getProjectById(proj.id);
+  assert.ok(savedProj);
+  assert.ok(savedProj.artifacts['menu.js']);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('Intelligent handoff tracks uploaded file intents, omits served uploads, and re-includes on explicit reference', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-ctx-intent-'));
+  const engine = new ContextEngine(tmpDir);
+  engine.createProject({ name: 'Intelligent Handoff', objective: 'Build landing page from mockup' });
+
+  // 1. One-off inspection upload (uploaded before user hits send) -> answered cleanly -> served
+  engine.recordAsset({
+    filename: 'error_screenshot.png',
+    mimeType: 'image/png',
+    base64Data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    kind: 'uploaded',
+    providerId: 'claude',
+    accountId: 'acct_1',
+    now: 1000
+  });
+  engine.recordUserTurn({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    text: 'Explain what this error means in error_screenshot.png',
+    now: 2000
+  });
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    text: 'That error indicates a missing semicolon on line 12.',
+    status: 'complete',
+    now: 3000
+  });
+
+  // 2. Transform-source upload + uploaded code file -> converted into index.html & modern_api.py -> served
+  engine.recordAsset({
+    filename: 'mockup.png',
+    mimeType: 'image/png',
+    base64Data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    kind: 'uploaded',
+    providerId: 'claude',
+    accountId: 'acct_1',
+    now: 4000
+  });
+  engine.recordAsset({
+    filename: 'legacy_utils.py',
+    mimeType: 'text/x-python',
+    textContent: 'def old_helper():\n    return 1\n',
+    kind: 'uploaded',
+    providerId: 'claude',
+    accountId: 'acct_1',
+    now: 4100
+  });
+  engine.recordUserTurn({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    text: 'Convert mockup.png into index.html and refactor legacy_utils.py into modern_api.py',
+    now: 5000
+  });
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    text: [
+      '```html index.html',
+      '<!DOCTYPE html><html><body><main>Hero</main></body></html>',
+      '```',
+      '```python modern_api.py',
+      'async def new_helper() -> int:\n    return 1\n',
+      '```'
+    ].join('\n'),
+    status: 'complete',
+    now: 6000
+  });
+
+  // 3. Persistent reference upload -> stays active across turns
+  engine.recordAsset({
+    filename: 'brand_guide.md',
+    mimeType: 'text/markdown',
+    textContent: '# Brand Guide\nPrimary color: #5E6AD2\n',
+    kind: 'uploaded',
+    providerId: 'claude',
+    accountId: 'acct_1',
+    now: 7000
+  });
+  engine.recordUserTurn({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    text: 'Always follow brand_guide.md across all pages we build',
+    now: 7500
+  });
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    text: 'Understood, I will keep following brand_guide.md.',
+    status: 'complete',
+    now: 8000
+  });
+
+  // 4. Unfulfilled upload whose turn hits rate limit before completing -> must stay active
+  engine.recordAsset({
+    filename: 'new_spec.txt',
+    mimeType: 'text/plain',
+    textContent: 'Add pricing tier Pro at $29/mo',
+    kind: 'uploaded',
+    providerId: 'claude',
+    accountId: 'acct_1',
+    now: 9000
+  });
+  engine.recordUserTurn({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    text: 'Implement the pricing tier from new_spec.txt into index.html',
+    now: 9500
+  });
+  engine.markInFlightInterrupted({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    reason: 'HTTP 429 rate limit',
+    now: 10000
+  });
+
+  const ctx = engine.getActiveContext();
+  const byName = Object.fromEntries(ctx.assets.map((a) => [a.filename, a]));
+  assert.equal(byName['error_screenshot.png'].intentCategory, 'one_off_inspect');
+  assert.equal(byName['error_screenshot.png'].purposeStatus, 'served');
+  assert.equal(byName['mockup.png'].intentCategory, 'transform_source');
+  assert.equal(byName['mockup.png'].purposeStatus, 'served');
+  assert.equal(byName['legacy_utils.py'].purposeStatus, 'served');
+  assert.equal(byName['brand_guide.md'].intentCategory, 'persistent_reference');
+  assert.equal(byName['brand_guide.md'].purposeStatus, 'active');
+  assert.equal(byName['new_spec.txt'].purposeStatus, 'active');
+
+  // Handoff to acct_2 omits served uploads while keeping unfulfilled new_spec.txt, persistent brand_guide.md, and index.html
+  const handoff = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'acct_2',
+    userPrompt: 'Update index.html using the pricing spec and brand guide',
+    resumeInterrupted: true
+  });
+  const attNames = handoff.attachments.map((a) => a.filename);
+  assert.ok(!attNames.includes('error_screenshot.png'), 'Served one-off screenshot should be omitted');
+  assert.ok(!attNames.includes('mockup.png'), 'Served mockup image should be omitted');
+  assert.ok(!attNames.includes('legacy_utils.py'), 'Served uploaded source file should be omitted');
+  assert.ok(attNames.includes('new_spec.txt'), 'Unfulfilled upload must be included');
+  assert.ok(attNames.includes('brand_guide.md'), 'Persistent reference matching query must be included');
+  assert.ok(attNames.includes('index.html'), 'Target artifact must be included');
+  assert.ok(handoff.stats.omittedServedAssetCount >= 3);
+
+  // Explicit back-reference re-includes mockup.png on demand
+  const explicitHandoff = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'acct_2',
+    userPrompt: 'Compare index.html against mockup.png again'
+  });
+  assert.ok(explicitHandoff.attachments.some((a) => a.filename === 'mockup.png'));
+
+  const directClassify = classifyUploadedAssetIntent({
+    filename: 'data.csv',
+    mimeType: 'text/csv',
+    promptText: 'Summarize the anomalies in data.csv'
+  });
+  assert.equal(directClassify.intentCategory, 'one_off_inspect');
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('Intelligent handoff filters out unrelated older artifacts and prioritizes newly created attachments from previous account', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-ctx-prio-'));
+  const engine = new ContextEngine(tmpDir);
+  engine.createProject({ name: 'Analytics Suite', objective: 'Build analytics dashboard' });
+
+  // Older phase on acct_0: create several unrelated prototype files + many filler modules
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_0', text: 'Create initial prototypes', now: 1000 });
+  const oldFiles = [
+    '```python old_prototype.py\nprint("old prototype")\n```',
+    '```markdown scratch_notes.md\n# Old Scratch Notes\nTodo items\n```',
+    '```javascript legacy_helper.js\nexport function oldCalc() { return 42; }\n```'
+  ];
+  for (let i = 0; i < 14; i++) {
+    oldFiles.push(`\`\`\`javascript module_${i}.js\nexport const mod${i} = ${i};\n\`\`\``);
+  }
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'acct_0',
+    text: oldFiles.join('\n'),
+    status: 'complete',
+    now: 2000
+  });
+
+  // Several intermediate turns so older files fall out of recent window
+  for (let t = 1; t <= 4; t++) {
+    engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_1', text: `Iteration ${t} planning`, now: 3000 + t * 200 });
+    engine.recordAssistantTurn({ providerId: 'claude', accountId: 'acct_1', text: `Planned iteration ${t}.`, status: 'complete', now: 3100 + t * 200 });
+  }
+
+  // Previous account (acct_1) creates dashboard.html (which links dashboard.css) + two generated attachments
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_1', text: 'Build dashboard.html with dashboard.css and generate chart + report', now: 6000 });
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    text: [
+      '```html dashboard.html',
+      '<!DOCTYPE html><html><head><link rel="stylesheet" href="dashboard.css"></head><body><main>Metrics</main></body></html>',
+      '```',
+      '```css dashboard.css',
+      'body { background: #0f172a; color: #f8fafc; }\nmain { padding: 24px; }\n',
+      '```'
+    ].join('\n'),
+    status: 'complete',
+    now: 7000
+  });
+  engine.recordAsset({
+    filename: 'sales_chart.png',
+    mimeType: 'image/png',
+    base64Data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+    kind: 'generated',
+    providerId: 'claude',
+    accountId: 'acct_1',
+    now: 7100
+  });
+  engine.recordAsset({
+    filename: 'final_report.csv',
+    mimeType: 'text/csv',
+    textContent: 'month,revenue\nJan,12000\nFeb,15400\n',
+    kind: 'generated',
+    providerId: 'claude',
+    accountId: 'acct_1',
+    now: 7200
+  });
+
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_1', text: 'Polish dashboard.html layout', now: 8000 });
+  engine.markInFlightInterrupted({ providerId: 'claude', accountId: 'acct_1', reason: 'HTTP 429', now: 8100 });
+
+  const handoff = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'acct_2',
+    userPrompt: 'Polish dashboard.html layout',
+    resumeInterrupted: true
+  });
+
+  const attNames = handoff.attachments.map((a) => a.filename);
+  // Newly created attachments from acct_1 must be prioritized at the very front and never dropped
+  assert.ok(attNames.indexOf('sales_chart.png') >= 0 && attNames.indexOf('sales_chart.png') <= 2);
+  assert.ok(attNames.indexOf('final_report.csv') >= 0 && attNames.indexOf('final_report.csv') <= 2);
+  assert.equal(handoff.attachments[0].priority, 'high');
+  assert.equal(handoff.attachments[0].isNewFromPreviousAccount, true);
+  assert.match(handoff.handoffText, /Newly Created Attachments from Previous Account/);
+
+  // Relevant files and their dependencies are included; unrelated old files are NOT attached/inlined
+  assert.ok(attNames.includes('dashboard.html'));
+  assert.ok(attNames.includes('dashboard.css'));
+  assert.ok(!attNames.includes('old_prototype.py'), 'Unrelated old file should not be attached');
+  assert.ok(!attNames.includes('scratch_notes.md'), 'Unrelated old notes should not be attached');
+  assert.ok(!attNames.includes('legacy_helper.js'), 'Unrelated old helper should not be attached');
+  assert.doesNotMatch(handoff.handoffText, /function oldCalc/);
+  assert.match(handoff.handoffText, /Other Project Files[\s\S]*old_prototype\.py/);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('Partial files interrupted mid-creation are saved to disk, preserve prior complete versions, and resume from cutoff', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-ctx-partial-'));
+  let engine = new ContextEngine(tmpDir);
+  engine.createProject({ name: 'Partial Recovery', objective: 'Build app.js and report_builder.py' });
+
+  // 1. Complete v1 of app.js exists
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_1', text: 'Create app.js v1' });
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    text: '```javascript app.js\nexport function init() {\n  return "v1";\n}\nexport function shutdown() {\n  return true;\n}\n```',
+    status: 'complete'
+  });
+
+  // 2. acct_1 starts rewriting app.js v2 AND gets interrupted mid-file + mid-tool-call (canmore/canvas truncated JSON)
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_1', text: 'Rewrite app.js with config support and create chart_helper.py' });
+  engine.updateInFlightStream({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    partialText: '```javascript app.js\nexport const CONFIG = { retries: 3 };\nexport function init() {\n  console.log("starting");',
+    toolCalls: [
+      {
+        id: 'tc_canmore_1',
+        toolName: 'canmore.create_textdoc',
+        ...extractPartialToolJsonFields('{"name":"chart_helper.py","type":"code/python","content":"import math\\ndef plot_bar(vals):', 'canmore.create_textdoc'),
+        status: 'interrupted'
+      }
+    ]
+  });
+  engine.markInFlightInterrupted({
+    providerId: 'claude',
+    accountId: 'acct_1',
+    reason: 'Rate limit reached mid-file'
+  });
+
+  const ctx = engine.getActiveContext();
+  const partialApp = ctx.artifacts['app.js'];
+  assert.equal(partialApp.status, 'interrupted');
+  assert.equal(partialApp.isPartial, true);
+  assert.equal(partialApp.continuationLine, 3);
+  assert.ok(partialApp.previousComplete, 'Previous complete v1 must be preserved when partial v2 is interrupted');
+  assert.match(partialApp.previousComplete.content, /shutdown/);
+  assert.ok(partialApp.partialDiskFile, 'Partial file should be persisted to partials directory');
+  assert.ok(fs.existsSync(path.join(engine.partialsDir, partialApp.partialDiskFile)));
+
+  const partialPy = ctx.artifacts['chart_helper.py'];
+  assert.ok(partialPy, 'Truncated tool call with <5 lines should still save as partial artifact');
+  assert.equal(partialPy.status, 'interrupted');
+  assert.match(partialPy.content, /def plot_bar\(vals\):/);
+
+  // 3. Verify handoff places partial files at front with clear continuation instructions
+  const handoff = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'acct_2',
+    resumeInterrupted: true
+  });
+  assert.equal(handoff.attachments[0].isPartial, true);
+  assert.match(handoff.handoffText, /PARTIAL\/INTERRUPTED at line/);
+  assert.match(handoff.handoffText, /Continue (?:app\.js|chart_helper\.py) from line \d+ below/);
+
+  // 4. App close while acct_2 is actively streaming a new partial file (report_builder.py) without rate-limit banner
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'acct_2', text: 'Create report_builder.py' });
+  engine.updateInFlightStream({
+    providerId: 'claude',
+    accountId: 'acct_2',
+    partialText: '```python report_builder.py\nimport csv\n\ndef build_report(rows):\n    out = []'
+  });
+  engine.flushPendingHandoffsOnClose();
+
+  engine = new ContextEngine(tmpDir);
+  const reopenedCtx = engine.getActiveContext();
+  assert.equal(reopenedCtx.artifacts['report_builder.py'].status, 'interrupted');
+  assert.match(reopenedCtx.artifacts['report_builder.py'].content, /def build_report\(rows\):/);
+
+  // 5. Completing app.js cleans up partial state, previousComplete, and partialDiskFile
+  const stalePartialFile = reopenedCtx.artifacts['app.js'].partialDiskFile;
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'acct_2',
+    text: '```javascript app.js\nexport const CONFIG = { retries: 3 };\nexport function init() {\n  return "v2";\n}\n```',
+    status: 'complete'
+  });
+  const finishedApp = engine.getActiveContext().artifacts['app.js'];
+  assert.equal(finishedApp.status, 'complete');
+  assert.equal(finishedApp.isPartial, false);
+  assert.equal(finishedApp.previousComplete, null);
+  assert.equal(finishedApp.partialDiskFile, null);
+  assert.equal(fs.existsSync(path.join(engine.partialsDir, stalePartialFile)), false);
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 });
