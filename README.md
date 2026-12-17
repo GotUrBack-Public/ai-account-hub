@@ -22,6 +22,8 @@
   &nbsp;·&nbsp;
   <a href="docs/HOW-TO-USE.md">How to use it</a>
   &nbsp;·&nbsp;
+  <a href="docs/AGENT-MODE.md">Agent Mode (Beta)</a>
+  &nbsp;·&nbsp;
   <a href="https://github.com/hubforge-labs/ai-account-hub/issues/new?template=bug_report.yml">Report a problem</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/hubforge-labs/ai-account-hub/issues/new?template=feature_request.yml">Suggest an idea</a>
@@ -39,9 +41,11 @@ Save your work as a **Project** to come back to it any day, on any account. [See
 
 ## What else it does
 
+- **Local Project Agent (Beta).** Pick a folder on your computer and let Claude, ChatGPT or Gemini edit code, generate images into your folder, and run approved commands — with diff previews, one-click Undo, Token-Saver, and interchangeable Direct chat / Split panel layouts. [See how Agent Mode works](docs/AGENT-MODE.md).
 - **Keeps your accounts together.** Work, school, personal. Each one stays signed in.
 - **Switches in one click.** Or press `Ctrl` + `Tab` ([all keyboard shortcuts](docs/HOW-TO-USE.md#keys-you-can-press)).
 - **Shows which accounts are ready.** If one is out of messages, you see how long to wait.
+- **Resizable workspace.** Drag the sidebar edge (or split divider) to adjust panel widths; double-click to reset.
 
 ## How to install
 

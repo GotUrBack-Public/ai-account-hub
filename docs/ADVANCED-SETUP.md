@@ -82,3 +82,20 @@ AI_HUB_DATA_DIR=/path/to/folder ./ai-hub
 ```powershell
 $env:AI_HUB_DATA_DIR="C:\path\to\folder"; npm start
 ```
+
+Inside that data folder, the **Project Agent (Beta)** stores:
+
+- `agent-config.json` — linked workspace path, recent folders, layout/Token-Saver settings, and encrypted BYOK API key (protected with Electron `safeStorage` when available).
+- `agent-journal/` — per-transaction backups used for one-click Undo.
+
+## Building packages and running tests
+
+```powershell
+# Run all unit and UI contract tests
+npm test
+
+# Build Windows installer (NSIS) and portable .exe into dist/
+npm run dist:win
+```
+
+For Linux (`npm run dist:linux`) or macOS (`npm run dist:mac`), run the matching package script. See [Project Agent (Beta)](AGENT-MODE.md) for local workspace tools, Direct chat vs. Split panel layouts, and Token-Saver options.

@@ -27,6 +27,10 @@
   let pendingLimitAlert = null;
   let browsersInfo = { browsers: [], preference: 'auto', selectedId: null };
   let addAccountBrowserId = null;
+  let agentState = null;
+  let agentStreamingText = '';
+  let agentSplitWebView = false;
+  let agentOutgoingOpen = false;
   const lastHtml = new Map();
 
   let rapidMode = {
@@ -58,12 +62,77 @@
 
   const tabBtnAccounts = $('tab-btn-accounts');
   const tabBtnProjects = $('tab-btn-projects');
+  const tabBtnAgent = $('tab-btn-agent');
   const tabAccountsCountEl = $('tab-accounts-count');
   const tabProjectsCountEl = $('tab-projects-count');
   const sidebarPaneAccounts = $('sidebar-pane-accounts');
   const sidebarPaneProjects = $('sidebar-pane-projects');
+  const sidebarPaneAgent = $('sidebar-pane-agent');
   const activeContextCardEl = $('active-context-card');
   const projectsSidebarListEl = $('projects-sidebar-list');
+
+  const agentFolderCardEl = $('agent-folder-card');
+  const agentEngineCardEl = $('agent-engine-card');
+  const agentSidebarListEl = $('agent-sidebar-list');
+  const stageSplitEl = $('stage-split');
+  const agentWorkspaceEl = $('agent-workspace');
+  const agentHeaderFolderEl = $('agent-header-folder');
+  const agentHeaderPathEl = $('agent-header-path');
+  const agentActivityBadgeEl = $('agent-activity-badge');
+  const agentOutgoingToggleBtn = $('btn-agent-outgoing-toggle');
+  const agentToggleSplitBtn = $('btn-agent-toggle-split');
+  const agentSwitchDirectBtn = $('btn-agent-switch-direct');
+  const agentFreshChatBtn = $('btn-agent-fresh-chat');
+  const sidebarResizerEl = $('sidebar-resizer');
+  const agentSplitResizerEl = $('agent-split-resizer');
+  const agentOutgoingDrawerEl = $('agent-outgoing-drawer');
+  const agentOutgoingListEl = $('agent-outgoing-list');
+  const agentChatFeedEl = $('agent-chat-feed');
+  const agentPlanCardEl = $('agent-plan-card');
+  const agentPlanSummaryEl = $('agent-plan-summary');
+  const agentPlanBadgeEl = $('agent-plan-badge');
+  const agentPlanOpsEl = $('agent-plan-ops');
+  const agentRosterPillsEl = $('agent-roster-pills');
+  const chkAgentTokenSaver = $('chk-agent-tokensaver');
+  const chkAgentAutoApply = $('chk-agent-autoapply');
+  const chkAgentWatchDirect = $('chk-agent-watch-direct');
+  const agentCmdCardEl = $('agent-cmd-card');
+  const agentCmdReasonEl = $('agent-cmd-reason');
+  const agentCmdCodeEl = $('agent-cmd-code');
+  const agentDirectDraftBarEl = $('agent-direct-draft-bar');
+  const agentDirectDraftTitleEl = $('agent-direct-draft-title');
+  const agentDirectDraftFilesEl = $('agent-direct-draft-files');
+  const agentPromptInputEl = $('agent-prompt-input');
+  const agentComposerHintEl = $('agent-composer-hint');
+  const agentSendBtn = $('btn-agent-send');
+  const agentStopBtn = $('btn-agent-stop');
+
+  const agentTopBarEl = $('agent-top-bar');
+  const agentTopDotEl = $('agent-top-dot');
+  const agentTopFolderBtn = $('agent-top-folder');
+  const agentTopStatsEl = $('agent-top-stats');
+  const agentTopActivityEl = $('agent-top-activity');
+  const chkAgentTopTokenSaver = $('chk-agent-top-tokensaver');
+  const chkAgentTopAutoApply = $('chk-agent-top-autoapply');
+  const btnAgentTopFreshChat = $('btn-agent-top-fresh-chat');
+  const btnAgentTopUndo = $('btn-agent-top-undo');
+  const btnAgentTopStop = $('btn-agent-top-stop');
+  const btnAgentTopToggle = $('btn-agent-top-toggle');
+  const btnAgentTopSwitchLayout = $('btn-agent-top-switch-layout');
+
+  const agentTopDockEl = $('agent-top-dock');
+  const agentTopPlanEl = $('agent-top-plan');
+  const agentTopPlanSummaryEl = $('agent-top-plan-summary');
+  const agentTopPlanBadgeEl = $('agent-top-plan-badge');
+  const agentTopPlanOpsEl = $('agent-top-plan-ops');
+  const agentTopCmdEl = $('agent-top-cmd');
+  const agentTopCmdReasonEl = $('agent-top-cmd-reason');
+  const agentTopCmdCodeEl = $('agent-top-cmd-code');
+  const agentTopDraftEl = $('agent-top-draft');
+  const agentTopDraftTitleEl = $('agent-top-draft-title');
+  const agentTopDraftFilesEl = $('agent-top-draft-files');
+  const agentTopResultEl = $('agent-top-result');
+  const agentTopResultBodyEl = $('agent-top-result-body');
 
   const interruptedBannerEl = $('interrupted-banner');
   const interruptedBannerTitleEl = $('interrupted-banner-title');
@@ -143,14 +212,35 @@
     setTimeout(() => el.remove(), 3900);
   }
 
+  function getAgentWorkspaceVisibility() {
+    if (!agentState) {
+      return { showWorkspace: false, showWebView: true, splitMode: false, isDirectMode: true };
+    }
+    const isAgentTab = activeSidebarTab === 'agent';
+    const isApiMode = agentState.transport === 'api';
+    if (isApiMode) {
+      const showWorkspace = isAgentTab;
+      const showWebView = !showWorkspace || agentSplitWebView;
+      return { showWorkspace, showWebView, splitMode: showWorkspace && showWebView, isDirectMode: false };
+    }
+    const isSplitLayout = agentState.layoutMode === 'split';
+    if (isSplitLayout && (isAgentTab || Boolean(agentState.workspaceDir))) {
+      const showWebView = agentSplitWebView;
+      return { showWorkspace: true, showWebView, splitMode: showWebView, isDirectMode: false };
+    }
+    return { showWorkspace: false, showWebView: true, splitMode: false, isDirectMode: true };
+  }
+
   function syncStageBounds() {
+    const vis = getAgentWorkspaceVisibility();
+    const hideWebView = Boolean(activeModalId) || !vis.showWebView;
     const rect = stageEl.getBoundingClientRect();
     window.aiHub.setLayoutMetrics({
       x: rect.left,
       y: rect.top,
       width: rect.width,
       height: rect.height,
-      overlayOpen: Boolean(activeModalId)
+      overlayOpen: hideWebView
     });
   }
 
@@ -450,8 +540,11 @@
     tabBtnAccounts.setAttribute('aria-selected', String(activeSidebarTab === 'accounts'));
     tabBtnProjects.classList.toggle('active', activeSidebarTab === 'projects');
     tabBtnProjects.setAttribute('aria-selected', String(activeSidebarTab === 'projects'));
+    tabBtnAgent.classList.toggle('active', activeSidebarTab === 'agent');
+    tabBtnAgent.setAttribute('aria-selected', String(activeSidebarTab === 'agent'));
     sidebarPaneAccounts.classList.toggle('hidden', activeSidebarTab !== 'accounts');
     sidebarPaneProjects.classList.toggle('hidden', activeSidebarTab !== 'projects');
+    sidebarPaneAgent.classList.toggle('hidden', activeSidebarTab !== 'agent');
 
     const isProject = ctxSnap.activeMode === 'project';
     const hasUnsaved = !isProject && ctxSnap.unsavedEphemeral && ctxSnap.unsavedEphemeral.hasData;
@@ -523,6 +616,7 @@
     renderSwitchBox();
     renderAccounts();
     renderProjectsTab();
+    renderAgentUi();
     renderTopBar();
     renderBrowserAuthBanner();
     renderSsoBatchBanner();
@@ -1067,13 +1161,773 @@
   /* ---------- projects ---------- */
 
   function setSidebarTab(tab) {
-    activeSidebarTab = tab === 'projects' ? 'projects' : 'accounts';
+    if (tab === 'projects' || tab === 'agent') activeSidebarTab = tab;
+    else activeSidebarTab = 'accounts';
     renderProjectsTab();
+    renderAgentUi();
+    requestAnimationFrame(syncStageBounds);
   }
 
   tabBtnAccounts.addEventListener('click', () => setSidebarTab('accounts'));
   tabBtnProjects.addEventListener('click', () => setSidebarTab('projects'));
+  tabBtnAgent.addEventListener('click', () => setSidebarTab('agent'));
   $('btn-sidebar-new-project').addEventListener('click', () => openNewProjectModal());
+
+  /* ---------- Agent (Beta) Workspace ---------- */
+
+  function formatBytesShort(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function renderDiffHtml(diffText) {
+    return String(diffText || '')
+      .split(/\r?\n/)
+      .map((line) => {
+        const safe = escapeHtml(line);
+        if (line.startsWith('+ ')) return `<span class="agent-diff-add">${safe}</span>`;
+        if (line.startsWith('- ')) return `<span class="agent-diff-del">${safe}</span>`;
+        return safe;
+      })
+      .join('\n');
+  }
+
+  function renderAgentUi() {
+    const vis = getAgentWorkspaceVisibility();
+    agentWorkspaceEl.classList.toggle('hidden', !vis.showWorkspace);
+    stageEl.classList.toggle('hidden', !vis.showWebView);
+    stageSplitEl.classList.toggle('split-mode', vis.splitMode);
+    agentSplitResizerEl.classList.toggle('hidden', !vis.splitMode);
+
+    if (!agentState) {
+      agentTopBarEl.classList.add('hidden');
+      agentTopDockEl.classList.add('hidden');
+      return;
+    }
+
+    const st = agentState;
+    const sum = st.workspaceSummary;
+    const hasDir = Boolean(st.workspaceDir);
+    const isDirectMode = vis.isDirectMode;
+
+    // 0. Direct-Chat Slim Top Bar + Drop-down Approval Dock (shown right above native Claude/ChatGPT/Gemini!)
+    const showTopBar = isDirectMode && hasDir;
+    agentTopBarEl.classList.toggle('hidden', !showTopBar);
+    if (showTopBar) {
+      const armed = st.directAgentEnabled !== false;
+      agentTopDotEl.style.background = armed ? (st.busy ? '#f59e0b' : '#10b981') : '#717682';
+      agentTopFolderBtn.textContent = st.workspaceName || st.workspaceDir;
+      agentTopFolderBtn.title = `Open ${st.workspaceDir}`;
+      agentTopStatsEl.textContent = sum ? `${plural(sum.total_files, 'file')} · ${sum.total_size}` : '';
+      agentTopActivityEl.textContent = armed ? (st.activity || 'Ready') : 'Paused';
+      agentTopActivityEl.classList.toggle('busy', Boolean(armed && st.busy));
+      chkAgentTopTokenSaver.checked = st.tokenSaver !== false;
+      chkAgentTopAutoApply.checked = Boolean(st.autoApplySafeEdits);
+      const threadBytes = Number(st.activeThreadBytes) || 0;
+      const showFreshBtn = threadBytes >= 1500;
+      btnAgentTopFreshChat.classList.toggle('hidden', !showFreshBtn);
+      btnAgentTopFreshChat.classList.toggle('warn', Boolean(st.activeThreadHeavy));
+      if (showFreshBtn) {
+        btnAgentTopFreshChat.textContent = st.activeThreadHeavy
+          ? `Reset chat (${formatBytesShort(threadBytes)})`
+          : `Fresh chat · ${formatBytesShort(threadBytes)}`;
+      }
+      btnAgentTopUndo.classList.toggle('hidden', !st.latestUndoableTx);
+      if (st.latestUndoableTx) {
+        btnAgentTopUndo.dataset.txId = st.latestUndoableTx.id;
+        btnAgentTopUndo.title = `Undo: ${st.latestUndoableTx.summary}`;
+      }
+      btnAgentTopStop.classList.toggle('hidden', !st.busy);
+      btnAgentTopToggle.textContent = armed ? 'Agent ON' : 'Paused';
+      btnAgentTopToggle.classList.toggle('primary', armed);
+    }
+
+    // Drop-down dock only opens when approval, detected files, image preview, or command output is active
+    const showTopPlan = isDirectMode && Boolean(st.pendingPlan);
+    const showTopCmd = isDirectMode && Boolean(st.pendingCommand);
+    const showTopDraft = isDirectMode && Boolean(st.detectedDirectDraft && !st.pendingPlan && !st.busy);
+    const showTopResult = isDirectMode && !showTopPlan && !showTopCmd && Boolean(st.lastImagePreview || st.lastCommandOutput);
+    const anyTopDock = showTopPlan || showTopCmd || showTopDraft || showTopResult;
+    agentTopDockEl.classList.toggle('hidden', !anyTopDock);
+
+    agentTopPlanEl.classList.toggle('hidden', !showTopPlan);
+    if (showTopPlan) {
+      agentTopPlanSummaryEl.textContent = st.pendingPlan.summary || 'Proposed changes';
+      const opCount = (st.pendingPlan.operations || []).length;
+      agentTopPlanBadgeEl.textContent = `${plural(opCount, 'step')}${st.pendingPlan.isDestructive ? ' · edits existing files' : ''}`;
+      agentTopPlanBadgeEl.className = `sso-pill ${st.pendingPlan.isDestructive ? 'warn' : 'provider-ok'}`;
+      setHtml(agentTopPlanOpsEl, (st.pendingPlan.operations || []).map((op) => `
+        <div class="agent-plan-op ${op.destructive ? 'destructive' : ''}">
+          <div class="agent-plan-op-label">${escapeHtml(op.label)}</div>
+          ${op.diffPreview ? `<pre class="agent-diff-block">${renderDiffHtml(op.diffPreview)}</pre>` : ''}
+        </div>
+      `).join(''));
+    }
+
+    agentTopCmdEl.classList.toggle('hidden', !showTopCmd);
+    if (showTopCmd) {
+      agentTopCmdReasonEl.textContent = `${st.pendingCommand.reason || 'Run command'} · cwd: ${st.pendingCommand.cwd || ''}`;
+      agentTopCmdCodeEl.textContent = st.pendingCommand.command || '';
+    }
+
+    agentTopDraftEl.classList.toggle('hidden', !showTopDraft);
+    if (showTopDraft) {
+      agentTopDraftTitleEl.textContent = `Detected ${plural(st.detectedDirectDraft.fileCount, 'file')} in ${st.detectedDirectDraft.providerName} chat`;
+      agentTopDraftFilesEl.textContent = (st.detectedDirectDraft.files || []).join(', ');
+    }
+
+    agentTopResultEl.classList.toggle('hidden', !showTopResult);
+    if (showTopResult) {
+      if (st.lastImagePreview) {
+        setHtml(agentTopResultBodyEl, `
+          ${st.lastImagePreview.dataUrl ? `<img src="${st.lastImagePreview.dataUrl}" alt="${escapeHtml(st.lastImagePreview.relativePath || 'Image')}" />` : ''}
+          <span>${escapeHtml(st.lastImagePreview.text || '')}</span>
+        `);
+      } else if (st.lastCommandOutput) {
+        const c = st.lastCommandOutput;
+        setHtml(agentTopResultBodyEl, `
+          <span class="mono-num">$ ${escapeHtml(c.command || '')}</span>
+          <span class="sso-pill ${c.exitCode === 0 ? 'provider-ok' : 'warn'}">${c.timedOut ? 'Timed out' : `exit ${c.exitCode}`}</span>
+          ${c.output ? `<pre class="agent-diff-block">${escapeHtml(c.output.slice(0, 400))}</pre>` : ''}
+        `);
+      }
+    }
+
+    requestAnimationFrame(syncStageBounds);
+
+    // 1. Sidebar: Project Folder Card
+    if (!hasDir) {
+      setHtml(agentFolderCardEl, `
+        <div class="active-ctx-top">
+          <div class="active-ctx-title">
+            <span class="provider-dot" style="background:#717682"></span>
+            <span>No folder selected</span>
+          </div>
+        </div>
+        <div class="active-ctx-metrics">Pick a project folder, then chat directly inside Claude, ChatGPT, or Gemini — local edits, images &amp; Undo work automatically.</div>
+        <div class="active-ctx-actions">
+          <button class="banner-btn primary" data-agent-action="pick-dir" type="button">Choose folder</button>
+        </div>
+      `);
+    } else {
+      const extText = sum && sum.extensions && sum.extensions.length > 0
+        ? sum.extensions.slice(0, 4).map((e) => `${e.ext} (${e.count})`).join(', ')
+        : '';
+      const stackText = sum && sum.stacks && sum.stacks.length > 0 ? `${sum.stacks.join(' · ')} · ` : '';
+      const statsText = sum
+        ? `${stackText}${plural(sum.total_files, 'file')} · ${sum.total_size}${extText ? ` · ${extText}` : ''}`
+        : 'Scanning folder...';
+      setHtml(agentFolderCardEl, `
+        <div class="active-ctx-top">
+          <div class="active-ctx-title" title="${escapeHtml(st.workspaceDir)}">
+            <span class="provider-dot" style="background:#10b981"></span>
+            <span>${escapeHtml(st.workspaceName || st.workspaceDir)}</span>
+          </div>
+          <span class="sso-pill provider-ok">Linked</span>
+        </div>
+        <div class="agent-dir-path" title="${escapeHtml(st.workspaceDir)}">${escapeHtml(st.workspaceDir)}</div>
+        <div class="active-ctx-metrics">${escapeHtml(statsText)}</div>
+        <div class="active-ctx-actions">
+          <button class="banner-btn" data-agent-action="pick-dir" type="button">Change</button>
+          <button class="banner-btn" data-agent-action="open-explorer" type="button">Open</button>
+          <button class="banner-btn" data-agent-action="refresh" type="button">Refresh</button>
+        </div>
+      `);
+    }
+
+    // 2. Sidebar: Transport / Engine Card
+    const liveWebLabel = (() => {
+      if (!snapshot) return st.activeWebLabel || 'Direct Web AI';
+      const pid = snapshot.activeProvider;
+      const acct = getActiveAccount();
+      return `${providerName(pid)}${acct ? ` (${acct.label})` : ''}`;
+    })();
+    const liveRoster = (() => {
+      const out = {};
+      for (const pid of PROVIDER_IDS) {
+        const sum = summarizeProvider(pid);
+        out[pid] = { id: pid, name: providerName(pid), readyCount: sum.ready, restingCount: sum.resting, signedInCount: sum.signedIn };
+      }
+      return out;
+    })();
+    const readyProviders = PROVIDER_IDS.filter((pid) => liveRoster[pid].readyCount > 0).map((pid) => liveRoster[pid].name);
+    const presetInfo = (st.presets && st.presets[st.api.preset]) || null;
+    const engineSummary = st.transport === 'api'
+      ? `${presetInfo ? presetInfo.name : 'API'} · ${st.api.model || 'no model'}${presetInfo && presetInfo.requiresKey && !st.api.hasApiKey ? ' (key needed)' : ''}`
+      : (st.layoutMode === 'split'
+        ? (readyProviders.length > 0
+          ? `Split panel · Multi-AI ready: ${readyProviders.join(', ')}`
+          : `Split panel · Sign in to Claude, ChatGPT, or Gemini`)
+        : (readyProviders.length > 0
+          ? `Direct chat in ${readyProviders.join(', ')} — tools & Undo run automatically.`
+          : `Sign in to Claude, ChatGPT, or Gemini (currently ${liveWebLabel})`));
+
+    setHtml(agentEngineCardEl, `
+      <div class="agent-transport-row">
+        <button class="agent-transport-btn ${st.transport === 'webview' ? 'active' : ''}" data-agent-transport="webview" type="button">Web AI</button>
+        <button class="agent-transport-btn ${st.transport === 'api' ? 'active' : ''}" data-agent-transport="api" type="button">API (BYOK)</button>
+      </div>
+      ${st.transport === 'webview'
+        ? `<div class="agent-transport-row">
+            <button class="agent-transport-btn ${st.layoutMode !== 'split' ? 'active' : ''}" data-agent-layout="direct" type="button">Direct chat</button>
+            <button class="agent-transport-btn ${st.layoutMode === 'split' ? 'active' : ''}" data-agent-layout="split" type="button">Split panel</button>
+          </div>`
+        : ''}
+      <div class="active-ctx-metrics">${escapeHtml(engineSummary)}</div>
+      ${st.transport === 'api'
+        ? '<div class="active-ctx-actions"><button class="banner-btn" data-agent-action="open-api-modal" type="button">Configure API</button></div>'
+        : (st.layoutMode !== 'split'
+          ? `<div class="active-ctx-actions">
+              <button class="banner-btn ${st.directAgentEnabled !== false ? 'primary' : ''}" data-agent-action="toggle-direct" type="button">${st.directAgentEnabled !== false ? 'Agent active in chat' : 'Agent paused'}</button>
+            </div>`
+          : '')}
+    `);
+
+    // 3. Sidebar: Recent folders + Undo history
+    const recentDirs = (st.recentDirs || []).filter((r) => r.dir !== st.workspaceDir);
+    let sideHtml = '';
+    if (recentDirs.length > 0) {
+      sideHtml += '<div class="agent-sidebar-section-title">Recent folders</div>';
+      sideHtml += recentDirs.map((r) => `
+        <div class="account-card" data-agent-select-dir="${escapeHtml(r.dir)}" title="${escapeHtml(r.dir)}">
+          <span class="acct-dot ${r.exists ? 'fresh' : 'signedout'}" aria-hidden="true"></span>
+          <div class="acct-main">
+            <span class="acct-name">${escapeHtml(r.name)}</span>
+            <span class="status-tag used">${escapeHtml(r.exists ? r.dir : 'Missing folder')}</span>
+          </div>
+          <div class="acct-actions">
+            <button class="mini-action-btn danger" data-agent-remove-dir="${escapeHtml(r.dir)}" title="Remove from recents">${ICONS.trash}</button>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    const recentTx = st.recentTransactions || [];
+    if (recentTx.length > 0) {
+      sideHtml += '<div class="agent-sidebar-section-title">Recent edits (Undo)</div>';
+      sideHtml += recentTx.slice(0, 6).map((tx) => `
+        <div class="account-card" title="${escapeHtml(tx.summary)}">
+          <span class="acct-dot ${tx.undone ? 'signedout' : 'used'}" aria-hidden="true"></span>
+          <div class="acct-main">
+            <span class="acct-name">${escapeHtml(tx.summary)}</span>
+            <span class="status-tag ${tx.undone ? 'signedout' : 'fresh'}">${tx.undone ? 'Undone' : plural(tx.doneCount, 'change')}</span>
+          </div>
+          ${!tx.undone ? `<button class="inline-action-btn" data-agent-undo-tx="${escapeHtml(tx.id)}" type="button">Undo</button>` : ''}
+        </div>
+      `).join('');
+    }
+    if (!sideHtml) {
+      sideHtml = '<div class="empty-note">Recent folders and applied edits will appear here with one-click Undo.</div>';
+    }
+    setHtml(agentSidebarListEl, sideHtml);
+
+    if (!vis.showWorkspace) return;
+
+    // 4. Main Workspace Header (Split panel or API BYOK mode)
+    agentSwitchDirectBtn.classList.toggle('hidden', st.transport === 'api');
+    const splitThreadBytes = Number(st.activeThreadBytes) || 0;
+    const showSplitFresh = st.transport === 'webview' && splitThreadBytes >= 1500;
+    agentFreshChatBtn.classList.toggle('hidden', !showSplitFresh);
+    agentFreshChatBtn.classList.toggle('warn', Boolean(st.activeThreadHeavy));
+    if (showSplitFresh) {
+      agentFreshChatBtn.textContent = st.activeThreadHeavy
+        ? `Reset chat (${formatBytesShort(splitThreadBytes)})`
+        : `Fresh chat · ${formatBytesShort(splitThreadBytes)}`;
+    }
+    agentHeaderFolderEl.textContent = hasDir ? (st.workspaceName || st.workspaceDir) : 'No project folder selected';
+    agentHeaderPathEl.textContent = hasDir ? st.workspaceDir : '';
+    agentHeaderPathEl.title = st.workspaceDir || '';
+    agentActivityBadgeEl.textContent = st.activity || 'Ready';
+    agentActivityBadgeEl.classList.toggle('busy', Boolean(st.busy));
+    agentToggleSplitBtn.textContent = agentSplitWebView ? 'Hide AI tab' : 'Split AI tab';
+    agentOutgoingToggleBtn.textContent = `Sent: ${formatBytesShort(st.totalBytesSent)}`;
+    agentOutgoingDrawerEl.classList.toggle('hidden', !agentOutgoingOpen);
+
+    // 4b. Multi-AI Roster bar + toggles
+    chkAgentTokenSaver.checked = st.tokenSaver !== false;
+    chkAgentAutoApply.checked = Boolean(st.autoApplySafeEdits);
+    chkAgentWatchDirect.checked = st.watchDirectChat !== false;
+    setHtml(agentRosterPillsEl, PROVIDER_IDS.map((pid) => {
+      const r = liveRoster[pid];
+      if (r.readyCount > 0) {
+        return `<span class="sso-pill provider-ok">${escapeHtml(r.name)}: ${r.readyCount} ready</span>`;
+      }
+      if (r.restingCount > 0) {
+        return `<span class="sso-pill warn">${escapeHtml(r.name)}: resting</span>`;
+      }
+      return `<span class="sso-pill">${escapeHtml(r.name)}: signed out</span>`;
+    }).join(''));
+
+    if (agentOutgoingOpen) {
+      const logHtml = (st.outgoingLog && st.outgoingLog.length > 0)
+        ? [...st.outgoingLog].reverse().map((rep) => {
+          const desc = (rep.items || []).map((i) => `${i.description} (${formatBytesShort(i.bytes)})`).join(' · ') || 'Context request';
+          return `<div class="agent-outgoing-row"><span><strong>${escapeHtml(rep.provider)}</strong>: ${escapeHtml(desc)}</span><span class="mono-num">${formatBytesShort(rep.requestBytes)}</span></div>`;
+        }).join('')
+        : '<div class="empty-note left">Nothing sent to a provider in this session yet.</div>';
+      setHtml(agentOutgoingListEl, logHtml);
+    }
+
+    // 5. Chat Feed
+    const msgs = st.messages || [];
+    if (msgs.length === 0 && !agentStreamingText) {
+      const emptyHtml = !hasDir
+        ? `
+          <div class="agent-empty-state">
+            <h3>Project Agent (Beta)</h3>
+            <p>Select a local folder on your computer. The agent can summarize code, search files, and propose validated diffs and folder cleanups that you review before anything touches disk.</p>
+            <button class="banner-btn primary" data-agent-action="pick-dir" type="button">Select project folder</button>
+          </div>`
+        : `
+          <div class="agent-empty-state">
+            <h3>Ready in ${escapeHtml(st.workspaceName)}</h3>
+            <p>Ask anything about this folder, or request file edits. Every edit is simulated first, shown in a preview card, and saved to an Undo journal.</p>
+            <div class="agent-starter-grid">
+              <button class="agent-starter-btn" data-agent-starter="Create a simple landing page for a random local business. Use Gemini for image creation (or ChatGPT if Gemini is busy) and let Claude (or the best ready AI) do the HTML/CSS/JS coding." type="button">Landing page (Multi-AI)</button>
+              <button class="agent-starter-btn" data-agent-starter="Summarize this project structure and main files." type="button">Summarize project</button>
+              <button class="agent-starter-btn" data-agent-starter="Find the largest files in this folder." type="button">Find largest files</button>
+              <button class="agent-starter-btn" data-agent-starter="Check for dead code or obvious bugs in the main source files." type="button">Quick code audit</button>
+            </div>
+          </div>`;
+      setHtml(agentChatFeedEl, emptyHtml);
+    } else {
+      let feedHtml = msgs.map((m) => {
+        if (m.role === 'plan_result') {
+          return `
+            <div class="agent-msg plan_result">
+              <span>${escapeHtml(m.text)}</span>
+              ${!m.undone && m.transactionId
+                ? `<button class="banner-btn small" data-agent-undo-tx="${escapeHtml(m.transactionId)}" type="button">Undo</button>`
+                : '<span class="sso-pill">Undone</span>'}
+            </div>`;
+        }
+        if (m.role === 'image_result') {
+          return `
+            <div class="agent-msg image_result">
+              <span>${escapeHtml(m.text)}</span>
+              ${m.dataUrl ? `<img class="agent-img-preview" src="${m.dataUrl}" alt="${escapeHtml(m.relativePath || 'Generated image')}" />` : ''}
+            </div>`;
+        }
+        if (m.role === 'command_result') {
+          return `
+            <div class="agent-msg command_result">
+              <div class="agent-cmd-head">
+                <span>$ ${escapeHtml(m.command || '')}</span>
+                <span class="sso-pill ${m.exitCode === 0 ? 'provider-ok' : 'warn'}">${m.timedOut ? 'Timed out' : `exit ${m.exitCode}`}</span>
+              </div>
+              ${m.output ? `<pre class="agent-diff-block">${escapeHtml(m.output)}</pre>` : ''}
+            </div>`;
+        }
+        const cls = m.isError ? 'system error' : m.role;
+        const metaParts = [];
+        if (m.toolCallsMade) metaParts.push(plural(m.toolCallsMade, 'tool call'));
+        if (m.usage && (m.usage.promptTokens || m.usage.completionTokens)) {
+          metaParts.push(`${m.usage.promptTokens || 0} in / ${m.usage.completionTokens || 0} out tok`);
+        }
+        return `
+          <div class="agent-msg ${cls}">${escapeHtml(m.text)}${metaParts.length ? `<div class="agent-msg-meta">${escapeHtml(metaParts.join(' · '))}</div>` : ''}</div>`;
+      }).join('');
+
+      if (st.busy && agentStreamingText) {
+        feedHtml += `<div class="agent-msg assistant">${escapeHtml(agentStreamingText)}</div>`;
+      }
+      setHtml(agentChatFeedEl, feedHtml);
+      agentChatFeedEl.scrollTop = agentChatFeedEl.scrollHeight;
+    }
+
+    // 6. Pending Plan Preview Card
+    if (st.pendingPlan) {
+      agentPlanCardEl.classList.remove('hidden');
+      agentPlanSummaryEl.textContent = st.pendingPlan.summary || 'Proposed changes';
+      const opCount = (st.pendingPlan.operations || []).length;
+      agentPlanBadgeEl.textContent = `${plural(opCount, 'step')}${st.pendingPlan.isDestructive ? ' · edits existing files' : ''}`;
+      agentPlanBadgeEl.className = `sso-pill ${st.pendingPlan.isDestructive ? 'warn' : 'provider-ok'}`;
+      setHtml(agentPlanOpsEl, (st.pendingPlan.operations || []).map((op) => `
+        <div class="agent-plan-op ${op.destructive ? 'destructive' : ''}">
+          <div class="agent-plan-op-label">${escapeHtml(op.label)}</div>
+          ${op.diffPreview ? `<pre class="agent-diff-block">${renderDiffHtml(op.diffPreview)}</pre>` : ''}
+        </div>
+      `).join(''));
+    } else {
+      agentPlanCardEl.classList.add('hidden');
+    }
+
+    // 6b. Pending Command Approval Card
+    if (st.pendingCommand) {
+      agentCmdCardEl.classList.remove('hidden');
+      agentCmdReasonEl.textContent = `${st.pendingCommand.reason || 'Run command'} · cwd: ${st.pendingCommand.cwd || ''}`;
+      agentCmdCodeEl.textContent = st.pendingCommand.command || '';
+    } else {
+      agentCmdCardEl.classList.add('hidden');
+    }
+
+    // 6c. Direct-Chat Code-Block Bridge Banner
+    if (st.detectedDirectDraft && !st.pendingPlan && !st.busy) {
+      agentDirectDraftBarEl.classList.remove('hidden');
+      agentDirectDraftTitleEl.textContent = `Detected ${plural(st.detectedDirectDraft.fileCount, 'file')} from ${st.detectedDirectDraft.providerName} chat`;
+      agentDirectDraftFilesEl.textContent = (st.detectedDirectDraft.files || []).join(', ');
+    } else {
+      agentDirectDraftBarEl.classList.add('hidden');
+    }
+
+    // 7. Composer controls
+    agentPromptInputEl.disabled = !hasDir || Boolean(st.busy);
+    agentSendBtn.disabled = !hasDir || Boolean(st.busy);
+    agentStopBtn.classList.toggle('hidden', !st.busy);
+    agentComposerHintEl.textContent = !hasDir
+      ? 'Select a project folder on the left to start.'
+      : (st.busy ? (st.activity || 'Running...') : `Enter to send · Shift+Enter for newline · ${engineSummary}`);
+  }
+
+  async function pickAgentDirectory() {
+    const res = await window.aiHub.agentPickDirectory();
+    if (res && !res.canceled) {
+      if (res.ok && res.state) {
+        agentState = res.state;
+        agentStreamingText = '';
+        renderAgentUi();
+        showToast(`Project folder set to ${res.state.workspaceName}`, 'success');
+      } else if (res.error) {
+        showToast(res.error, 'warning');
+      }
+    }
+  }
+
+  async function sendAgentPrompt(overrideText = null) {
+    const text = (overrideText != null ? overrideText : agentPromptInputEl.value).trim();
+    if (!text) return;
+    if (overrideText == null) agentPromptInputEl.value = '';
+    agentStreamingText = '';
+    const res = await window.aiHub.agentSendPrompt(text);
+    if (res && res.state) agentState = res.state;
+    agentStreamingText = '';
+    renderAgentUi();
+    if (res && !res.ok && res.error && res.error !== 'Cancelled') {
+      showToast(res.error, 'warning');
+    }
+  }
+
+  function openAgentApiModal() {
+    if (!agentState) return;
+    const api = agentState.api || {};
+    $('agent-api-preset').value = api.preset || 'groq';
+    $('agent-api-baseurl').value = api.baseUrl || '';
+    $('agent-api-key').value = '';
+    $('agent-api-model').value = api.model || '';
+    $('agent-api-model-select').classList.add('hidden');
+    $('agent-api-key-status').textContent = api.hasApiKey
+      ? 'An encrypted API key is saved on disk. Leave blank to keep it.'
+      : 'No API key saved yet.';
+    $('btn-agent-clear-key').classList.toggle('hidden', !api.hasApiKey);
+    openModal('modal-agent-api');
+  }
+
+  $('agent-api-preset').addEventListener('change', () => {
+    const presetId = $('agent-api-preset').value;
+    const presets = (agentState && agentState.presets) || {};
+    const p = presets[presetId];
+    if (p) {
+      $('agent-api-baseurl').value = p.baseUrl;
+      $('agent-api-model').value = p.defaultModel;
+    }
+  });
+
+  $('btn-agent-fetch-models').addEventListener('click', async () => {
+    const btn = $('btn-agent-fetch-models');
+    btn.disabled = true;
+    btn.textContent = 'Fetching...';
+    try {
+      const res = await window.aiHub.agentListModels({
+        baseUrl: $('agent-api-baseurl').value.trim(),
+        apiKey: $('agent-api-key').value.trim()
+      });
+      if (res && res.ok && Array.isArray(res.models) && res.models.length > 0) {
+        const sel = $('agent-api-model-select');
+        sel.innerHTML = res.models.map((m) => `<option value="${escapeHtml(m)}">${escapeHtml(m)}</option>`).join('');
+        sel.classList.remove('hidden');
+        if (res.models.includes($('agent-api-model').value.trim())) {
+          sel.value = $('agent-api-model').value.trim();
+        } else {
+          $('agent-api-model').value = res.models[0];
+          sel.value = res.models[0];
+        }
+        showToast(`Loaded ${plural(res.models.length, 'model')}`, 'success');
+      } else {
+        showToast((res && res.error) || 'No models returned', 'warning');
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Fetch models';
+    }
+  });
+
+  $('agent-api-model-select').addEventListener('change', () => {
+    $('agent-api-model').value = $('agent-api-model-select').value;
+  });
+
+  $('btn-agent-clear-key').addEventListener('click', async () => {
+    agentState = await window.aiHub.agentUpdateConfig({ api: { clearApiKey: true } });
+    $('agent-api-key-status').textContent = 'Saved key cleared.';
+    $('btn-agent-clear-key').classList.add('hidden');
+    renderAgentUi();
+  });
+
+  $('btn-save-agent-api').addEventListener('click', async () => {
+    const patch = {
+      transport: 'api',
+      api: {
+        preset: $('agent-api-preset').value,
+        baseUrl: $('agent-api-baseurl').value.trim(),
+        model: $('agent-api-model').value.trim()
+      }
+    };
+    const keyVal = $('agent-api-key').value.trim();
+    if (keyVal) patch.api.apiKey = keyVal;
+    agentState = await window.aiHub.agentUpdateConfig(patch);
+    agentSplitWebView = false;
+    closeModal();
+    renderAgentUi();
+    requestAnimationFrame(syncStageBounds);
+    showToast('Agent API settings saved', 'success');
+  });
+
+  $('btn-agent-pick-dir').addEventListener('click', pickAgentDirectory);
+  agentSendBtn.addEventListener('click', () => sendAgentPrompt());
+  agentStopBtn.addEventListener('click', async () => {
+    agentState = await window.aiHub.agentStopRun();
+    agentStreamingText = '';
+    renderAgentUi();
+  });
+  $('btn-agent-reset').addEventListener('click', async () => {
+    agentState = await window.aiHub.agentResetChat();
+    agentStreamingText = '';
+    renderAgentUi();
+  });
+  agentToggleSplitBtn.addEventListener('click', () => {
+    agentSplitWebView = !agentSplitWebView;
+    renderAgentUi();
+    requestAnimationFrame(syncStageBounds);
+  });
+  agentSwitchDirectBtn.addEventListener('click', async () => {
+    agentState = await window.aiHub.agentUpdateConfig({ layoutMode: 'direct' });
+    renderAgentUi();
+    requestAnimationFrame(syncStageBounds);
+  });
+  async function handleAgentFreshChatClick() {
+    const res = await window.aiHub.agentFreshChat();
+    if (res && res.state) agentState = res.state;
+    agentStreamingText = '';
+    renderAgentUi();
+    showToast('Started fresh chat — next turn re-syncs files from disk with minimal tokens', 'success');
+  }
+  agentFreshChatBtn.addEventListener('click', handleAgentFreshChatClick);
+  btnAgentTopFreshChat.addEventListener('click', handleAgentFreshChatClick);
+  btnAgentTopSwitchLayout.addEventListener('click', async () => {
+    agentSplitWebView = true;
+    agentState = await window.aiHub.agentUpdateConfig({ layoutMode: 'split' });
+    renderAgentUi();
+    requestAnimationFrame(syncStageBounds);
+  });
+  agentOutgoingToggleBtn.addEventListener('click', () => {
+    agentOutgoingOpen = !agentOutgoingOpen;
+    renderAgentUi();
+  });
+  $('btn-agent-plan-approve').addEventListener('click', async () => {
+    if (agentState && agentState.pendingPlan) {
+      await window.aiHub.agentRespondPlan(agentState.pendingPlan.planId, true);
+    }
+  });
+  $('btn-agent-plan-reject').addEventListener('click', async () => {
+    if (agentState && agentState.pendingPlan) {
+      await window.aiHub.agentRespondPlan(agentState.pendingPlan.planId, false);
+    }
+  });
+  $('btn-agent-cmd-approve').addEventListener('click', async () => {
+    if (agentState && agentState.pendingCommand) {
+      await window.aiHub.agentRespondCommand(agentState.pendingCommand.cmdId, true);
+    }
+  });
+  $('btn-agent-cmd-reject').addEventListener('click', async () => {
+    if (agentState && agentState.pendingCommand) {
+      await window.aiHub.agentRespondCommand(agentState.pendingCommand.cmdId, false);
+    }
+  });
+  $('btn-agent-apply-draft').addEventListener('click', async () => {
+    const res = await window.aiHub.agentApplyDirectDraft();
+    if (res && res.state) {
+      agentState = res.state;
+      renderAgentUi();
+    }
+  });
+  $('btn-agent-dismiss-draft').addEventListener('click', async () => {
+    agentState = await window.aiHub.agentDismissDirectDraft();
+    renderAgentUi();
+  });
+  chkAgentTokenSaver.addEventListener('change', async () => {
+    agentState = await window.aiHub.agentUpdateConfig({ tokenSaver: chkAgentTokenSaver.checked });
+    renderAgentUi();
+  });
+  chkAgentAutoApply.addEventListener('change', async () => {
+    agentState = await window.aiHub.agentUpdateConfig({ autoApplySafeEdits: chkAgentAutoApply.checked });
+    renderAgentUi();
+  });
+  chkAgentWatchDirect.addEventListener('change', async () => {
+    agentState = await window.aiHub.agentUpdateConfig({ watchDirectChat: chkAgentWatchDirect.checked });
+    renderAgentUi();
+  });
+
+  // Slim Direct-Chat Top Bar & Drop-down Dock Controls
+  agentTopFolderBtn.addEventListener('click', () => window.aiHub.agentOpenInExplorer());
+  chkAgentTopTokenSaver.addEventListener('change', async () => {
+    agentState = await window.aiHub.agentUpdateConfig({ tokenSaver: chkAgentTopTokenSaver.checked });
+    renderAgentUi();
+  });
+  chkAgentTopAutoApply.addEventListener('change', async () => {
+    agentState = await window.aiHub.agentUpdateConfig({ autoApplySafeEdits: chkAgentTopAutoApply.checked });
+    renderAgentUi();
+  });
+  btnAgentTopToggle.addEventListener('click', async () => {
+    const nextEnabled = !(agentState && agentState.directAgentEnabled !== false);
+    agentState = await window.aiHub.agentUpdateConfig({ directAgentEnabled: nextEnabled });
+    renderAgentUi();
+    showToast(nextEnabled ? 'Local Agent active in direct chat' : 'Local Agent paused', 'info');
+  });
+  btnAgentTopStop.addEventListener('click', async () => {
+    agentState = await window.aiHub.agentStopRun();
+    agentStreamingText = '';
+    renderAgentUi();
+  });
+  btnAgentTopUndo.addEventListener('click', async () => {
+    const txId = btnAgentTopUndo.dataset.txId;
+    if (!txId) return;
+    const res = await window.aiHub.agentUndoTransaction(txId);
+    if (res && res.state) agentState = res.state;
+    renderAgentUi();
+    showToast(res && res.ok ? 'Changes undone' : ((res && res.error) || 'Could not undo'), res && res.ok ? 'success' : 'warning');
+  });
+  $('btn-agent-top-plan-approve').addEventListener('click', async () => {
+    if (agentState && agentState.pendingPlan) {
+      await window.aiHub.agentRespondPlan(agentState.pendingPlan.planId, true);
+    }
+  });
+  $('btn-agent-top-plan-reject').addEventListener('click', async () => {
+    if (agentState && agentState.pendingPlan) {
+      await window.aiHub.agentRespondPlan(agentState.pendingPlan.planId, false);
+    }
+  });
+  $('btn-agent-top-cmd-approve').addEventListener('click', async () => {
+    if (agentState && agentState.pendingCommand) {
+      await window.aiHub.agentRespondCommand(agentState.pendingCommand.cmdId, true);
+    }
+  });
+  $('btn-agent-top-cmd-reject').addEventListener('click', async () => {
+    if (agentState && agentState.pendingCommand) {
+      await window.aiHub.agentRespondCommand(agentState.pendingCommand.cmdId, false);
+    }
+  });
+  $('btn-agent-top-draft-apply').addEventListener('click', async () => {
+    const res = await window.aiHub.agentApplyDirectDraft();
+    if (res && res.state) {
+      agentState = res.state;
+      renderAgentUi();
+    }
+  });
+  $('btn-agent-top-draft-dismiss').addEventListener('click', async () => {
+    agentState = await window.aiHub.agentDismissDirectDraft();
+    renderAgentUi();
+  });
+  $('btn-agent-top-result-dismiss').addEventListener('click', async () => {
+    agentState = await window.aiHub.agentDismissActivityCards();
+    renderAgentUi();
+  });
+  agentPromptInputEl.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendAgentPrompt();
+    }
+  });
+
+  async function handleAgentActionClick(e) {
+    const actionEl = e.target.closest('[data-agent-action]');
+    if (actionEl) {
+      const act = actionEl.dataset.agentAction;
+      if (act === 'pick-dir') await pickAgentDirectory();
+      else if (act === 'open-explorer') await window.aiHub.agentOpenInExplorer();
+      else if (act === 'refresh') {
+        agentState = await window.aiHub.agentRefreshWorkspace();
+        renderAgentUi();
+      } else if (act === 'open-api-modal') openAgentApiModal();
+      else if (act === 'toggle-direct') {
+        const nextEnabled = !(agentState && agentState.directAgentEnabled !== false);
+        agentState = await window.aiHub.agentUpdateConfig({ directAgentEnabled: nextEnabled });
+        renderAgentUi();
+        showToast(nextEnabled ? 'Local Agent active in direct chat' : 'Local Agent paused', 'info');
+      }
+      return;
+    }
+
+    const layoutEl = e.target.closest('[data-agent-layout]');
+    if (layoutEl) {
+      const nextLayout = layoutEl.dataset.agentLayout;
+      if (nextLayout === 'split') agentSplitWebView = true;
+      agentState = await window.aiHub.agentUpdateConfig({ layoutMode: nextLayout });
+      renderAgentUi();
+      requestAnimationFrame(syncStageBounds);
+      return;
+    }
+
+    const transportEl = e.target.closest('[data-agent-transport]');
+    if (transportEl) {
+      const nextTransport = transportEl.dataset.agentTransport;
+      agentState = await window.aiHub.agentUpdateConfig({ transport: nextTransport });
+      agentSplitWebView = nextTransport === 'webview';
+      renderAgentUi();
+      requestAnimationFrame(syncStageBounds);
+      return;
+    }
+
+    const undoEl = e.target.closest('[data-agent-undo-tx]');
+    if (undoEl) {
+      e.stopPropagation();
+      const res = await window.aiHub.agentUndoTransaction(undoEl.dataset.agentUndoTx);
+      if (res && res.state) agentState = res.state;
+      renderAgentUi();
+      showToast(res && res.ok ? 'Changes undone' : ((res && res.error) || 'Could not undo'), res && res.ok ? 'success' : 'warning');
+      return;
+    }
+
+    const rmDirEl = e.target.closest('[data-agent-remove-dir]');
+    if (rmDirEl) {
+      e.stopPropagation();
+      agentState = await window.aiHub.agentRemoveRecentDir(rmDirEl.dataset.agentRemoveDir);
+      renderAgentUi();
+      return;
+    }
+
+    const selDirEl = e.target.closest('[data-agent-select-dir]');
+    if (selDirEl) {
+      const res = await window.aiHub.agentSelectDirectory(selDirEl.dataset.agentSelectDir);
+      if (res && res.ok && res.state) {
+        agentState = res.state;
+        agentStreamingText = '';
+        renderAgentUi();
+        showToast(`Switched project folder to ${res.state.workspaceName}`, 'success');
+      } else if (res && res.error) {
+        showToast(res.error, 'warning');
+      }
+      return;
+    }
+
+    const starterEl = e.target.closest('[data-agent-starter]');
+    if (starterEl) {
+      await sendAgentPrompt(starterEl.dataset.agentStarter);
+    }
+  }
+
+  sidebarPaneAgent.addEventListener('click', handleAgentActionClick);
+  agentWorkspaceEl.addEventListener('click', handleAgentActionClick);
 
   activeContextCardEl.addEventListener('click', async (e) => {
     const btn = e.target.closest('[data-ctx-card-action]');
@@ -1329,6 +2183,110 @@
     });
   }
 
+  /* ---------- Horizontal Resizable Sidebar & Split Panels ---------- */
+  const DEFAULT_SIDEBAR_WIDTH = 312;
+  const MIN_SIDEBAR_WIDTH = 210;
+  const MAX_SIDEBAR_WIDTH = 520;
+  const DEFAULT_SPLIT_PCT = 48;
+  const MIN_SPLIT_PCT = 25;
+  const MAX_SPLIT_PCT = 75;
+
+  let resizeBoundsRaf = 0;
+  function scheduleBoundsSync() {
+    if (resizeBoundsRaf) return;
+    resizeBoundsRaf = requestAnimationFrame(() => {
+      resizeBoundsRaf = 0;
+      syncStageBounds();
+    });
+  }
+
+  function applySidebarWidth(px, persist = false) {
+    const clamped = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.round(px)));
+    document.documentElement.style.setProperty('--sidebar-width', `${clamped}px`);
+    if (persist) {
+      try { localStorage.setItem('aihub.sidebarWidth', String(clamped)); } catch (_) {}
+    }
+    scheduleBoundsSync();
+  }
+
+  function applyWebViewSplitPct(pct, persist = false) {
+    const clamped = Math.max(MIN_SPLIT_PCT, Math.min(MAX_SPLIT_PCT, Math.round(pct * 10) / 10));
+    stageSplitEl.style.setProperty('--webview-split-pct', `${clamped}%`);
+    if (persist) {
+      try { localStorage.setItem('aihub.webviewSplitPct', String(clamped)); } catch (_) {}
+    }
+    scheduleBoundsSync();
+  }
+
+  try {
+    const savedSidebar = Number(localStorage.getItem('aihub.sidebarWidth'));
+    if (Number.isFinite(savedSidebar) && savedSidebar >= MIN_SIDEBAR_WIDTH && savedSidebar <= MAX_SIDEBAR_WIDTH) {
+      applySidebarWidth(savedSidebar, false);
+    }
+    const savedSplit = Number(localStorage.getItem('aihub.webviewSplitPct'));
+    if (Number.isFinite(savedSplit) && savedSplit >= MIN_SPLIT_PCT && savedSplit <= MAX_SPLIT_PCT) {
+      applyWebViewSplitPct(savedSplit, false);
+    }
+  } catch (_) {}
+
+  function attachHorizontalResizer(handleEl, { onMove, onReset }) {
+    let dragging = false;
+    let activePointerId = null;
+
+    const finishDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      handleEl.classList.remove('active');
+      sidebarEl.classList.remove('resizing');
+      document.body.classList.remove('is-resizing');
+      if (activePointerId !== null) {
+        try { handleEl.releasePointerCapture(activePointerId); } catch (_) {}
+        activePointerId = null;
+      }
+      requestAnimationFrame(syncStageBounds);
+    };
+
+    handleEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      dragging = true;
+      activePointerId = e.pointerId;
+      handleEl.classList.add('active');
+      sidebarEl.classList.add('resizing');
+      document.body.classList.add('is-resizing');
+      try { handleEl.setPointerCapture(e.pointerId); } catch (_) {}
+    });
+
+    handleEl.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      onMove(e.clientX);
+    });
+
+    handleEl.addEventListener('pointerup', finishDrag);
+    handleEl.addEventListener('pointercancel', finishDrag);
+    handleEl.addEventListener('lostpointercapture', finishDrag);
+    window.addEventListener('blur', finishDrag);
+
+    handleEl.addEventListener('dblclick', () => {
+      onReset();
+    });
+  }
+
+  attachHorizontalResizer(sidebarResizerEl, {
+    onMove: (clientX) => applySidebarWidth(clientX, true),
+    onReset: () => applySidebarWidth(DEFAULT_SIDEBAR_WIDTH, true)
+  });
+
+  attachHorizontalResizer(agentSplitResizerEl, {
+    onMove: (clientX) => {
+      const rect = stageSplitEl.getBoundingClientRect();
+      if (rect.width <= 0) return;
+      const pct = ((clientX - rect.left) / rect.width) * 100;
+      applyWebViewSplitPct(pct, true);
+    },
+    onReset: () => applyWebViewSplitPct(DEFAULT_SPLIT_PCT, true)
+  });
+
   // Keep the page view lined up with the window on every resize or banner change
   new ResizeObserver(syncStageBounds).observe(stageEl);
   window.addEventListener('resize', syncStageBounds);
@@ -1342,6 +2300,35 @@
     renderTopBar();
   }, 5000);
 
+  let lastAgentMsgCount = 0;
+  if (window.aiHub.onAgentState) {
+    window.aiHub.onAgentState((nextAgentState) => {
+      const nextCount = (nextAgentState && nextAgentState.messages) ? nextAgentState.messages.length : 0;
+      const prevAct = agentState && agentState.activity;
+      const nextAct = nextAgentState && nextAgentState.activity;
+      agentState = nextAgentState;
+      if (
+        !nextAgentState ||
+        !nextAgentState.busy ||
+        nextCount !== lastAgentMsgCount ||
+        (nextAct && nextAct !== prevAct && /^(?:Receiving tool plan|Sending to|Generating image|Validating|Waiting for|Applying|Auto-applying|Running:)/.test(nextAct))
+      ) {
+        agentStreamingText = '';
+      }
+      lastAgentMsgCount = nextCount;
+      renderAgentUi();
+    });
+  }
+
+  if (window.aiHub.onAgentDelta) {
+    window.aiHub.onAgentDelta((delta) => {
+      if (typeof delta === 'string' && delta.length > 0) {
+        agentStreamingText += delta;
+        renderAgentUi();
+      }
+    });
+  }
+
   window.aiHub.getSnapshot().then((initialSnap) => {
     snapshot = initialSnap;
     renderAll();
@@ -1350,4 +2337,11 @@
     browserAuthStatus = status || { active: false };
     renderAll();
   });
+  if (window.aiHub.agentGetState) {
+    window.aiHub.agentGetState().then((st) => {
+      agentState = st;
+      agentSplitWebView = Boolean(st && st.transport !== 'api');
+      renderAgentUi();
+    }).catch(() => {});
+  }
 })();

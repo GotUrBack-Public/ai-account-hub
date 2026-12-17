@@ -61,6 +61,10 @@
           <span>Projects</span>
           <span id="tab-projects-count" class="count-chip mono-num">0</span>
         </button>
+        <button id="tab-btn-agent" class="sidebar-mode-tab" role="tab" aria-selected="false" title="Local project workspace agent (Beta)">
+          <span>Agent</span>
+          <span class="count-chip beta-chip">Beta</span>
+        </button>
       </div>
 
       <div id="sidebar-pane-accounts" class="sidebar-pane">
@@ -111,7 +115,24 @@
           </button>
         </div>
       </div>
+
+      <div id="sidebar-pane-agent" class="sidebar-pane hidden">
+        <div class="projects-intro">
+          Pick a project folder on your computer. The agent inspects files, previews changes before touching disk, and lets you undo any edit in one click.
+        </div>
+        <div id="agent-folder-card" class="active-context-box"></div>
+        <div id="agent-engine-card" class="active-context-box"></div>
+        <div id="agent-sidebar-list" class="accounts-list"></div>
+        <div class="sidebar-footer">
+          <button id="btn-agent-pick-dir" class="footer-main-btn" type="button">
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+            <span>Select project folder</span>
+          </button>
+        </div>
+      </div>
     </aside>
+
+    <div id="sidebar-resizer" class="panel-resizer" role="separator" aria-orientation="vertical" title="Drag to resize sidebar (double-click to reset)"></div>
 
     <main id="workspace">
       <div class="viewport-frame">
@@ -270,11 +291,195 @@
           </div>
         </div>
 
-        <div id="webview-stage">
-          <div class="stage-placeholder">
-            <div class="spinner"></div>
-            <p id="stage-status-text">Loading...</p>
+        <div id="agent-top-bar" class="agent-top-bar hidden">
+          <div class="agent-top-left">
+            <span id="agent-top-dot" class="provider-dot"></span>
+            <button id="agent-top-folder" class="agent-top-folder-btn" type="button" title="Open project folder in Explorer">project</button>
+            <span id="agent-top-stats" class="agent-top-stats"></span>
+            <span id="agent-top-activity" class="agent-activity-badge">Ready</span>
           </div>
+          <div class="agent-top-right">
+            <label class="inline-toggle agent-mini-toggle" title="Pre-load small/mentioned files on Turn 1, skip redundant confirmation turns after apply, and trim tool outputs to save free quota">
+              <input type="checkbox" id="chk-agent-top-tokensaver" checked />
+              <span>Token-Saver</span>
+            </label>
+            <label class="inline-toggle agent-mini-toggle" title="Auto-apply safe file writes and patches (always backed up for Undo; deletes and commands still ask)">
+              <input type="checkbox" id="chk-agent-top-autoapply" />
+              <span>Auto-apply</span>
+            </label>
+            <button id="btn-agent-top-fresh-chat" class="banner-btn small hidden" type="button" title="Start a fresh chat to drop heavy thread history and save free quota (files stay on disk)">Fresh chat</button>
+            <button id="btn-agent-top-undo" class="banner-btn small hidden" type="button" title="Undo the last file edit">Undo</button>
+            <button id="btn-agent-top-stop" class="banner-btn small danger hidden" type="button">Stop</button>
+            <button id="btn-agent-top-toggle" class="banner-btn small" type="button" title="Pause or resume local Agent tools in direct chat">Agent ON</button>
+            <button id="btn-agent-top-switch-layout" class="banner-btn small" type="button" title="Switch to side-by-side Split Panel layout">Split panel</button>
+          </div>
+        </div>
+
+        <div id="agent-top-dock" class="agent-top-dock hidden">
+          <div id="agent-top-plan" class="agent-dock-card hidden">
+            <div class="agent-plan-head">
+              <div>
+                <div class="agent-plan-title-row">
+                  <strong id="agent-top-plan-summary">Proposed changes</strong>
+                  <span id="agent-top-plan-badge" class="sso-pill">0 steps</span>
+                </div>
+                <p class="agent-plan-sub">Simulated against your project folder. Backups are saved automatically for one-click Undo.</p>
+              </div>
+              <div class="agent-plan-actions">
+                <button id="btn-agent-top-plan-reject" class="banner-btn small" type="button">Reject</button>
+                <button id="btn-agent-top-plan-approve" class="banner-btn primary small" type="button">Apply changes</button>
+              </div>
+            </div>
+            <div id="agent-top-plan-ops" class="agent-plan-ops"></div>
+          </div>
+
+          <div id="agent-top-cmd" class="agent-dock-card hidden">
+            <div class="agent-plan-head">
+              <div>
+                <div class="agent-plan-title-row">
+                  <strong>Run command</strong>
+                  <span class="sso-pill warn">Approval needed</span>
+                </div>
+                <p id="agent-top-cmd-reason" class="agent-plan-sub"></p>
+              </div>
+              <div class="agent-plan-actions">
+                <button id="btn-agent-top-cmd-reject" class="banner-btn small" type="button">Reject</button>
+                <button id="btn-agent-top-cmd-approve" class="banner-btn primary small" type="button">Run</button>
+              </div>
+            </div>
+            <pre id="agent-top-cmd-code" class="agent-diff-block"></pre>
+          </div>
+
+          <div id="agent-top-draft" class="agent-dock-row hidden">
+            <div class="agent-direct-draft-text">
+              <strong id="agent-top-draft-title">Files detected in chat</strong>
+              <span id="agent-top-draft-files" class="mono-num"></span>
+            </div>
+            <div class="agent-plan-actions">
+              <button id="btn-agent-top-draft-apply" class="banner-btn primary small" type="button">Review &amp; Apply</button>
+              <button id="btn-agent-top-draft-dismiss" class="banner-btn small" type="button">Dismiss</button>
+            </div>
+          </div>
+
+          <div id="agent-top-result" class="agent-dock-row hidden">
+            <div id="agent-top-result-body" class="agent-top-result-body"></div>
+            <button id="btn-agent-top-result-dismiss" class="banner-btn small" type="button">Dismiss</button>
+          </div>
+        </div>
+
+        <div id="stage-split" class="stage-split">
+          <div id="webview-stage">
+            <div class="stage-placeholder">
+              <div class="spinner"></div>
+              <p id="stage-status-text">Loading...</p>
+            </div>
+          </div>
+
+          <div id="agent-split-resizer" class="panel-resizer hidden" role="separator" aria-orientation="vertical" title="Drag to resize panels (double-click to reset)"></div>
+
+          <section id="agent-workspace" class="agent-workspace hidden" aria-label="Project Agent Beta">
+            <div class="agent-header">
+              <div class="agent-header-left">
+                <span class="count-chip beta-chip">Beta</span>
+                <strong id="agent-header-folder">No project folder selected</strong>
+                <span id="agent-header-path" class="agent-header-path mono-num"></span>
+              </div>
+              <div class="agent-header-right">
+                <span id="agent-activity-badge" class="agent-activity-badge">Ready</span>
+                <button id="btn-agent-switch-direct" class="chip-btn" type="button" title="Switch to full-width Direct Chat inside Claude, ChatGPT, or Gemini">Direct chat</button>
+                <button id="btn-agent-fresh-chat" class="chip-btn hidden" type="button" title="Start a fresh AI chat to drop heavy history and save quota (files stay on disk)">Fresh chat</button>
+                <button id="btn-agent-toggle-split" class="chip-btn" type="button" title="Show or hide the live AI tab side-by-side">Hide AI tab</button>
+                <button id="btn-agent-outgoing-toggle" class="chip-btn mono-num" type="button" title="Inspect everything sent to the AI provider">Sent: 0 B</button>
+                <button id="btn-agent-reset" class="chip-btn ghost" type="button" title="Clear agent conversation">Clear</button>
+              </div>
+            </div>
+
+            <div class="agent-roster-bar">
+              <div id="agent-roster-pills" class="agent-roster-pills"></div>
+              <div class="agent-roster-toggles">
+                <label class="inline-toggle agent-mini-toggle" title="Pre-load small/mentioned files on Turn 1, skip redundant confirmation turns after apply, and trim tool outputs to save free quota">
+                  <input type="checkbox" id="chk-agent-tokensaver" checked />
+                  <span>Token-Saver</span>
+                </label>
+                <label class="inline-toggle agent-mini-toggle" title="Automatically apply non-destructive file creates and edits (always backed up for Undo; deletes and commands still ask)">
+                  <input type="checkbox" id="chk-agent-autoapply" />
+                  <span>Auto-apply edits</span>
+                </label>
+                <label class="inline-toggle agent-mini-toggle" title="Watch normal chats on the left AI tab and offer 1-click Apply when code files appear">
+                  <input type="checkbox" id="chk-agent-watch-direct" checked />
+                  <span>Bridge direct chat</span>
+                </label>
+              </div>
+            </div>
+
+            <div id="agent-outgoing-drawer" class="agent-outgoing-drawer hidden">
+              <div class="agent-outgoing-head">
+                <strong>Sent to provider</strong>
+                <span class="agent-outgoing-sub">Every read, prompt, and summary sent out during this session.</span>
+              </div>
+              <div id="agent-outgoing-list" class="agent-outgoing-list"></div>
+            </div>
+
+            <div id="agent-chat-feed" class="agent-chat-feed"></div>
+
+            <div id="agent-plan-card" class="agent-plan-card hidden">
+              <div class="agent-plan-head">
+                <div>
+                  <div class="agent-plan-title-row">
+                    <strong id="agent-plan-summary">Proposed changes</strong>
+                    <span id="agent-plan-badge" class="sso-pill">0 steps</span>
+                  </div>
+                  <p class="agent-plan-sub">Simulated against your project folder. Backups are saved automatically so you can undo in one click.</p>
+                </div>
+                <div class="agent-plan-actions">
+                  <button id="btn-agent-plan-reject" class="banner-btn" type="button">Reject</button>
+                  <button id="btn-agent-plan-approve" class="banner-btn primary" type="button">Apply plan</button>
+                </div>
+              </div>
+              <div id="agent-plan-ops" class="agent-plan-ops"></div>
+            </div>
+
+            <div id="agent-cmd-card" class="agent-plan-card hidden">
+              <div class="agent-plan-head">
+                <div>
+                  <div class="agent-plan-title-row">
+                    <strong>Run terminal command</strong>
+                    <span class="sso-pill warn">Approval needed</span>
+                  </div>
+                  <p id="agent-cmd-reason" class="agent-plan-sub"></p>
+                </div>
+                <div class="agent-plan-actions">
+                  <button id="btn-agent-cmd-reject" class="banner-btn" type="button">Reject</button>
+                  <button id="btn-agent-cmd-approve" class="banner-btn primary" type="button">Run command</button>
+                </div>
+              </div>
+              <div class="agent-plan-ops">
+                <pre id="agent-cmd-code" class="agent-diff-block"></pre>
+              </div>
+            </div>
+
+            <div id="agent-direct-draft-bar" class="agent-direct-draft-bar hidden">
+              <div class="agent-direct-draft-text">
+                <strong id="agent-direct-draft-title">Files detected in chat</strong>
+                <span id="agent-direct-draft-files" class="mono-num"></span>
+              </div>
+              <div class="agent-plan-actions">
+                <button id="btn-agent-apply-draft" class="banner-btn primary small" type="button">Review &amp; Apply</button>
+                <button id="btn-agent-dismiss-draft" class="banner-btn small" type="button">Dismiss</button>
+              </div>
+            </div>
+
+            <div class="agent-composer-wrap">
+              <textarea id="agent-prompt-input" rows="2" placeholder="Ask the agent to inspect, search, organize, or edit files in the selected project folder..."></textarea>
+              <div class="agent-composer-actions">
+                <span id="agent-composer-hint" class="agent-composer-hint">Select a project folder on the left to start.</span>
+                <div class="agent-composer-btns">
+                  <button id="btn-agent-stop" class="banner-btn warning hidden" type="button">Stop</button>
+                  <button id="btn-agent-send" class="banner-btn primary" type="button">Send</button>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
       </div>
     </main>
@@ -536,6 +741,52 @@
         <div id="inspector-pane-artifacts" class="inspector-tab-pane"></div>
         <div id="inspector-pane-tools" class="inspector-tab-pane hidden"></div>
         <div id="inspector-pane-assets" class="inspector-tab-pane hidden"></div>
+      </div>
+    </div>
+
+    <!-- Agent API Configuration -->
+    <div id="modal-agent-api" class="modal-card hidden">
+      <div class="modal-header">
+        <div>
+          <h2>Configure Agent API</h2>
+          <p class="modal-subtitle">Connect Groq, local Ollama, OpenAI, OpenRouter, or Gemini API for fast native tool calling. Keys are encrypted with your OS keyring.</p>
+        </div>
+        <button class="icon-btn modal-close" data-close-modal aria-label="Close">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <label class="field-label">Provider preset
+          <select id="agent-api-preset">
+            <option value="groq">Groq (OpenAI-compatible)</option>
+            <option value="ollama">Ollama (Local, no key needed)</option>
+            <option value="openai">OpenAI</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="gemini_api">Gemini API (OpenAI-compatible)</option>
+            <option value="custom">Custom endpoint</option>
+          </select>
+        </label>
+        <label class="field-label">Base URL
+          <input type="text" id="agent-api-baseurl" class="mono-input" placeholder="https://api.groq.com/openai/v1" autocomplete="off" />
+        </label>
+        <label class="field-label">API Key
+          <input type="password" id="agent-api-key" class="mono-input" placeholder="Paste API key (leave blank for Ollama or to keep saved key)" autocomplete="off" />
+        </label>
+        <div class="agent-api-key-row">
+          <span id="agent-api-key-status" class="field-hint"></span>
+          <button id="btn-agent-clear-key" class="link-btn hidden" type="button">Clear saved key</button>
+        </div>
+        <label class="field-label">Model
+          <div class="agent-model-row">
+            <input type="text" id="agent-api-model" class="mono-input" placeholder="llama-3.3-70b-versatile" autocomplete="off" />
+            <button id="btn-agent-fetch-models" class="banner-btn" type="button">Fetch models</button>
+          </div>
+        </label>
+        <select id="agent-api-model-select" class="hidden"></select>
+      </div>
+      <div class="modal-footer">
+        <button class="banner-btn" data-close-modal>Cancel</button>
+        <button id="btn-save-agent-api" class="banner-btn primary" type="button">Save &amp; use API</button>
       </div>
     </div>
   </div>

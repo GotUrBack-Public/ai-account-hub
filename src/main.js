@@ -6,7 +6,9 @@ const {
   WebContentsView,
   ipcMain,
   session,
-  shell
+  shell,
+  dialog,
+  safeStorage
 } = require('electron');
 const fs = require('fs');
 const path = require('path');
@@ -42,6 +44,9 @@ const {
   resolveFocusTarget,
   matchAppShortcut
 } = require('./view-focus');
+const {
+  AgentController
+} = require('./agent/agent-controller');
 
 const IS_TEST_SMOKE = process.argv.includes('--smoke-test');
 const CLI_DATA_DIR_ARG = process.argv.find((a) => a.startsWith('--data-dir='));
@@ -62,9 +67,11 @@ const MAX_WARM_VIEWS = 8;
 
 let store = null;
 let contextEngine = null;
+let agentController = null;
 let mainWindow = null;
 let browserAuth = null;
 let restoreFullscreenAfterAuth = false;
+const pendingAgentSendAcks = new Map();
 
 // Map<"providerId::accountId", { view: WebContentsView, providerId, accountId, lastTouched: number }>
 const viewPool = new Map();
@@ -575,6 +582,27 @@ function sendAccountConfigToView(webContents, account, providerId = null) {
   });
   if (providerId) {
     syncViewContextMeta(webContents, providerId, liveAcct.id);
+    syncDirectAgentConfigToView(webContents, providerId, liveAcct.id);
+  }
+}
+
+function syncDirectAgentConfigToView(webContents, providerId, accountId) {
+  if (!webContents || webContents.isDestroyed() || !agentController || !providerId || !accountId) return;
+  const viewKey = `${providerId}::${accountId}`;
+  webContents.send('ai-view:agent-direct-config', {
+    enabled: agentController.isDirectAgentArmed(),
+    seeded: agentController.isViewSeeded(viewKey),
+    viewKey,
+    workspaceName: agentController.config.workspaceDir ? path.basename(agentController.config.workspaceDir) : null
+  });
+}
+
+function syncAllDirectAgentConfigs() {
+  if (!agentController) return;
+  for (const entry of viewPool.values()) {
+    if (entry.view && !entry.view.webContents.isDestroyed()) {
+      syncDirectAgentConfigToView(entry.view.webContents, entry.providerId, entry.accountId);
+    }
   }
 }
 
@@ -1069,6 +1097,12 @@ function handleDetectedRateLimit({ accountId, providerId, bannerText }) {
       reason: bannerText || 'Rate limit detected'
     });
   }
+  if (agentController) {
+    agentController.handleWebViewRateLimit({
+      viewKey: `${providerId}::${accountId}`,
+      reason: bannerText || 'Rate limit detected'
+    });
+  }
 
   if (store.state.preferences.autoSwitchOnLimitDetected) {
     store.markCooldown(accountId, providerId, {
@@ -1303,6 +1337,7 @@ function registerIpcHandlers() {
       contextEngine.activateEphemeralSession({ resetEphemeral: true });
     }
     if (activeViewKey && viewPool.has(activeViewKey)) {
+      if (agentController) agentController.clearSeededView(activeViewKey);
       const { view, providerId, accountId } = viewPool.get(activeViewKey);
       view.webContents.loadURL(getProviderUrlForAccount(providerId, store.getAccountById(accountId)));
     }
@@ -1607,6 +1642,13 @@ function registerIpcHandlers() {
   });
 
   ipcMain.on('ai-view:assistant-turn', (_e, { accountId, providerId, text, toolCalls, artifacts, status, interruptReason }) => {
+    if (agentController && accountId && providerId && status !== 'interrupted') {
+      agentController.handleDirectChatAssistantTurn({
+        providerName: (PROVIDERS[providerId] && PROVIDERS[providerId].name) || providerId,
+        text: text || '',
+        artifacts: artifacts || []
+      });
+    }
     if (!contextEngine || !accountId || !PROVIDER_IDS.includes(providerId)) return;
     const recorded = contextEngine.recordAssistantTurn({
       providerId,
@@ -1622,6 +1664,52 @@ function registerIpcHandlers() {
     }
   });
 
+  ipcMain.on('ai-view:agent-send-ack', (_e, payload) => {
+    const id = payload && payload.requestId;
+    if (!id || !pendingAgentSendAcks.has(id)) return;
+    const resolve = pendingAgentSendAcks.get(id);
+    pendingAgentSendAcks.delete(id);
+    resolve(payload);
+  });
+
+  ipcMain.on('ai-view:agent-turn-progress', (_e, payload) => {
+    if (agentController && payload && payload.requestId) {
+      agentController.handleWebViewAgentProgress(payload);
+    }
+  });
+
+  ipcMain.on('ai-view:agent-turn-done', (_e, payload) => {
+    if (!agentController || !payload) return;
+    if (payload.isDirectAgent) {
+      const viewKey = payload.providerId && payload.accountId ? `${payload.providerId}::${payload.accountId}` : activeViewKey;
+      agentController.handleDirectAgentResponse({
+        ...payload,
+        viewKey,
+        providerName: (PROVIDERS[payload.providerId] && PROVIDERS[payload.providerId].name) || payload.providerId || 'AI'
+      });
+      return;
+    }
+    if (payload.requestId) {
+      agentController.handleWebViewAgentDone(payload);
+    }
+  });
+
+  ipcMain.handle('ai-view:prepare-direct-agent-prompt', (_e, { accountId, providerId, userPrompt }) => {
+    if (!agentController || !accountId || !providerId) return { armed: false, needsWrap: false };
+    return agentController.prepareDirectPrompt({
+      viewKey: `${providerId}::${accountId}`,
+      userPrompt
+    });
+  });
+
+  ipcMain.on('ai-view:direct-user-sent', (_e, { accountId, providerId, userPrompt }) => {
+    if (!agentController || !accountId || !providerId) return;
+    agentController.markDirectUserSent({
+      viewKey: `${providerId}::${accountId}`,
+      userPrompt
+    });
+  });
+
   ipcMain.on('ai-view:asset-captured', (_e, payload) => {
     if (!contextEngine || !payload || !payload.filename) return;
     contextEngine.recordAsset(payload);
@@ -1629,7 +1717,10 @@ function registerIpcHandlers() {
   });
 
   // The user clicked "New chat" inside the AI page: start a clean memory, no questions asked
-  ipcMain.on('ai-view:new-chat-requested', () => {
+  ipcMain.on('ai-view:new-chat-requested', (_e, payload) => {
+    if (agentController && payload && payload.providerId && payload.accountId) {
+      agentController.clearSeededView(`${payload.providerId}::${payload.accountId}`);
+    }
     if (contextEngine && contextEngine.state.activeMode !== 'project') {
       contextEngine.activateEphemeralSession({ resetEphemeral: true });
       broadcastSnapshot();
@@ -1925,6 +2016,107 @@ function registerIpcHandlers() {
     stopSsoBatchRunner('Stopped SSO auto-connect queue');
     return { active: false };
   });
+
+  /* ---------- Agent (Beta) Workspace IPC ---------- */
+
+  ipcMain.handle('agent:get-state', () => {
+    return agentController ? agentController.getState() : null;
+  });
+
+  ipcMain.handle('agent:pick-directory', async () => {
+    if (!mainWindow || mainWindow.isDestroyed() || !agentController) return { canceled: true };
+    const prevOverlay = layoutMetrics.overlayOpen;
+    layoutMetrics.overlayOpen = true;
+    applyActiveViewBounds();
+    try {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Select project folder',
+        defaultPath: agentController.config.workspaceDir || undefined,
+        properties: ['openDirectory']
+      });
+      if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+        return { canceled: true, state: agentController.getState() };
+      }
+      const picked = agentController.selectDirectory(result.filePaths[0]);
+      return { canceled: false, ...picked };
+    } finally {
+      layoutMetrics.overlayOpen = prevOverlay;
+      applyActiveViewBounds();
+    }
+  });
+
+  ipcMain.handle('agent:select-directory', (_e, dirPath) => {
+    return agentController ? agentController.selectDirectory(dirPath) : { ok: false };
+  });
+
+  ipcMain.handle('agent:remove-recent-dir', (_e, dirPath) => {
+    return agentController ? agentController.removeRecentDirectory(dirPath) : null;
+  });
+
+  ipcMain.handle('agent:refresh-workspace', () => {
+    return agentController ? agentController.refreshWorkspace() : null;
+  });
+
+  ipcMain.handle('agent:open-in-explorer', async (_e, targetPath) => {
+    if (!agentController) return false;
+    const dir = targetPath || agentController.config.workspaceDir;
+    if (!dir || !fs.existsSync(dir)) return false;
+    await shell.openPath(dir);
+    return true;
+  });
+
+  ipcMain.handle('agent:update-config', (_e, patch) => {
+    return agentController ? agentController.updateConfig(patch) : null;
+  });
+
+  ipcMain.handle('agent:list-models', async (_e, override) => {
+    if (!agentController) return { ok: false, error: 'Agent not initialized.' };
+    try {
+      return await agentController.listApiModels(override);
+    } catch (err) {
+      return { ok: false, error: err.message || 'Could not fetch models.' };
+    }
+  });
+
+  ipcMain.handle('agent:send', (_e, text) => {
+    return agentController ? agentController.sendPrompt(text) : { ok: false, error: 'Agent not initialized.' };
+  });
+
+  ipcMain.handle('agent:respond-plan', (_e, { planId, approved }) => {
+    return agentController ? agentController.respondToPlan(planId, approved) : { ok: false };
+  });
+
+  ipcMain.handle('agent:respond-command', (_e, { cmdId, approved }) => {
+    return agentController ? agentController.respondToCommand(cmdId, approved) : { ok: false };
+  });
+
+  ipcMain.handle('agent:apply-direct-draft', () => {
+    return agentController ? agentController.openDirectDraftForApproval() : { ok: false };
+  });
+
+  ipcMain.handle('agent:dismiss-direct-draft', () => {
+    return agentController ? agentController.dismissDirectDraft() : null;
+  });
+
+  ipcMain.handle('agent:dismiss-activity-cards', () => {
+    return agentController ? agentController.dismissActivityCards() : null;
+  });
+
+  ipcMain.handle('agent:fresh-chat', () => {
+    return agentController ? agentController.startFreshChat() : { ok: false };
+  });
+
+  ipcMain.handle('agent:stop', () => {
+    return agentController ? agentController.stopRun() : null;
+  });
+
+  ipcMain.handle('agent:reset', () => {
+    return agentController ? agentController.resetChat() : null;
+  });
+
+  ipcMain.handle('agent:undo', (_e, txId) => {
+    return agentController ? agentController.undoTransaction(txId) : { ok: false };
+  });
 }
 
 function createMainWindow() {
@@ -2002,10 +2194,262 @@ function createMainWindow() {
   });
 }
 
+function pickReadyAccountForProvider(providerId) {
+  if (!store || !PROVIDER_IDS.includes(providerId)) return null;
+  const now = Date.now();
+  const active = store.getActiveAccount(providerId);
+  if (active && isSignedIn(active, providerId)) {
+    const st = store.computeProviderStatus(active, providerId, now);
+    if (st.status !== 'cooldown') return active;
+  }
+  const found = store.findNextAvailableAccount(providerId, { currentAccountId: active ? active.id : null, now });
+  if (found && found.account && isSignedIn(found.account, providerId)) {
+    const st = store.computeProviderStatus(found.account, providerId, now);
+    if (st.status !== 'cooldown') return found.account;
+  }
+  return null;
+}
+
+function initAgentController() {
+  agentController = new AgentController({
+    dataDir: DATA_DIR,
+    safeStorage,
+    trashItem: (p) => shell.trashItem(p),
+    getRoster: () => {
+      if (!store) return {};
+      const snap = store.getSnapshot();
+      const out = {};
+      for (const pid of PROVIDER_IDS) {
+        const s = snap.providerSummaries[pid];
+        if (!s) continue;
+        out[pid] = {
+          id: pid,
+          name: s.name,
+          readyCount: s.readyCount || 0,
+          restingCount: s.restingCount || 0,
+          signedInCount: s.signedInCount || 0
+        };
+      }
+      return out;
+    },
+    getActiveWebViewLabel: () => {
+      if (!store) return 'Active Web AI';
+      const pid = store.getActiveProvider();
+      const acct = store.getActiveAccount(pid);
+      const provName = PROVIDERS[pid] ? PROVIDERS[pid].name : 'AI';
+      return acct ? `${provName} (${acct.label})` : provName;
+    },
+    selectProviderAccountForAgent: ({ providerId = null, accountId = null, ensureReady = false, startNewChat = false, getCurrentOnly = false } = {}) => {
+      if (!store) return null;
+      const curPid = store.getActiveProvider();
+      const curAcct = store.getActiveAccount(curPid);
+      if (getCurrentOnly) {
+        return { providerId: curPid, accountId: curAcct ? curAcct.id : null };
+      }
+
+      const targetPid = providerId && PROVIDER_IDS.includes(providerId) ? providerId : curPid;
+      let targetAcct = accountId ? store.getAccountById(accountId) : null;
+      if (!targetAcct && ensureReady) {
+        targetAcct = pickReadyAccountForProvider(targetPid);
+      }
+      if (!targetAcct) targetAcct = store.getActiveAccount(targetPid);
+      if (!targetAcct) return { switched: false };
+
+      const changed = targetPid !== curPid || !curAcct || targetAcct.id !== curAcct.id;
+      store.setActiveProvider(targetPid);
+      store.setActiveAccount(targetAcct.id, targetPid);
+      const initialUrl = startNewChat ? getProviderUrlForAccount(targetPid, targetAcct) : null;
+      showActiveProviderAccount({ initialUrl });
+      broadcastSnapshot();
+      return {
+        switched: changed || startNewChat,
+        providerId: targetPid,
+        accountId: targetAcct.id,
+        accountLabel: targetAcct.label
+      };
+    },
+    sendTurnToWebView: async ({ requestId, providerId = null, startNewChat = false, expectImage = false, buildPrompt }) => {
+      const pid = providerId && PROVIDER_IDS.includes(providerId) ? providerId : store.getActiveProvider();
+      const acct = pickReadyAccountForProvider(pid) || store.getActiveAccount(pid);
+      if (!acct) return { ok: false, error: 'No account available.' };
+      if (!isSignedIn(acct, pid)) {
+        return { ok: false, error: `${acct.label} is not signed in to ${PROVIDERS[pid].name}. Sign in first, or switch to API mode.` };
+      }
+
+      const curPid = store.getActiveProvider();
+      const curAcct = store.getActiveAccount(curPid);
+      const needsSwitch = pid !== curPid || !curAcct || curAcct.id !== acct.id;
+
+      if (needsSwitch || startNewChat) {
+        store.setActiveProvider(pid);
+        store.setActiveAccount(acct.id, pid);
+        showActiveProviderAccount({
+          initialUrl: startNewChat ? getProviderUrlForAccount(pid, acct) : null
+        });
+        broadcastSnapshot();
+      }
+
+      const entry = getOrCreateView(pid, acct);
+      const viewKey = `${pid}::${acct.id}`;
+
+      // Wait briefly if view just started loading or navigating to /new
+      if (startNewChat || entry.view.webContents.isLoading()) {
+        await new Promise((resolve) => {
+          let done = false;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            clearTimeout(t);
+            resolve();
+          };
+          const t = setTimeout(finish, 5000);
+          entry.view.webContents.once('did-stop-loading', () => setTimeout(finish, 600));
+        });
+      }
+
+      const prompt = buildPrompt(viewKey);
+
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          pendingAgentSendAcks.delete(requestId);
+          resolve({ ok: false, error: `${PROVIDERS[pid].name} did not respond to prompt injection. Check the AI tab on the left.` });
+        }, 9000);
+        pendingAgentSendAcks.set(requestId, (ack) => {
+          clearTimeout(timer);
+          resolve({
+            ok: Boolean(ack.ok),
+            error: ack.error || null,
+            viewKey,
+            partition: acct.partition,
+            providerId: pid,
+            providerName: PROVIDERS[pid].name,
+            accountLabel: acct.label
+          });
+        });
+        entry.view.webContents.send('ai-view:agent-send', {
+          requestId,
+          prompt,
+          expectImage,
+          badgeLabel: expectImage ? `AI Hub Agent: generating image in ${PROVIDERS[pid].name}` : `AI Hub Agent: step in ${PROVIDERS[pid].name}`
+        });
+      });
+    },
+    onDirectConfigChanged: () => {
+      syncAllDirectAgentConfigs();
+    },
+    startFreshActiveChat: async () => {
+      if (contextEngine && contextEngine.state.activeMode !== 'project') {
+        contextEngine.activateEphemeralSession({ resetEphemeral: true });
+      }
+      if (activeViewKey && viewPool.has(activeViewKey)) {
+        const { view, providerId, accountId } = viewPool.get(activeViewKey);
+        const acct = store.getAccountById(accountId);
+        if (view && !view.webContents.isDestroyed() && acct) {
+          view.webContents.loadURL(getProviderUrlForAccount(providerId, acct));
+        }
+      }
+      broadcastSnapshot();
+    },
+    injectDirectFollowUp: async ({ viewKey = null, providerId = null, accountId = null, prompt, badgeLabel = 'AI Hub Agent: continuing' }) => {
+      let targetEntry = viewKey && viewPool.has(viewKey) ? viewPool.get(viewKey) : null;
+      if (!targetEntry && providerId && accountId) {
+        const key = `${providerId}::${accountId}`;
+        if (viewPool.has(key)) targetEntry = viewPool.get(key);
+      }
+      if (!targetEntry && activeViewKey && viewPool.has(activeViewKey)) {
+        targetEntry = viewPool.get(activeViewKey);
+      }
+      if (!targetEntry || !targetEntry.view || targetEntry.view.webContents.isDestroyed()) {
+        return { ok: false, error: 'Active AI chat tab is unavailable.' };
+      }
+      const targetPid = targetEntry.providerId;
+      const targetKey = `${targetEntry.providerId}::${targetEntry.accountId}`;
+      const requestId = `agdir_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          pendingAgentSendAcks.delete(requestId);
+          resolve({ ok: false, error: 'Timed out returning tool result to AI chat.' });
+        }, 9000);
+        pendingAgentSendAcks.set(requestId, (ack) => {
+          clearTimeout(timer);
+          resolve({
+            ok: Boolean(ack.ok),
+            error: ack.error || null,
+            viewKey: targetKey,
+            providerId: targetPid,
+            providerName: (PROVIDERS[targetPid] && PROVIDERS[targetPid].name) || targetPid
+          });
+        });
+        targetEntry.view.webContents.send('ai-view:agent-send', {
+          requestId,
+          prompt,
+          isDirectAgent: true,
+          expectImage: false,
+          badgeLabel
+        });
+      });
+    },
+    cancelWebViewWatchers: () => {
+      for (const entry of viewPool.values()) {
+        if (entry.view && !entry.view.webContents.isDestroyed()) {
+          entry.view.webContents.send('ai-view:agent-cancel');
+        }
+      }
+    },
+    downloadImageFromPartition: async (partition, url) => {
+      if (!partition || !url || !/^https?:\/\//i.test(url)) return null;
+      try {
+        const sess = session.fromPartition(partition);
+        const res = await sess.fetch(url);
+        if (!res.ok) return null;
+        const mimeType = String(res.headers.get('content-type') || 'image/png').split(';')[0].trim();
+        const arrBuf = await res.arrayBuffer();
+        return { buffer: Buffer.from(arrBuf), mimeType };
+      } catch (_) {
+        return null;
+      }
+    },
+    rotateActiveWebViewOnLimit: async (reason) => {
+      const curPid = store.getActiveProvider();
+      const res = performSmartSwitch({ markCurrentLimitHit: true, reason });
+      const sameProviderSwitched = Boolean(
+        res && res.account && res.tier !== 'already_on_only_available' && res.tier !== 'all_cooldown' && res.tier !== 'not_signed_in'
+      );
+      if (sameProviderSwitched) {
+        await new Promise((r) => setTimeout(r, 900));
+        return { switched: true, providerId: curPid };
+      }
+      // All accounts on this provider are resting: try failing over to another ready provider!
+      for (const fallbackPid of ['claude', 'gpt', 'gemini']) {
+        if (fallbackPid === curPid) continue;
+        const readyAcct = pickReadyAccountForProvider(fallbackPid);
+        if (readyAcct) {
+          store.setActiveProvider(fallbackPid);
+          store.setActiveAccount(readyAcct.id, fallbackPid);
+          showActiveProviderAccount();
+          broadcastSnapshot();
+          sendToast(`All ${PROVIDERS[curPid].name} accounts are resting — continuing Agent on ${PROVIDERS[fallbackPid].name} (${readyAcct.label})`, 'info');
+          await new Promise((r) => setTimeout(r, 900));
+          return { switched: true, providerId: fallbackPid };
+        }
+      }
+      return { switched: false };
+    },
+    onStateChange: (state) => {
+      broadcast('agent:state', state);
+    },
+    onAssistantDelta: (delta) => {
+      broadcast('agent:delta', delta);
+    }
+  });
+}
+
 app.whenReady().then(() => {
   contextEngine = new ContextEngine(path.join(DATA_DIR, 'context'));
   store = new AccountStore(path.join(DATA_DIR, 'state.json'), contextEngine);
   initBrowserAuthManager();
+  initAgentController();
   registerIpcHandlers();
   createMainWindow();
 
@@ -2022,6 +2466,9 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
+  if (agentController && agentController.busy) {
+    agentController.stopRun();
+  }
   if (browserAuth && browserAuth.isRunning()) {
     browserAuth.finishActiveSignIn({ closeBrowser: true });
   }

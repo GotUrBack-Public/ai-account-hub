@@ -48,6 +48,25 @@ contextBridge.exposeInMainWorld('aiHub', {
   dismissInterruptedTurn: () => ipcRenderer.invoke('hub:dismiss-interrupted-turn'),
   exportProjectBundle: (contextId) => ipcRenderer.invoke('hub:export-project-bundle', contextId),
 
+  agentGetState: () => ipcRenderer.invoke('agent:get-state'),
+  agentPickDirectory: () => ipcRenderer.invoke('agent:pick-directory'),
+  agentSelectDirectory: (dirPath) => ipcRenderer.invoke('agent:select-directory', dirPath),
+  agentRemoveRecentDir: (dirPath) => ipcRenderer.invoke('agent:remove-recent-dir', dirPath),
+  agentRefreshWorkspace: () => ipcRenderer.invoke('agent:refresh-workspace'),
+  agentOpenInExplorer: (targetPath) => ipcRenderer.invoke('agent:open-in-explorer', targetPath),
+  agentUpdateConfig: (patch) => ipcRenderer.invoke('agent:update-config', patch),
+  agentListModels: (override) => ipcRenderer.invoke('agent:list-models', override),
+  agentSendPrompt: (text) => ipcRenderer.invoke('agent:send', text),
+  agentRespondPlan: (planId, approved) => ipcRenderer.invoke('agent:respond-plan', { planId, approved }),
+  agentRespondCommand: (cmdId, approved) => ipcRenderer.invoke('agent:respond-command', { cmdId, approved }),
+  agentApplyDirectDraft: () => ipcRenderer.invoke('agent:apply-direct-draft'),
+  agentDismissDirectDraft: () => ipcRenderer.invoke('agent:dismiss-direct-draft'),
+  agentDismissActivityCards: () => ipcRenderer.invoke('agent:dismiss-activity-cards'),
+  agentFreshChat: () => ipcRenderer.invoke('agent:fresh-chat'),
+  agentStopRun: () => ipcRenderer.invoke('agent:stop'),
+  agentResetChat: () => ipcRenderer.invoke('agent:reset'),
+  agentUndoTransaction: (txId) => ipcRenderer.invoke('agent:undo', txId),
+
   onSnapshot: (callback) => {
     const listener = (_event, snapshot) => callback(snapshot);
     ipcRenderer.on('hub:snapshot', listener);
@@ -98,5 +117,15 @@ contextBridge.exposeInMainWorld('aiHub', {
     const listener = (_event, state) => callback(state);
     ipcRenderer.on('hub:sso-batch-state', listener);
     return () => ipcRenderer.removeListener('hub:sso-batch-state', listener);
+  },
+  onAgentState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('agent:state', listener);
+    return () => ipcRenderer.removeListener('agent:state', listener);
+  },
+  onAgentDelta: (callback) => {
+    const listener = (_event, delta) => callback(delta);
+    ipcRenderer.on('agent:delta', listener);
+    return () => ipcRenderer.removeListener('agent:delta', listener);
   }
 });

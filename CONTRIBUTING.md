@@ -63,6 +63,7 @@ flowchart LR
     UI["Renderer UI (index.html / renderer.js)"]
     Store["AccountStore (state.json)"]
     Ctx["ContextEngine (Projects & Deltas)"]
+    Agent["AgentController (src/agent/)"]
     Pool["LRU WebContentsView Pool (Max 8 Views)"]
     Net["webRequest Telemetry & OAuth Hook"]
   end
@@ -79,6 +80,8 @@ flowchart LR
 
   UI <-->|"IPC"| Store
   UI <-->|"IPC"| Ctx
+  UI <-->|"IPC"| Agent
+  Agent <-->|"Direct / Split Tools"| Pool
   Store --> Pool
   Pool --> P1
   Pool --> P2
@@ -113,12 +116,22 @@ ai-account-hub/
 │   ├── firefox-importer.js   # Firefox profiles.ini parser and WAL SQLite cookie sync
 │   ├── preload-shell.js      # Context-isolated IPC bridge for the shell UI
 │   ├── preload-ai.js         # Preload observer inside Claude, ChatGPT, and Gemini views
+│   ├── agent/                # Local Project Agent (Beta)
+│   │   ├── agent-controller.js  # Config, Direct-Chat & Split-Panel orchestration, image/command hooks
+│   │   ├── agent-session.js     # Tool-call loop, history budget compaction, shell execution
+│   │   ├── chat-client.js       # WebView SSE/DOM tool client + OpenAI-compatible BYOK SSE client
+│   │   ├── multi-ai-router.js   # Clause-aware provider preference parser, failover & code recovery
+│   │   ├── plan-engine.js       # Dry-run VirtualFsOverlay simulation, backup journals, one-click Undo
+│   │   ├── token-saver.js       # Turn-1 file pre-packing, done-on-apply short-circuit, output trimming
+│   │   ├── tool-schemas.js      # Local tool definitions & web protocol prompt builder
+│   │   └── workspace-tools.js   # Path-jailed read/search/inspect workspace utilities
 │   └── ui/
-│       ├── index.html        # App layout and modals
-│       ├── styles.css        # UI styles
-│       └── renderer.js       # State rendering and UI handlers
+│       ├── index.html        # App layout, modals, slim Agent dock, and Split panel
+│       ├── styles.css        # UI styles and horizontal panel resizers
+│       └── renderer.js       # State rendering, layout switching, and UI handlers
 └── test/
-    └── store.test.js         # Unit and UI contract tests (node:test)
+    ├── store.test.js         # Account store, ContextEngine, browser auth & UI contract tests
+    └── agent.test.js         # Workspace jail, plan/undo, Multi-AI, Direct-Chat & Token-Saver tests
 ```
 
 Key rules:
@@ -132,8 +145,8 @@ Key rules:
 # Run unit and UI contract tests
 npm test
 
-# Check JavaScript syntax across src/ and src/ui/
-node -e "const fs=require('fs'),cp=require('child_process');for(const dir of['src','src/ui']){for(const f of fs.readdirSync(dir).filter(x=>x.endsWith('.js'))){cp.execFileSync(process.execPath,['--check',dir+'/'+f],{stdio:'inherit'})}}"
+# Check JavaScript syntax across src/, src/agent/, and src/ui/
+node -e "const fs=require('fs'),cp=require('child_process');for(const dir of['src','src/agent','src/ui']){for(const f of fs.readdirSync(dir).filter(x=>x.endsWith('.js'))){cp.execFileSync(process.execPath,['--check',dir+'/'+f],{stdio:'inherit'})}}"
 
 # Build installers (only when changing packaging or icons)
 npm run dist:win
