@@ -28,7 +28,7 @@ Closes # <!-- Remove if this PR does not address an open issue -->
 <!-- Put an 'x' inside the brackets: [x] -->
 
 - [ ] Tested locally (`npm test` and `node --check`) and changes work as expected
-- [ ] `README.md` updated (if a shortcut, install step, or user-facing feature changed)
+- [ ] `README.md` or `docs/` updated (if a shortcut, install step, or user-facing feature changed)
 - [ ] `src/ui/index.html` and `src/ui/renderer.js` element IDs match (if UI changed)
 - [ ] Tests added or updated (if applicable)
 - [ ] No existing features are broken (if they are, describe the impact above)

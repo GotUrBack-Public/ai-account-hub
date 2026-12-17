@@ -7,6 +7,7 @@ This guide covers setup, conventions, testing, and submitting a pull request.
 - [Code of Conduct](#code-of-conduct)
 - [License](#license)
 - [Getting Started](#getting-started)
+- [How It Works](#how-it-works)
 - [Project Structure](#project-structure)
 - [Running Tests](#running-tests)
 - [Making Changes](#making-changes)
@@ -52,7 +53,42 @@ Remove-Item Env:ELECTRON_RUN_AS_NODE -ErrorAction SilentlyContinue
 npm start
 ```
 
-On Linux, you can also run `./ai-hub`.
+On Linux, you can also run `./ai-hub`. For data folders and other options, see [Advanced setup](docs/ADVANCED-SETUP.md).
+
+## How It Works
+
+```mermaid
+flowchart LR
+  subgraph Shell["Electron Main & Shell UI"]
+    UI["Renderer UI (index.html / renderer.js)"]
+    Store["AccountStore (state.json)"]
+    Ctx["ContextEngine (Projects & Deltas)"]
+    Pool["LRU WebContentsView Pool (Max 8 Views)"]
+    Net["webRequest Telemetry & OAuth Hook"]
+  end
+
+  subgraph Partitions["Isolated Partitions"]
+    P1["persist:acct_1"]
+    P2["persist:acct_N"]
+  end
+
+  subgraph BrowserAuth["External Browser Auth & Cookie Sync"]
+    BR["Chrome / Edge / Brave / Vivaldi / Firefox"]
+    DB["Browser SQLite Cookies (-wal / -shm)"]
+  end
+
+  UI <-->|"IPC"| Store
+  UI <-->|"IPC"| Ctx
+  Store --> Pool
+  Pool --> P1
+  Pool --> P2
+  Net -->|"2xx / 429"| Store
+  P1 & P2 -->|"DOM Usage & Reset Parser"| Store
+  P1 & P2 -->|"Artifacts & Tool Calls"| Ctx
+  Net -->|"accounts.google.com"| BR
+  BR --> DB
+  DB -->|"Cookie Sync"| P1 & P2
+```
 
 ## Project Structure
 
@@ -147,7 +183,7 @@ git commit -m "update"
 2. Open a Pull Request against `hubforge-labs/ai-account-hub:main`.
 3. Fill in **Type**, **Changes**, and **Checklist** in the PR template, and add `Closes #<issue-number>` if it resolves an issue.
 4. Confirm CI passes on Ubuntu and Windows.
-5. Update `README.md` if you changed shortcuts, installation steps, or user-facing features.
+5. If you changed something users see, update the docs: `README.md` for the short overview, `docs/HOW-TO-USE.md` for steps and shortcuts, `docs/ADVANCED-SETUP.md` for technical install steps. Keep the first two in simple English.
 
 ## Good First Issues
 

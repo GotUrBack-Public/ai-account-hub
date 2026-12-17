@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Launcher for AI Account Hub. See README.md for usage and CONTRIBUTING.md for development setup.
+# Launcher for AI Account Hub. See docs/ADVANCED-SETUP.md for usage and CONTRIBUTING.md for development setup.
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
