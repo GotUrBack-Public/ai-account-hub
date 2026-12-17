@@ -50,6 +50,10 @@ That's it. You know how to use the app.
 
 **Were you in the middle of something?** You don't have to explain it again to the next account. [See how to continue your work](CONTINUE-YOUR-WORK.md).
 
+**Want the AI to edit files in a folder on your computer?** Open the **Agent Beta** tab on the left, choose a project folder, and chat directly inside Claude, ChatGPT or Gemini with diff previews and one-click Undo. [Read the Agent Mode guide](AGENT-MODE.md).
+
+**Tip:** You can drag the right edge of the left sidebar horizontally to make it wider or narrower (double-click the edge to reset it).
+
 ## What do the colors mean?
 
 | Color | Meaning |

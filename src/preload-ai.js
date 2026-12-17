@@ -36,6 +36,14 @@ let contextSyncMeta = {
   interceptInPageNewChat: false
 };
 
+let directAgentMeta = {
+  enabled: false,
+  seeded: false,
+  viewKey: '',
+  workspaceName: null
+};
+let lastObservedChatHref = '';
+
 let autoFilledOnThisUrl = '';
 let lastReportedEmail = '';
 let lastLimitReportKey = '';
@@ -67,6 +75,12 @@ ipcRenderer.on('ai-view:context-sync', (_event, meta) => {
   }
 });
 
+ipcRenderer.on('ai-view:agent-direct-config', (_event, cfg) => {
+  if (cfg && typeof cfg === 'object') {
+    directAgentMeta = { ...directAgentMeta, ...cfg };
+  }
+});
+
 ipcRenderer.on('ai-view:inject-and-send', async (_event, payload) => {
   if (!payload || !payload.combinedPrompt) return;
   await applyHandoffToComposerAndSubmit({
@@ -74,6 +88,418 @@ ipcRenderer.on('ai-view:inject-and-send', async (_event, payload) => {
     attachments: payload.attachments || [],
     badgeLabel: payload.badgeLabel || 'AI Hub: resuming interrupted task'
   });
+});
+
+let activeAgentWatch = null;
+
+function isProviderStillGenerating() {
+  if (!document || !document.body) return false;
+  const stopSelectors = [
+    'button[data-testid="stop-button"]',
+    'button[data-testid="stop-generating-button"]',
+    'button[aria-label="Stop generating"]',
+    'button[aria-label="Stop response"]',
+    'button[aria-label*="Stop streaming" i]',
+    'button[aria-label*="Stop generating" i]',
+    'button[aria-label="Stop"]',
+    '[data-is-streaming="true"]',
+    '.result-streaming',
+    'mat-icon[data-mat-icon-name="stop"]',
+    '.stop-icon'
+  ];
+  for (const sel of stopSelectors) {
+    const el = document.querySelector(sel);
+    if (el && isElementVisible(el)) return true;
+  }
+  return false;
+}
+
+function hasCompleteAgentToolPayload(text) {
+  const s = String(text || '').trim();
+  if (!s) return false;
+  const fenceRe = /```[a-z0-9_-]*[ \t]*\r?\n([\s\S]*?)```/gi;
+  let m;
+  while ((m = fenceRe.exec(s)) !== null) {
+    const body = String(m[1] || '').trim();
+    if (body.startsWith('{') && body.includes('"tool_calls"')) {
+      try {
+        const obj = JSON.parse(body);
+        if (obj && Array.isArray(obj.tool_calls) && obj.tool_calls.length > 0) return true;
+      } catch (_) {}
+    }
+  }
+  const idx = s.search(/\{\s*"tool_calls"\s*:/);
+  if (idx >= 0) {
+    let depth = 0;
+    let inStr = false;
+    let esc = false;
+    for (let i = idx; i < s.length; i++) {
+      const ch = s[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+      } else if (ch === '"') {
+        inStr = true;
+      } else if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0) {
+          try {
+            const obj = JSON.parse(s.slice(idx, i + 1));
+            if (obj && Array.isArray(obj.tool_calls) && obj.tool_calls.length > 0) return true;
+          } catch (_) {}
+          break;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function looksLikeIncompleteToolStream(text) {
+  const s = String(text || '');
+  if (!s) return false;
+  if (/```agent_tool/i.test(s) || /\{\s*"tool_calls"\s*:/.test(s)) {
+    return !hasCompleteAgentToolPayload(s);
+  }
+  return false;
+}
+
+function pickBestTurnText(sseText, domText) {
+  const a = String(sseText || '').trim();
+  const b = String(domText || '').trim();
+  if (!a) return b;
+  if (!b) return a;
+  const aComplete = hasCompleteAgentToolPayload(a);
+  const bComplete = hasCompleteAgentToolPayload(b);
+  if (aComplete && !bComplete) return a;
+  if (bComplete && !aComplete) return b;
+  return b.length > a.length ? b : a;
+}
+
+function getLatestAssistantContainer() {
+  if (!document || !document.body) return null;
+  const { hostname } = window.location;
+  let selectors = [];
+  if (hostname.endsWith('claude.ai')) {
+    selectors = ['.font-claude-message', '[data-testid*="assistant-message"]', '[data-is-streaming]'];
+  } else if (hostname.endsWith('chatgpt.com')) {
+    selectors = ['[data-message-author-role="assistant"]', 'article[data-testid*="conversation-turn"]'];
+  } else if (hostname.endsWith('gemini.google.com')) {
+    selectors = ['model-response', 'response-container', 'message-content'];
+  }
+  for (const sel of selectors) {
+    const nodes = document.querySelectorAll(sel);
+    if (nodes.length > 0) return nodes[nodes.length - 1];
+  }
+  return null;
+}
+
+function collectVisibleGeneratedImageUrls() {
+  const urls = new Set();
+  if (!document || !document.body) return urls;
+  for (const img of document.querySelectorAll('img')) {
+    const src = img.currentSrc || img.src || '';
+    if (!src) continue;
+    const w = img.naturalWidth || img.width || 0;
+    const h = img.naturalHeight || img.height || 0;
+    if (w >= 160 && h >= 160) urls.add(src);
+  }
+  return urls;
+}
+
+async function captureImageAsDataUrl(img) {
+  const src = img.currentSrc || img.src || '';
+  if (!src) return null;
+  if (src.startsWith('data:image/')) return src;
+
+  try {
+    const res = await window.fetch(src, { credentials: 'include' });
+    if (res.ok) {
+      const blob = await res.blob();
+      if (blob && blob.size > 0 && blob.size <= 15 * 1024 * 1024) {
+        const dataUrl = await new Promise((resolve) => {
+          const fr = new FileReader();
+          fr.onload = () => resolve(String(fr.result || ''));
+          fr.onerror = () => resolve(null);
+          fr.readAsDataURL(blob);
+        });
+        if (dataUrl && dataUrl.startsWith('data:image/')) return dataUrl;
+      }
+    }
+  } catch (_) {}
+
+  try {
+    if (img.complete && img.naturalWidth > 0 && img.naturalHeight > 0) {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, 0, 0);
+      return canvas.toDataURL('image/png');
+    }
+  } catch (_) {}
+
+  return null;
+}
+
+async function extractNewAssistantImages(beforeUrls) {
+  if (!document || !document.body) return [];
+  const container = getLatestAssistantContainer() || document.body;
+  const imgs = [...container.querySelectorAll('img'), ...document.querySelectorAll('img')];
+  const seen = new Set();
+  const out = [];
+
+  for (const img of imgs) {
+    const src = img.currentSrc || img.src || '';
+    if (!src || seen.has(src)) continue;
+    if (beforeUrls && beforeUrls.has(src)) continue;
+    const alt = String(img.alt || '').toLowerCase();
+    if (/avatar|profile\s*pic|user\s*icon|logo/i.test(alt)) continue;
+    const w = img.naturalWidth || 0;
+    const h = img.naturalHeight || 0;
+    if (!img.complete || w < 192 || h < 192) continue;
+
+    seen.add(src);
+    const dataUrl = await captureImageAsDataUrl(img);
+    out.push({
+      src,
+      dataUrl,
+      width: w,
+      height: h,
+      alt: img.alt || ''
+    });
+    if (out.length >= 4) break;
+  }
+  return out;
+}
+
+async function waitForComposerElement(timeoutMs = 6000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const el = findComposerElement();
+    if (el) return el;
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return findComposerElement();
+}
+
+function startActiveAgentTurnWatcher({ requestId, expectImage = false, isDirectAgent = false, beforeAssistantText = '', beforeImageUrls = new Set() }) {
+  if (activeAgentWatch && activeAgentWatch.stop) {
+    activeAgentWatch.stop();
+  }
+
+  let finished = false;
+  let sseText = '';
+  let sseInFlight = false;
+  let sseCompleted = false;
+  let sseCompletedAt = 0;
+  let lastSseAt = 0;
+  let sawActivity = false;
+  let stableSince = 0;
+  let lastSeenText = '';
+  const startedAt = Date.now();
+
+  const finishTurn = async ({ text, rateLimited = false, reason = null } = {}) => {
+    if (finished) return;
+    finished = true;
+    clearInterval(pollId);
+    if (activeAgentWatch && activeAgentWatch.requestId === requestId) {
+      activeAgentWatch = null;
+    }
+    const domTurns = queryConversationDomTurns();
+    const domText = domTurns.lastAssistantText && domTurns.lastAssistantText !== beforeAssistantText
+      ? domTurns.lastAssistantText
+      : '';
+    const candidateSse = pickBestTurnText(text || '', sseText);
+    const finalText = pickBestTurnText(candidateSse, domText);
+    const images = await extractNewAssistantImages(beforeImageUrls);
+    const artifacts = scrapeRenderedArtifactsFromDom();
+    ipcRenderer.send('ai-view:agent-turn-done', {
+      requestId,
+      isDirectAgent: Boolean(isDirectAgent),
+      accountId: ACCOUNT_ID,
+      providerId: PROVIDER_ID,
+      text: finalText,
+      images,
+      artifacts,
+      rateLimited: Boolean(rateLimited),
+      reason: reason || null
+    });
+  };
+
+  const pollId = setInterval(async () => {
+    if (finished) return;
+    const now = Date.now();
+    const elapsed = now - startedAt;
+    const generating = isProviderStillGenerating();
+    if (generating) sawActivity = true;
+
+    const domTurns = queryConversationDomTurns();
+    const domText = domTurns.lastAssistantText && domTurns.lastAssistantText !== beforeAssistantText
+      ? domTurns.lastAssistantText
+      : '';
+    const bestText = pickBestTurnText(sseText, domText);
+
+    if (bestText && bestText !== lastSeenText) {
+      lastSeenText = bestText;
+      sawActivity = true;
+      stableSince = now;
+      ipcRenderer.send('ai-view:agent-turn-progress', {
+        requestId,
+        accountId: ACCOUNT_ID,
+        providerId: PROVIDER_ID,
+        text: bestText
+      });
+    }
+
+    let hasNewImage = false;
+    if (expectImage || !generating) {
+      const curImgs = collectVisibleGeneratedImageUrls();
+      for (const u of curImgs) {
+        if (!beforeImageUrls.has(u)) {
+          hasNewImage = true;
+          sawActivity = true;
+          break;
+        }
+      }
+    }
+
+    if (sseCompleted && !generating) {
+      // Wait briefly for React/DOM to paint final tokens before scraping DOM + images
+      if (now - sseCompletedAt < 450) return;
+      if (expectImage && !hasNewImage && elapsed < 45_000) {
+        if (!stableSince) stableSince = now;
+        if (now - stableSince < 7000) return;
+      }
+      await finishTurn({ text: bestText });
+      return;
+    }
+
+    // Never cut off an active SSE stream just because of a brief 2-second model pause
+    if (sseInFlight && now - lastSseAt < 18_000) {
+      return;
+    }
+
+    if (!generating && sawActivity && (bestText || hasNewImage)) {
+      if (!stableSince) stableSince = now;
+      let settleNeed = 2800;
+      if (expectImage && !hasNewImage) settleNeed = 7500;
+      else if (looksLikeIncompleteToolStream(bestText)) settleNeed = 6500;
+      if (now - stableSince >= settleNeed) {
+        await finishTurn({ text: bestText });
+      }
+    }
+  }, 550);
+
+  activeAgentWatch = {
+    requestId,
+    onSseStart: () => {
+      sseInFlight = true;
+      sawActivity = true;
+      lastSseAt = Date.now();
+      stableSince = Date.now();
+    },
+    onSseProgress: (txt) => {
+      sseInFlight = true;
+      lastSseAt = Date.now();
+      if (txt && txt.length >= sseText.length) {
+        sseText = txt;
+        sawActivity = true;
+        stableSince = Date.now();
+        ipcRenderer.send('ai-view:agent-turn-progress', {
+          requestId,
+          accountId: ACCOUNT_ID,
+          providerId: PROVIDER_ID,
+          text: sseText
+        });
+      }
+    },
+    onSseComplete: (txt) => {
+      if (txt && txt.length >= sseText.length) sseText = txt;
+      sseInFlight = false;
+      sawActivity = true;
+      sseCompleted = true;
+      sseCompletedAt = Date.now();
+      stableSince = Date.now();
+    },
+    onSseNonFatalEnd: (txt) => {
+      if (txt && txt.length >= sseText.length) sseText = txt;
+      sseInFlight = false;
+      sawActivity = true;
+      stableSince = Date.now();
+    },
+    onRateLimit: (reason) => {
+      sseInFlight = false;
+      finishTurn({ text: sseText, rateLimited: true, reason });
+    },
+    stop: () => {
+      finished = true;
+      sseInFlight = false;
+      clearInterval(pollId);
+    }
+  };
+}
+
+ipcRenderer.on('ai-view:agent-send', async (_event, payload) => {
+  const requestId = payload && payload.requestId;
+  if (!payload || !payload.prompt) {
+    if (requestId) ipcRenderer.send('ai-view:agent-send-ack', { requestId, ok: false, error: 'Empty agent prompt.' });
+    return;
+  }
+  const editor = await waitForComposerElement(6500);
+  if (!editor) {
+    if (requestId) {
+      ipcRenderer.send('ai-view:agent-send-ack', {
+        requestId,
+        ok: false,
+        error: 'Could not find a chat input box on the active AI page. Sign in and open a chat first.'
+      });
+    }
+    return;
+  }
+  const beforeTurns = queryConversationDomTurns();
+  const beforeImageUrls = collectVisibleGeneratedImageUrls();
+  try {
+    const ok = await applyHandoffToComposerAndSubmit({
+      combinedPrompt: payload.prompt,
+      attachments: [],
+      badgeLabel: payload.badgeLabel || 'AI Hub Agent: sending step'
+    });
+    if (ok && requestId) {
+      startActiveAgentTurnWatcher({
+        requestId,
+        expectImage: Boolean(payload.expectImage),
+        isDirectAgent: Boolean(payload.isDirectAgent),
+        beforeAssistantText: beforeTurns.lastAssistantText || '',
+        beforeImageUrls
+      });
+    }
+    if (requestId) {
+      ipcRenderer.send('ai-view:agent-send-ack', {
+        requestId,
+        ok: Boolean(ok),
+        error: ok ? null : 'Could not submit prompt to active AI page.'
+      });
+    }
+  } catch (err) {
+    if (requestId) {
+      ipcRenderer.send('ai-view:agent-send-ack', {
+        requestId,
+        ok: false,
+        error: err && err.message ? err.message : 'Agent send failed.'
+      });
+    }
+  }
+});
+
+ipcRenderer.on('ai-view:agent-cancel', () => {
+  if (activeAgentWatch && activeAgentWatch.stop) {
+    activeAgentWatch.stop();
+    activeAgentWatch = null;
+  }
 });
 
 function setNativeInputValue(input, value) {
@@ -272,6 +698,9 @@ function scanForUsageAndRateLimits() {
   if (limitMatches) {
     const snippet = limitMatches[0].trim();
     const now = Date.now();
+    if (activeAgentWatch) {
+      activeAgentWatch.onRateLimit(snippet);
+    }
     if (snippet !== lastLimitReportKey || now - lastLimitReportAt > 120_000) {
       lastLimitReportKey = snippet;
       lastLimitReportAt = now;
@@ -343,6 +772,7 @@ const MAIN_WORLD_FETCH_TAP_SCRIPT = `
   }
 
   async function tapClaudeSseStream(reader) {
+    emit('sse-start', { provider: 'claude' });
     const decoder = new TextDecoder();
     let buffer = '';
     let fullText = '';
@@ -437,6 +867,7 @@ const MAIN_WORLD_FETCH_TAP_SCRIPT = `
   }
 
   async function tapGptSseStream(reader) {
+    emit('sse-start', { provider: 'gpt' });
     const decoder = new TextDecoder();
     let buffer = '';
     let latestText = '';
@@ -444,10 +875,17 @@ const MAIN_WORLD_FETCH_TAP_SCRIPT = `
     let sawDone = false;
     let interruptedReason = null;
     let lastProgressAt = 0;
+    let lastPatchPath = '/message/content/parts/0';
+    let lastPatchOp = 'append';
+
+    const isContentTextPath = (p) => {
+      const s = String(p || '');
+      return !s || s.includes('/message/content/parts') || s.includes('/message/content/text');
+    };
 
     const pushProgress = () => {
       const now = Date.now();
-      if (now - lastProgressAt < 550) return;
+      if (now - lastProgressAt < 450) return;
       lastProgressAt = now;
       emit('sse-progress', {
         provider: 'gpt',
@@ -484,6 +922,62 @@ const MAIN_WORLD_FETCH_TAP_SCRIPT = `
             continue;
           }
 
+          if (evt.type === 'message_stream_complete') {
+            sawDone = true;
+            continue;
+          }
+
+          // Track active delta-encoding v1 path/op (bare { v: "..." } repeats the previous path & op)
+          if (typeof evt.p === 'string') lastPatchPath = evt.p;
+          if (typeof evt.o === 'string') lastPatchOp = evt.o;
+
+          if (typeof evt.v === 'string') {
+            const targetPath = typeof evt.p === 'string' ? evt.p : lastPatchPath;
+            const targetOp = typeof evt.o === 'string' ? evt.o : lastPatchOp;
+            if (targetPath === '/message/status' && evt.v === 'finished_successfully') {
+              sawDone = true;
+              continue;
+            }
+            if (isContentTextPath(targetPath)) {
+              if (!targetOp || targetOp === 'append') {
+                latestText += evt.v;
+                pushProgress();
+                continue;
+              }
+              if (targetOp === 'replace' || targetOp === 'add') {
+                latestText = evt.v;
+                pushProgress();
+                continue;
+              }
+            }
+          }
+          if (Array.isArray(evt.v)) {
+            let patched = false;
+            for (const patch of evt.v) {
+              if (!patch || typeof patch !== 'object') continue;
+              const pp = String(patch.p || '');
+              if (pp) lastPatchPath = pp;
+              if (typeof patch.o === 'string') lastPatchOp = patch.o;
+              if (pp === '/message/status' && patch.v === 'finished_successfully') {
+                sawDone = true;
+                continue;
+              }
+              if (typeof patch.v === 'string' && isContentTextPath(pp)) {
+                if (patch.o === 'append') {
+                  latestText += patch.v;
+                  patched = true;
+                } else if (patch.o === 'replace' || patch.o === 'add') {
+                  latestText = patch.v;
+                  patched = true;
+                }
+              }
+            }
+            if (patched) {
+              pushProgress();
+              continue;
+            }
+          }
+
           const msg = evt.message || (evt.v && evt.v.message) || null;
           if (msg && msg.author) {
             const role = msg.author.role;
@@ -493,6 +987,10 @@ const MAIN_WORLD_FETCH_TAP_SCRIPT = `
               typeof msg.content?.text === 'string'
                 ? msg.content.text
                 : (Array.isArray(msg.content?.parts) ? msg.content.parts.filter((p) => typeof p === 'string').join('\\n') : '');
+
+            if (msg.status === 'finished_successfully') {
+              sawDone = true;
+            }
 
             if (role === 'assistant' && (recipient !== 'all' || contentType === 'code')) {
               const id = msg.id || recipient;
@@ -522,9 +1020,11 @@ const MAIN_WORLD_FETCH_TAP_SCRIPT = `
     }
 
     if (interruptedReason) {
+      const isRateLimit = /429|rate\\s*limit|too\\s*many|usage\\s*cap|limit\\s*of\\s*messages|quota/i.test(interruptedReason);
       emit('sse-interrupted', {
         provider: 'gpt',
         reason: interruptedReason,
+        isRateLimit,
         text: latestText,
         gptTools: [...toolMap.values()]
       });
@@ -560,6 +1060,7 @@ const MAIN_WORLD_FETCH_TAP_SCRIPT = `
         emit('sse-interrupted', {
           provider,
           reason: 'HTTP 429 rate limit response',
+          isRateLimit: true,
           text: '',
           rawToolBlocks: [],
           gptTools: []
@@ -644,10 +1145,16 @@ window.addEventListener('__ai_hub_stream_event', (event) => {
     return;
   }
 
+  if (detail.type === 'sse-start') {
+    if (activeAgentWatch) activeAgentWatch.onSseStart();
+    return;
+  }
+
   sseActiveUntil = Date.now() + 5000;
   const toolCalls = normalizeCapturedToolCalls(detail);
 
   if (detail.type === 'sse-progress') {
+    if (activeAgentWatch) activeAgentWatch.onSseProgress(detail.text || '');
     ipcRenderer.send('ai-view:stream-progress', {
       accountId: ACCOUNT_ID,
       providerId: PROVIDER_ID,
@@ -656,16 +1163,26 @@ window.addEventListener('__ai_hub_stream_event', (event) => {
     });
   } else if (detail.type === 'sse-complete') {
     const domArtifacts = scrapeRenderedArtifactsFromDom();
+    const domText = queryConversationDomTurns().lastAssistantText || '';
+    const finalText = pickBestTurnText(detail.text || '', domText);
+    if (activeAgentWatch) activeAgentWatch.onSseComplete(finalText);
     ipcRenderer.send('ai-view:assistant-turn', {
       accountId: ACCOUNT_ID,
       providerId: PROVIDER_ID,
-      text: detail.text || '',
+      text: finalText,
       toolCalls,
       artifacts: domArtifacts,
       status: 'complete'
     });
   } else if (detail.type === 'sse-interrupted') {
     const domArtifacts = scrapeRenderedArtifactsFromDom();
+    if (activeAgentWatch) {
+      if (detail.isRateLimit === false) {
+        activeAgentWatch.onSseNonFatalEnd(detail.text || '');
+      } else {
+        activeAgentWatch.onRateLimit(detail.reason || 'Rate limit cutoff mid-stream');
+      }
+    }
     ipcRenderer.send('ai-view:assistant-turn', {
       accountId: ACCOUNT_ID,
       providerId: PROVIDER_ID,
@@ -785,11 +1302,27 @@ function serializeAssistantNodeWithCodeFences(rootEl) {
     const codeText = (codeEl ? codeEl.textContent : pre.textContent || '').trimEnd();
     const cls = codeEl ? (codeEl.className || '') : '';
     const langMatch = cls.match(/language-([a-z0-9_+-]+)/i);
-    const lang = langMatch ? langMatch[1].toLowerCase() : '';
+    let lang = langMatch ? langMatch[1].toLowerCase() : '';
+    if (!lang && codeEl) {
+      // ChatGPT renders the language label (e.g. "agent_tool") in a header bar inside <pre> before <code>
+      const headerNode = pre.querySelector('div, span');
+      if (headerNode && !headerNode.contains(codeEl)) {
+        const firstTok = (headerNode.textContent || '').trim().split(/\s+/)[0].toLowerCase();
+        if (/^(?:agent_tool|json|html|css|js|javascript|ts|typescript|python|py|bash|sh|sql|yaml|svg)$/.test(firstTok)) {
+          lang = firstTok;
+        }
+      }
+    }
     const fenced = `\n\`\`\`${lang}\n${codeText}\n\`\`\`\n`;
     pre.replaceWith(document.createTextNode(fenced));
   }
-  return (clone.innerText || clone.textContent || '').trim();
+  // Strip screen-reader prefixes, action buttons, toolbars, and timestamps before reading text
+  for (const junk of clone.querySelectorAll('.sr-only, button, [role="toolbar"], time, svg, [data-testid*="action"], [data-testid*="feedback"]')) {
+    junk.remove();
+  }
+  return (clone.innerText || clone.textContent || '')
+    .replace(/^(?:Claude responded:|ChatGPT said:)\s*/i, '')
+    .trim();
 }
 
 function captureDomConversationProgress({ forceFlushPartial = false } = {}) {
@@ -916,12 +1449,14 @@ function findSendButton() {
     'button[aria-label="Send message"]',
     'button[aria-label="Send Message"]',
     'button[aria-label*="Send prompt" i]',
+    'button[aria-label*="Send" i]:not([aria-label*="feedback" i])',
+    'button[mattooltip*="Send" i]',
     'button.send-button',
     'button[aria-label="Send"]'
   ];
   for (const sel of selectors) {
     const btn = document.querySelector(sel);
-    if (btn && !btn.disabled) return btn;
+    if (btn && !btn.disabled && isElementVisible(btn)) return btn;
   }
   return null;
 }
@@ -1067,6 +1602,82 @@ async function applyHandoffToComposerAndSubmit({ combinedPrompt, attachments = [
   }
 }
 
+async function interceptPromptSendForDirectAgent(event) {
+  if (!directAgentMeta.enabled) return false;
+  if (handoffInProgress || Date.now() < handoffBypassUntil) return false;
+
+  const editor = findComposerElement();
+  if (!editor) return false;
+
+  const userPrompt = readComposerText(editor);
+  if (!userPrompt) return false;
+
+  const beforeTurns = queryConversationDomTurns();
+  const beforeImageUrls = collectVisibleGeneratedImageUrls();
+  const reqId = `direct_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+  // If this chat is already seeded with local tools, let the user's raw prompt submit natively untouched!
+  if (directAgentMeta.seeded) {
+    ipcRenderer.send('ai-view:direct-user-sent', {
+      accountId: ACCOUNT_ID,
+      providerId: PROVIDER_ID,
+      userPrompt
+    });
+    startActiveAgentTurnWatcher({
+      requestId: reqId,
+      expectImage: false,
+      isDirectAgent: true,
+      beforeAssistantText: beforeTurns.lastAssistantText || '',
+      beforeImageUrls
+    });
+    return true;
+  }
+
+  // First turn in an unseeded chat: wrap cleanly with the project tree & tool protocol
+  event.preventDefault();
+  event.stopImmediatePropagation();
+
+  handoffInProgress = true;
+  try {
+    const prep = await ipcRenderer.invoke('ai-view:prepare-direct-agent-prompt', {
+      accountId: ACCOUNT_ID,
+      providerId: PROVIDER_ID,
+      userPrompt
+    });
+
+    if (!prep || !prep.armed) {
+      handoffBypassUntil = Date.now() + 2500;
+      const sendBtn = findSendButton();
+      if (sendBtn) sendBtn.click();
+      return true;
+    }
+
+    directAgentMeta.seeded = true;
+    const badge = directAgentMeta.workspaceName
+      ? `AI Hub Agent: linked to ${directAgentMeta.workspaceName}`
+      : 'AI Hub Agent: local tools active';
+    const ok = await applyHandoffToComposerAndSubmit({
+      combinedPrompt: prep.needsWrap && prep.combinedPrompt ? prep.combinedPrompt : userPrompt,
+      attachments: [],
+      badgeLabel: badge
+    });
+    if (ok) {
+      startActiveAgentTurnWatcher({
+        requestId: reqId,
+        expectImage: false,
+        isDirectAgent: true,
+        beforeAssistantText: beforeTurns.lastAssistantText || '',
+        beforeImageUrls
+      });
+    }
+  } catch (_) {
+    handoffBypassUntil = Date.now() + 2500;
+  } finally {
+    handoffInProgress = false;
+  }
+  return true;
+}
+
 async function interceptPromptSendForSmartHandoff(event) {
   if (!contextSyncMeta.needsHandoff) return;
   if (handoffInProgress || Date.now() < handoffBypassUntil) return;
@@ -1153,7 +1764,7 @@ function installInteractionListeners() {
     }
   }, true);
 
-  // 2. Intercept Enter in composer for Just-In-Time smart context handoff
+  // 2. Intercept Enter in composer for Direct-Chat Agent or Just-In-Time smart context handoff
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Enter' || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.isComposing) {
       return;
@@ -1161,13 +1772,18 @@ function installInteractionListeners() {
     const editor = findComposerElement();
     if (!editor) return;
     if (editor === e.target || editor.contains(e.target)) {
+      if (directAgentMeta.enabled && !handoffInProgress && Date.now() >= handoffBypassUntil) {
+        interceptPromptSendForDirectAgent(e);
+        return;
+      }
       interceptPromptSendForSmartHandoff(e);
     }
   }, true);
 
   // 3. Intercept Send button clicks AND in-page "New chat" clicks
   document.addEventListener('click', (e) => {
-    if (contextSyncMeta.interceptInPageNewChat && isInPageNewChatTrigger(e.target)) {
+    if ((contextSyncMeta.interceptInPageNewChat || directAgentMeta.enabled) && isInPageNewChatTrigger(e.target)) {
+      directAgentMeta.seeded = false;
       // Let the page open its new chat normally; just tell the hub to start a clean memory
       ipcRenderer.send('ai-view:new-chat-requested', {
         accountId: ACCOUNT_ID,
@@ -1176,12 +1792,18 @@ function installInteractionListeners() {
       return;
     }
 
-    if (!contextSyncMeta.needsHandoff || handoffInProgress || Date.now() < handoffBypassUntil) {
+    if (handoffInProgress || Date.now() < handoffBypassUntil) {
       return;
     }
     const sendBtn = findSendButton();
     if (sendBtn && (sendBtn === e.target || sendBtn.contains(e.target))) {
-      interceptPromptSendForSmartHandoff(e);
+      if (directAgentMeta.enabled) {
+        interceptPromptSendForDirectAgent(e);
+        return;
+      }
+      if (contextSyncMeta.needsHandoff) {
+        interceptPromptSendForSmartHandoff(e);
+      }
     }
   }, true);
 }
@@ -1620,6 +2242,22 @@ function tryAutoConnectGoogleSso() {
 }
 
 function runPeriodicChecks() {
+  // If user navigated to a brand-new blank chat, clear direct-agent seeded flag so next turn seeds cleanly
+  const curHref = window.location.href || '';
+  if (curHref !== lastObservedChatHref) {
+    lastObservedChatHref = curHref;
+    if (directAgentMeta.seeded && !activeAgentWatch && !handoffInProgress) {
+      const { pathname } = window.location;
+      const isBlankRoute = pathname === '/' || pathname === '/new' || pathname === '/app';
+      if (isBlankRoute && !queryConversationDomTurns().lastAssistantText) {
+        directAgentMeta.seeded = false;
+        ipcRenderer.send('ai-view:new-chat-requested', {
+          accountId: ACCOUNT_ID,
+          providerId: PROVIDER_ID
+        });
+      }
+    }
+  }
   verifyLiveProviderSession();
   tryAutoFillLoginEmail();
   tryAutoConnectGoogleSso();

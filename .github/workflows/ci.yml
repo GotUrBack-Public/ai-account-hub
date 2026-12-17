@@ -42,7 +42,7 @@ jobs:
         run: npm install
 
       - name: Check JavaScript syntax
-        run: node -e "const fs=require('fs'),cp=require('child_process');for(const dir of['src','src/ui']){for(const f of fs.readdirSync(dir).filter(x=>x.endsWith('.js'))){cp.execFileSync(process.execPath,['--check',dir+'/'+f],{stdio:'inherit'})}}"
+        run: node -e "const fs=require('fs'),cp=require('child_process');for(const dir of['src','src/agent','src/ui']){for(const f of fs.readdirSync(dir).filter(x=>x.endsWith('.js'))){cp.execFileSync(process.execPath,['--check',dir+'/'+f],{stdio:'inherit'})}}"
 
       - name: Check Linux launcher syntax
         if: runner.os == 'Linux'

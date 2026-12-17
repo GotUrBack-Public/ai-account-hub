@@ -7,7 +7,7 @@
   "scripts": {
     "start": "electron .",
     "start:linux": "./ai-hub",
-    "test": "node --test test/store.test.js",
+    "test": "node --test test/store.test.js test/agent.test.js",
     "dist:win": "electron-builder --win nsis portable",
     "dist:linux": "electron-builder --linux AppImage tar.gz",
     "dist:mac": "electron-builder --mac dmg"
