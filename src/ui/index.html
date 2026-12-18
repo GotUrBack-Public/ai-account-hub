@@ -52,22 +52,22 @@
         </button>
       </div>
 
-      <div class="sidebar-mode-tabs" role="tablist">
-        <button id="tab-btn-accounts" class="sidebar-mode-tab active" role="tab" aria-selected="true">
+      <div class="sidebar-mode-tabs" role="tablist" aria-label="Sidebar sections">
+        <button id="tab-btn-accounts" class="sidebar-mode-tab active" role="tab" aria-selected="true" aria-controls="sidebar-pane-accounts" tabindex="0">
           <span>Accounts</span>
           <span id="tab-accounts-count" class="count-chip mono-num">1</span>
         </button>
-        <button id="tab-btn-projects" class="sidebar-mode-tab" role="tab" aria-selected="false">
+        <button id="tab-btn-projects" class="sidebar-mode-tab" role="tab" aria-selected="false" aria-controls="sidebar-pane-projects" tabindex="-1">
           <span>Projects</span>
           <span id="tab-projects-count" class="count-chip mono-num">0</span>
         </button>
-        <button id="tab-btn-agent" class="sidebar-mode-tab" role="tab" aria-selected="false" title="Local project workspace agent (Beta)">
+        <button id="tab-btn-agent" class="sidebar-mode-tab" role="tab" aria-selected="false" aria-controls="sidebar-pane-agent" tabindex="-1" title="Local project workspace agent (Beta)">
           <span>Agent</span>
           <span class="count-chip beta-chip">Beta</span>
         </button>
       </div>
 
-      <div id="sidebar-pane-accounts" class="sidebar-pane">
+      <div id="sidebar-pane-accounts" role="tabpanel" aria-labelledby="tab-btn-accounts" class="sidebar-pane">
         <div id="sso-connect-callout" class="active-context-box hidden">
           <div class="active-ctx-top">
             <div class="active-ctx-title">
@@ -102,7 +102,7 @@
         </div>
       </div>
 
-      <div id="sidebar-pane-projects" class="sidebar-pane hidden">
+      <div id="sidebar-pane-projects" role="tabpanel" aria-labelledby="tab-btn-projects" class="sidebar-pane hidden">
         <div class="projects-intro">
           A project remembers your work (code, files and what you talked about), so any AI or account can pick up where you left off.
         </div>
@@ -116,7 +116,7 @@
         </div>
       </div>
 
-      <div id="sidebar-pane-agent" class="sidebar-pane hidden">
+      <div id="sidebar-pane-agent" role="tabpanel" aria-labelledby="tab-btn-agent" class="sidebar-pane hidden">
         <div class="projects-intro">
           Pick a project folder on your computer. The agent inspects files, previews changes before touching disk, and lets you undo any edit in one click.
         </div>
@@ -533,7 +533,7 @@
   <div id="overlay-backdrop" class="overlay-backdrop hidden">
 
     <!-- Add account / Sign in -->
-    <div id="modal-add-account" class="modal-card hidden">
+    <div id="modal-add-account" role="dialog" aria-modal="true" aria-labelledby="add-account-title" class="modal-card hidden">
       <div class="modal-header">
         <div>
           <h2 id="add-account-title">Add an account</h2>
@@ -584,10 +584,10 @@
     </div>
 
     <!-- Bulk add -->
-    <div id="modal-bulk" class="modal-card hidden">
+    <div id="modal-bulk" role="dialog" aria-modal="true" aria-labelledby="modal-bulk-title" class="modal-card hidden">
       <div class="modal-header">
         <div>
-          <h2>Add many accounts</h2>
+          <h2 id="modal-bulk-title">Add many accounts</h2>
           <p class="modal-subtitle">Type or paste one email per line.</p>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
@@ -611,10 +611,10 @@
     </div>
 
     <!-- Firefox import -->
-    <div id="modal-firefox" class="modal-card modal-lg hidden">
+    <div id="modal-firefox" role="dialog" aria-modal="true" aria-labelledby="modal-firefox-title" class="modal-card modal-lg hidden">
       <div class="modal-header">
         <div>
-          <h2>Copy logins from Firefox</h2>
+          <h2 id="modal-firefox-title">Copy logins from Firefox</h2>
           <p class="modal-subtitle">Tick the Firefox profiles you want to bring in. Each one becomes an account here, already signed in.</p>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
@@ -631,10 +631,10 @@
     </div>
 
     <!-- Settings -->
-    <div id="modal-settings" class="modal-card hidden">
+    <div id="modal-settings" role="dialog" aria-modal="true" aria-labelledby="modal-settings-title" class="modal-card hidden">
       <div class="modal-header">
         <div>
-          <h2>Settings</h2>
+          <h2 id="modal-settings-title">Settings</h2>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
@@ -691,10 +691,10 @@
     </div>
 
     <!-- Edit account -->
-    <div id="modal-edit-account" class="modal-card modal-sm hidden">
+    <div id="modal-edit-account" role="dialog" aria-modal="true" aria-labelledby="modal-edit-account-title" class="modal-card modal-sm hidden">
       <div class="modal-header">
         <div>
-          <h2>Rename account</h2>
+          <h2 id="modal-edit-account-title">Rename account</h2>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
           <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
@@ -716,10 +716,10 @@
     </div>
 
     <!-- New project -->
-    <div id="modal-new-project" class="modal-card hidden">
+    <div id="modal-new-project" role="dialog" aria-modal="true" aria-labelledby="modal-new-project-title" class="modal-card hidden">
       <div class="modal-header">
         <div>
-          <h2>New project</h2>
+          <h2 id="modal-new-project-title">New project</h2>
           <p class="modal-subtitle">Everything you make in this project is remembered, even when you switch accounts or AIs.</p>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">
@@ -745,7 +745,7 @@
     </div>
 
     <!-- Project details -->
-    <div id="modal-project-inspector" class="modal-card modal-xl hidden">
+    <div id="modal-project-inspector" role="dialog" aria-modal="true" aria-labelledby="inspector-modal-title" class="modal-card modal-xl hidden">
       <div class="modal-header">
         <div>
           <h2 id="inspector-modal-title">Project</h2>
@@ -771,10 +771,10 @@
         </div>
 
         <div class="inspector-toolbar">
-          <div class="filter-pills" role="tablist">
-            <button class="filter-pill active" data-inspector-tab="artifacts" type="button">Code &amp; files</button>
-            <button class="filter-pill" data-inspector-tab="tools" type="button">Scripts</button>
-            <button class="filter-pill" data-inspector-tab="assets" type="button">Uploads &amp; history</button>
+          <div class="filter-pills" role="tablist" aria-label="Project details sections">
+            <button class="filter-pill active" data-inspector-tab="artifacts" id="inspector-tab-artifacts" role="tab" aria-controls="inspector-pane-artifacts" aria-selected="true" tabindex="0" type="button">Code &amp; files</button>
+            <button class="filter-pill" data-inspector-tab="tools" id="inspector-tab-tools" role="tab" aria-controls="inspector-pane-tools" aria-selected="false" tabindex="-1" type="button">Scripts</button>
+            <button class="filter-pill" data-inspector-tab="assets" id="inspector-tab-assets" role="tab" aria-controls="inspector-pane-assets" aria-selected="false" tabindex="-1" type="button">Uploads &amp; history</button>
           </div>
           <div class="inspector-toolbar-actions">
             <button id="btn-promote-from-inspector" class="banner-btn hidden" type="button">Save as project</button>
@@ -783,17 +783,17 @@
           </div>
         </div>
 
-        <div id="inspector-pane-artifacts" class="inspector-tab-pane"></div>
-        <div id="inspector-pane-tools" class="inspector-tab-pane hidden"></div>
-        <div id="inspector-pane-assets" class="inspector-tab-pane hidden"></div>
+        <div id="inspector-pane-artifacts" role="tabpanel" aria-labelledby="inspector-tab-artifacts" class="inspector-tab-pane"></div>
+        <div id="inspector-pane-tools" role="tabpanel" aria-labelledby="inspector-tab-tools" class="inspector-tab-pane hidden"></div>
+        <div id="inspector-pane-assets" role="tabpanel" aria-labelledby="inspector-tab-assets" class="inspector-tab-pane hidden"></div>
       </div>
     </div>
 
     <!-- Agent API Configuration -->
-    <div id="modal-agent-api" class="modal-card hidden">
+    <div id="modal-agent-api" role="dialog" aria-modal="true" aria-labelledby="modal-agent-api-title" class="modal-card hidden">
       <div class="modal-header">
         <div>
-          <h2>Configure Agent API</h2>
+          <h2 id="modal-agent-api-title">Configure Agent API</h2>
           <p class="modal-subtitle">Connect Groq, local Ollama, OpenAI, OpenRouter, or Gemini API for fast native tool calling. Keys are encrypted with your OS keyring.</p>
         </div>
         <button class="icon-btn modal-close" data-close-modal aria-label="Close">

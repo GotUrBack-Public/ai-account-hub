@@ -24,6 +24,7 @@
   let snapshot = null;
   let searchQuery = '';
   let activeModalId = null;
+  let modalReturnFocusEl = null;
   let activeSidebarTab = 'accounts';
   let activeInspectorTab = 'artifacts';
   let browserAuthStatus = { active: false };
@@ -287,12 +288,19 @@
   }
 
   function openModal(modalId) {
+    if (!activeModalId) modalReturnFocusEl = document.activeElement;
     activeModalId = modalId;
     overlayBackdropEl.classList.remove('hidden');
     for (const card of overlayBackdropEl.querySelectorAll('.modal-card')) {
       card.classList.toggle('hidden', card.id !== modalId);
     }
     syncStageBounds();
+    requestAnimationFrame(() => {
+      const card = $(modalId);
+      if (!card) return;
+      const firstFocusable = card.querySelector('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])');
+      (firstFocusable || card).focus();
+    });
   }
 
   function closeModal() {
@@ -302,6 +310,9 @@
       card.classList.add('hidden');
     }
     syncStageBounds();
+    const returnFocus = modalReturnFocusEl;
+    modalReturnFocusEl = null;
+    if (returnFocus && returnFocus.isConnected && typeof returnFocus.focus === 'function') returnFocus.focus();
   }
 
   function getActiveAccount(snap = snapshot) {
@@ -677,10 +688,13 @@
     tabProjectsCountEl.textContent = String(projects.length);
     tabBtnAccounts.classList.toggle('active', activeSidebarTab === 'accounts');
     tabBtnAccounts.setAttribute('aria-selected', String(activeSidebarTab === 'accounts'));
+    tabBtnAccounts.tabIndex = activeSidebarTab === 'accounts' ? 0 : -1;
     tabBtnProjects.classList.toggle('active', activeSidebarTab === 'projects');
     tabBtnProjects.setAttribute('aria-selected', String(activeSidebarTab === 'projects'));
+    tabBtnProjects.tabIndex = activeSidebarTab === 'projects' ? 0 : -1;
     tabBtnAgent.classList.toggle('active', activeSidebarTab === 'agent');
     tabBtnAgent.setAttribute('aria-selected', String(activeSidebarTab === 'agent'));
+    tabBtnAgent.tabIndex = activeSidebarTab === 'agent' ? 0 : -1;
     sidebarPaneAccounts.classList.toggle('hidden', activeSidebarTab !== 'accounts');
     sidebarPaneProjects.classList.toggle('hidden', activeSidebarTab !== 'projects');
     sidebarPaneAgent.classList.toggle('hidden', activeSidebarTab !== 'agent');
@@ -1373,7 +1387,47 @@
     if (e.target === overlayBackdropEl) closeModal();
   });
   window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && activeModalId) closeModal();
+    if (!activeModalId) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      closeModal();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const modal = $(activeModalId);
+    if (!modal) return;
+    const focusable = [...modal.querySelectorAll('button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [href], [tabindex]:not([tabindex="-1"])')]
+      .filter((el) => !el.closest('.hidden') && el.getAttribute('aria-hidden') !== 'true');
+    if (focusable.length === 0) {
+      e.preventDefault();
+      modal.focus();
+      return;
+    }
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !modal.contains(document.activeElement))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !modal.contains(document.activeElement))) {
+      e.preventDefault();
+      first.focus();
+    }
+  });
+
+  document.querySelectorAll('[role="tablist"]').forEach((tablist) => {
+    tablist.addEventListener('keydown', (e) => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) return;
+      const tabs = [...tablist.querySelectorAll('[role="tab"]')].filter((tab) => !tab.closest('.hidden'));
+      if (!tabs.length) return;
+      const current = tabs.indexOf(document.activeElement);
+      if (current < 0) return;
+      e.preventDefault();
+      const next = e.key === 'Home' ? 0
+        : e.key === 'End' ? tabs.length - 1
+          : (current + (e.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+      tabs[next].focus();
+      tabs[next].click();
+    });
   });
 
   $('btn-auto-connect-sso').addEventListener('click', async () => {
@@ -2300,7 +2354,10 @@
     $('btn-promote-from-inspector').classList.toggle('hidden', isProject);
 
     document.querySelectorAll('[data-inspector-tab]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.inspectorTab === activeInspectorTab);
+      const selected = btn.dataset.inspectorTab === activeInspectorTab;
+      btn.classList.toggle('active', selected);
+      btn.setAttribute('aria-selected', String(selected));
+      btn.tabIndex = selected ? 0 : -1;
     });
     for (const tab of ['artifacts', 'tools', 'assets']) {
       $(`inspector-pane-${tab}`).classList.toggle('hidden', activeInspectorTab !== tab);
