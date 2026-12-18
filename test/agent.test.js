@@ -400,6 +400,32 @@ test('AgentController persists selected project dir, encrypts API keys via safeS
   }
 });
 
+test('AgentController closes the project folder but keeps it in recents', () => {
+  const root = makeTempWorkspace();
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aihub-agent-close-'));
+  try {
+    const ctrl = new AgentController({ dataDir });
+    ctrl.selectDirectory(root);
+    ctrl.messages.push({ role: 'user', text: 'hello' });
+
+    const st = ctrl.closeDirectory();
+    assert.equal(st.workspaceDir, null);
+    assert.equal(st.workspaceSummary, null);
+    assert.equal(ctrl.messages.length, 0);
+    assert.ok(st.recentDirs.some((r) => r.dir === path.resolve(root)), 'folder is still in recents');
+
+    // Closed stays closed after a reload
+    const ctrl2 = new AgentController({ dataDir });
+    assert.equal(ctrl2.getState().workspaceDir, null);
+
+    // Closing again is harmless
+    assert.equal(ctrl2.closeDirectory().workspaceDir, null);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
 test('multi-ai-router parses provider roles, falls back when Claude is resting, and recovers code blocks', () => {
   const prompt = 'create a simple landing page for a random business, use gemini for image creation or chatgpt and let claude do the coding';
   const prefs = parseProviderPreferencesFromPrompt(prompt);
@@ -1033,5 +1059,62 @@ test('Direct-Chat Native Agent rotates cleanly on rate limit, shares ContextEngi
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
     fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('Agent edits keep Windows line breaks and the BOM, and never touch a file changed while waiting', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-crlf-'));
+  const journalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-crlf-journal-'));
+  try {
+    const file = path.join(root, 'notes.txt');
+    fs.writeFileSync(file, '\uFEFFline one\r\nline two\r\nline three\r\n', 'utf8');
+    const executor = new PlanExecutor(new JournalStore(journalDir));
+
+    // The model writes "\n", the file uses "\r\n": it still matches, and the new lines use "\r\n"
+    const patch = validatePlan({
+      summary: 'Patch',
+      operations: [{ op: 'patch_text_file', target: 'notes.txt', find: 'line one\nline two', replace: 'line one\nline 1.5\nline two' }]
+    }, root);
+    assert.equal(patch.valid, true, JSON.stringify(patch.errors));
+    const res = await executor.execute(patch);
+    assert.equal(res.succeeded, true);
+    assert.equal(fs.readFileSync(file, 'utf8'), '\uFEFFline one\r\nline 1.5\r\nline two\r\nline three\r\n');
+
+    // Overwriting an existing CRLF file keeps its style too
+    const write = validatePlan({
+      summary: 'Rewrite',
+      operations: [{ op: 'write_text_file', target: 'notes.txt', content: 'a\nb\n' }]
+    }, root);
+    await executor.execute(write);
+    assert.equal(fs.readFileSync(file, 'utf8'), '\uFEFFa\r\nb\r\n');
+
+    // Plan made, then the user edits the file before approving: the plan must not overwrite it
+    const stale = validatePlan({
+      summary: 'Stale',
+      operations: [{ op: 'patch_text_file', target: 'notes.txt', find: 'a', replace: 'A' }]
+    }, root);
+    assert.equal(stale.valid, true);
+    fs.writeFileSync(file, 'a\r\nb\r\nmy own edit\r\n', 'utf8');
+    const staleRes = await executor.execute(stale);
+    assert.equal(staleRes.succeeded, false);
+    assert.match(staleRes.transaction.steps[0].message, /changed after this plan was made/);
+    assert.equal(fs.readFileSync(file, 'utf8'), 'a\r\nb\r\nmy own edit\r\n');
+
+    // A UTF-16 file can be read, but patching it as UTF-8 would corrupt it, so that is refused
+    const u16 = path.join(root, 'out.txt');
+    fs.writeFileSync(u16, Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from('hello\r\nworld\r\n', 'utf16le')]));
+    const read = readTextFile('out.txt', root);
+    assert.equal(read.ok, true);
+    assert.equal(read.data.content, 'hello\r\nworld\r\n');
+    assert.equal(read.data.encoding, 'utf-16le');
+    const u16Patch = validatePlan({
+      summary: 'UTF-16',
+      operations: [{ op: 'patch_text_file', target: 'out.txt', find: 'hello', replace: 'bye' }]
+    }, root);
+    assert.equal(u16Patch.valid, false);
+    assert.match(u16Patch.errors[0].message, /UTF-16/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(journalDir, { recursive: true, force: true });
   }
 });

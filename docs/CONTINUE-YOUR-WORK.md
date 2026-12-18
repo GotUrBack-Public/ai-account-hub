@@ -8,18 +8,20 @@ The pictures show sample accounts and a sample project. Where a picture says "Th
 
 ## Step 1: Open Projects
 
-Click **Projects** on the left. A project is like a folder for one job. It remembers what you made.
+Click **Projects** on the left, next to **Accounts**. A project is like a folder for one job. It remembers what you made.
 
-<img src="images/handoff-1-open-projects.png" width="850" alt="The Projects tab on the left, inside a red box">
+<img src="images/handoff-1-open-projects.png" width="850" alt="The Projects tab on the left, between Accounts and Agent, inside a red box">
 
 ## Step 2: Make a project, or open one
 
 - **First time?** Click **New project** at the bottom. Give it a name, like `Bakery website`. Click **Create project**.
 - **Already have one?** Click its name.
 
-When it says **Open now**, you are ready. Chat with the AI like you always do.
+The open project shows at the top of the list, and at the top of the window it says **Project: Bakery website**. You are ready. Chat with the AI like you always do.
 
-<img src="images/handoff-2-your-project.png" width="850" alt="The Bakery website project open in the list, inside a red box. The New project button is below it">
+Done for now? Click **Close project**. It stays in your list.
+
+<img src="images/handoff-2-your-project.png" width="850" alt="The Bakery website project open at the top of the Projects list, with Close project and See saved work buttons, inside a red box. The top of the window says Project: Bakery website">
 
 ## Step 3: Check what it remembered (if you want)
 
@@ -27,7 +29,7 @@ Click **See saved work**. Here is the website code that Claude wrote, saved for 
 
 You can also write **rules for the AI**, like `Use simple words`. Every AI that works on this project will get them.
 
-<img src="images/handoff-3-saved-work.png" width="850" alt="The saved work window showing the project name, what it is about, and a saved file called index.html">
+<img src="images/handoff-3-saved-work.png" width="850" alt="The saved work window showing the project name, what it is about, two rules for the AI, and a saved file called index.html">
 
 ## Step 4: Out of messages? Continue somewhere else
 
@@ -39,11 +41,14 @@ Claude stopped in the middle of writing your menu. Now:
 
 ChatGPT gets your goal, your file and the half-finished answer. It continues from where Claude stopped.
 
-<img src="images/handoff-4-continue.png" width="850" alt="ChatGPT open, with a message saying Claude's last answer was cut off and the Continue here button inside a red box">
+<img src="images/handoff-4-continue.png" width="850" alt="ChatGPT open on the School account, with a message saying Claude's last answer was cut off and the Continue here button inside a red box">
 
 That's it. You just moved your work from one AI to another.
 
 ## Common questions
+
+**What if this AI's accounts are all out of messages too?**
+The message says so. Pick another AI at the top left, then click **Continue here**.
 
 **Do I have to wait until I run out?**
 No. Switch any time and type your next message. The app adds your saved work to it by itself.

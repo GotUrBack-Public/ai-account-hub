@@ -102,6 +102,11 @@ ai-account-hub/
 ├── ai-hub                    # Linux launcher script and .desktop installer
 ├── package.json              # Scripts, dependencies, and electron-builder config
 ├── icon.png                  # Application icon
+├── docs/                     # User guides; docs/images/ holds their pictures
+├── scripts/
+│   ├── build-preload.js      # Bundles src/preload-ai.js for the sandbox
+│   ├── capture-screenshots.js # Remakes the pictures in docs/images/ and site/images/
+│   └── selector-canary.js    # Checks the selectors against the AI sites
 ├── site/                     # Download site (GitHub Pages)
 │   ├── index.html            # Page template, filled in from the latest release
 │   ├── build.mjs             # Builds _site/ from the template and the release
@@ -129,7 +134,7 @@ ai-account-hub/
 │   ├── providers/
 │   │   ├── selectors.js      # Every CSS selector, sign-in rule and "out of messages" wording, per AI
 │   │   └── requests.js       # Which network request means "a message was sent", per AI
-│   ├── agent/                # Local Project Agent (Beta)
+│   ├── agent/                # Local Project Agent
 │   │   ├── agent-controller.js  # Config, Direct-Chat & Split-Panel orchestration, image/command hooks
 │   │   ├── agent-session.js     # Tool-call loop, refusal retry, history compaction, shell execution
 │   │   ├── command-safety.js    # run_command risk flags, credential-free env, audit log
@@ -180,8 +185,8 @@ node -e "const fs=require('fs'),cp=require('child_process');for(const dir of['sr
 # Check the selectors against the AI sites' public pages (needs internet; opens hidden windows)
 npm run canary:selectors
 
-# Check the selectors against the AI sites' public pages (needs internet; opens hidden windows)
-npm run canary:selectors
+# Remake the pictures in docs/images/ and site/images/ from the current UI (sample data only)
+npm run screenshots
 
 # Build installers (only when changing packaging or icons)
 npm run dist:win
@@ -255,7 +260,7 @@ git commit -m "update"
 2. Open a Pull Request against `hubforge-labs/ai-account-hub:main`.
 3. Fill in **Type**, **Changes**, and **Checklist** in the PR template, and add `Closes #<issue-number>` if it resolves an issue.
 4. Confirm CI passes on Ubuntu and Windows.
-5. If you changed something users see, update the docs: `README.md` for the short overview, `docs/HOW-TO-USE.md` for steps and shortcuts, `docs/ADVANCED-SETUP.md` for technical install steps, `site/index.html` for the download site. Keep the first two in simple English.
+5. If you changed something users see, update the docs: `README.md` for the short overview, `docs/HOW-TO-USE.md` for steps and shortcuts, `docs/CONTINUE-YOUR-WORK.md` for Projects, `docs/AGENT-MODE.md` for the agent, `docs/ADVANCED-SETUP.md` for technical install steps, `site/index.html` for the download site. Keep the user guides in simple English. If the change shows in a picture, run `npm run screenshots` and look over the new pictures before you commit them.
 
 ## Good First Issues
 

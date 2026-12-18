@@ -58,17 +58,9 @@ A green bar fills up. Wait for it. When it is done, click **Finish**.
 
 The app opens by itself. Next time, open it from the **AI Account Hub** icon on your Desktop or in your Start menu.
 
-## Step 8: Add your first account
-
 The app opens on your whole screen. To make it a normal window, press `F11`.
 
-Click **Add account** at the bottom left, and sign in.
-
-<img src="images/step-1-add-account.png" width="850" alt="The app, with the Add account button at the bottom left inside a red box. The accounts shown are examples">
-
-The accounts in this picture are examples. Your list will be empty at first.
-
-**You're done.** Next: [learn how to use the app](HOW-TO-USE.md), it takes one minute.
+**You're done.** Next: [add your first account](HOW-TO-USE.md). It takes one minute.
 
 ---
 

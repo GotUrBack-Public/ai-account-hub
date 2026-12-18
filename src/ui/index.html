@@ -61,9 +61,8 @@
           <span>Projects</span>
           <span id="tab-projects-count" class="count-chip mono-num">0</span>
         </button>
-        <button id="tab-btn-agent" class="sidebar-mode-tab" role="tab" aria-selected="false" aria-controls="sidebar-pane-agent" tabindex="-1" title="Local project workspace agent (Beta)">
+        <button id="tab-btn-agent" class="sidebar-mode-tab" role="tab" aria-selected="false" aria-controls="sidebar-pane-agent" tabindex="-1" title="Let an AI read and edit files in a project folder">
           <span>Agent</span>
-          <span class="count-chip beta-chip">Beta</span>
         </button>
       </div>
 
@@ -71,8 +70,7 @@
         <div id="sso-connect-callout" class="active-context-box hidden">
           <div class="active-ctx-top">
             <div class="active-ctx-title">
-              <span class="provider-dot" style="background:#3b82f6"></span>
-              <span>Google SSO Ready</span>
+              <span>Google SSO ready</span>
             </div>
             <span id="sso-pending-chip" class="sso-pill mono-num">0 pending</span>
           </div>
@@ -117,9 +115,6 @@
       </div>
 
       <div id="sidebar-pane-agent" role="tabpanel" aria-labelledby="tab-btn-agent" class="sidebar-pane hidden">
-        <div class="projects-intro">
-          Pick a project folder on your computer. The agent inspects files, previews changes before touching disk, and lets you undo any edit in one click.
-        </div>
         <div id="agent-folder-card" class="active-context-box"></div>
         <div id="agent-engine-card" class="active-context-box"></div>
         <div id="agent-sidebar-list" class="accounts-list"></div>
@@ -220,7 +215,6 @@
 
         <div id="browser-auth-banner" class="context-banner auth-sync hidden">
           <div class="banner-left">
-            <span class="banner-step">1</span>
             <div class="banner-text-group">
               <strong id="browser-auth-title">Sign in using the browser window that just opened</strong>
               <span id="browser-auth-sub" class="banner-sub">When you're finished, close that window. You'll be signed in here automatically.</span>
@@ -421,10 +415,9 @@
 
           <div id="agent-split-resizer" class="panel-resizer hidden" role="separator" aria-orientation="vertical" title="Drag to resize panels (double-click to reset)"></div>
 
-          <section id="agent-workspace" class="agent-workspace hidden" aria-label="Project Agent Beta">
+          <section id="agent-workspace" class="agent-workspace hidden" aria-label="Project agent">
             <div class="agent-header">
               <div class="agent-header-left">
-                <span class="count-chip beta-chip">Beta</span>
                 <strong id="agent-header-folder">No project folder selected</strong>
                 <span id="agent-header-path" class="agent-header-path mono-num"></span>
               </div>
@@ -515,13 +508,14 @@
             </div>
 
             <div class="agent-composer-wrap">
-              <textarea id="agent-prompt-input" rows="2" placeholder="Ask the agent to inspect, search, organize, or edit files in the selected project folder..."></textarea>
-              <div class="agent-composer-actions">
-                <span id="agent-composer-hint" class="agent-composer-hint">Select a project folder on the left to start.</span>
-                <div class="agent-composer-btns">
-                  <button id="btn-agent-stop" class="banner-btn warning hidden" type="button">Stop</button>
-                  <button id="btn-agent-send" class="banner-btn primary" type="button">Send</button>
-                </div>
+              <div class="agent-composer">
+                <textarea id="agent-prompt-input" rows="1" aria-label="Message the agent" placeholder="Choose a project folder to start"></textarea>
+                <button id="btn-agent-stop" class="agent-composer-btn stop hidden" type="button" title="Stop" aria-label="Stop">
+                  <svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"/></svg>
+                </button>
+                <button id="btn-agent-send" class="agent-composer-btn hidden" type="button" title="Send (Enter). Shift+Enter adds a new line." aria-label="Send">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+                </button>
               </div>
             </div>
           </section>
@@ -554,7 +548,7 @@
               <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
             </span>
             <span class="method-text">
-              <span class="method-title">Use my email <span class="method-tag">Easiest</span></span>
+              <span class="method-title">Use my email <span class="method-tag">easiest</span></span>
               <span id="method-email-desc" class="method-desc">Sign in right here. Type your email, and the AI sends you a code to type in.</span>
             </span>
           </button>

@@ -16,51 +16,56 @@ It is at the bottom left.
 
 1. Type a name you will remember, like `Work` or `School`.
 2. Choose how to sign in:
-   - **Use my email** is the easiest. They send a code to your email. Type that code.
+   - **Use my email** is the easiest. You sign in right in the app, and the AI sends a code to your email. Type that code.
    - **Use my Google account** opens your web browser. Sign in there. You need this one for Gemini.
 3. Click **Continue**.
 
-<img src="images/step-2-choose-sign-in.png" width="850" alt="The Add an account window with two choices: Use my email, or Use my Google account">
+<img src="images/step-2-choose-sign-in.png" width="850" alt="The Add an account window. The name is Work, and there are two choices: Use my email, or Use my Google account">
 
 Have another account? Do steps 1 and 2 again.
 
 ## Step 3: Pick an AI
 
-Click **Claude**, **ChatGPT** or **Gemini** on the left. It opens on the right, and you chat like you always do.
+Click **Claude**, **ChatGPT** or **Gemini** at the top left. It opens on the right, and you chat like you always do.
 
-<img src="images/step-3-pick-ai.png" width="850" alt="Claude, ChatGPT and Gemini listed at the top left, inside a red box">
+Looking for **DeepSeek**, **Qwen** or **Grok**? Scroll down in that list.
+
+The number next to each AI, like `3 ready`, tells you how many of your accounts can use it now.
+
+<img src="images/step-3-pick-ai.png" width="850" alt="Claude, ChatGPT and Gemini at the top left, each with how many accounts are ready, inside a red box">
 
 ## Step 4: Change to another account
 
-Click **Switch account**, or press `Ctrl` + `Tab`.
+Click **Switch account**, or press `Ctrl` + `Tab`. It goes to your next account that still has messages.
 
 You can also click any name in your list of accounts.
 
-<img src="images/step-4-switch-account.png" width="850" alt="The Switch account button on the left, inside a red box">
+<img src="images/step-4-switch-account.png" width="850" alt="The Switch account button on the left, saying 3 of 4 accounts ready, inside a red box">
 
 ## Step 5: When you run out of messages
 
 Click **Out of messages? Switch & let this one rest**.
 
-The app moves you to another account. The empty one shows a timer, like `Back in 2h 14m`, so you know when you can use it again.
+The app moves you to another account. The empty one shows a timer in red, like `Back in 2h 14m`, so you know when you can use it again. If you know it is ready sooner, click **Ready now** next to it.
 
-<img src="images/step-5-out-of-messages.png" width="850" alt="The Out of messages button inside a red box. Below it, the Personal account shows Back in 2h 14m">
+<img src="images/step-5-out-of-messages.png" width="850" alt="The Out of messages button inside a red box. Below it, the Personal account shows Back in 2h 14m and a Ready now button">
 
 That's it. You know how to use the app.
 
 **Were you in the middle of something?** You don't have to explain it again to the next account. [See how to continue your work](CONTINUE-YOUR-WORK.md).
 
-**Want the AI to edit files in a folder on your computer?** Open the **Agent Beta** tab on the left, choose a project folder, and chat directly inside Claude, ChatGPT or Gemini with diff previews and one-click Undo. [Read the Agent Mode guide](AGENT-MODE.md).
+**Want the AI to change files in a folder on your computer?** Open the **Agent** tab on the left and choose a folder. [Read the agent guide](AGENT-MODE.md).
 
-**Tip:** You can drag the right edge of the left sidebar horizontally to make it wider or narrower (double-click the edge to reset it).
+**Tip:** Drag the right edge of the left panel to make it wider or narrower. Double-click the edge to put it back.
 
-## What do the colors mean?
+## What does each account say?
 
-| Color | Meaning |
+| Under the name | Meaning |
 | :--- | :--- |
-| Green, `Ready` | You can use this account now |
-| Gray, `12 messages sent` | You sent some messages here. You can still use it |
-| Red, `Back in 2h 14m` | Out of messages. Wait this long |
+| `Ready` | You can use this account now |
+| `12 messages sent` | You sent some messages here. You can still use it |
+| `Back in 2h 14m`, in red | Out of messages. Wait this long |
+| `Not signed in`, with a **Sign in** button | Click **Sign in** to use it |
 
 ## Keys you can press
 

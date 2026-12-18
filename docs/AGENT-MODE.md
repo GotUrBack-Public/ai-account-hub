@@ -1,21 +1,28 @@
-# Project Agent (Beta)
+# Project Agent
 
 Pick a folder on your computer and let Claude, ChatGPT, or Gemini inspect files, generate images, run approved terminal commands, and apply undoable edits directly in your project.
 
 ## Quick start
 
-1. Click the **Agent Beta** tab on the left sidebar.
-2. Click **Select project folder** and choose a folder on your computer.
-3. Keep **Direct chat** selected (default) and type directly in **Claude**, **ChatGPT**, or **Gemini** like you always do.
+1. Click the **Agent** tab on the left, next to **Projects**.
+2. Click **Choose folder** and pick a folder on your computer.
 
-A slim top bar appears above the AI chat showing your linked folder, file count, live status, and quick controls.
+<img src="images/agent-1-choose-folder.png" width="850" alt="The Agent tab open on the left. The No project folder card has a Choose folder button inside a red box">
+
+3. Keep **Direct chat** selected (the default) and type in **Claude**, **ChatGPT** or **Gemini** like you always do.
+
+A slim bar appears above the chat with your folder's name, how many files it has, what the agent is doing, and quick controls: **Token-Saver**, **Auto-apply**, **Agent ON** (pause or resume the agent) and **Split panel**.
+
+<img src="images/agent-2-direct-chat.png" width="850" alt="The bakery-website folder is open. The bar above the chat, inside a red box, shows 3 files, Ready, Token-Saver, Auto-apply, Agent ON and Split panel">
+
+The folder card on the left has three buttons: **Open** shows the folder in File Explorer, **Change** picks another folder, and **Close** stops working in it. A closed folder stays under **Recent folders**, so you can open it again in one click. The round arrow at the top of the card scans the folder again after you change files yourself.
 
 ## Two interchangeable layouts
 
-Switch between layouts in one click from the top Agent bar, the Split panel header, or the **Agent Beta** sidebar card:
+Switch between layouts in one click from the bar above the chat, the Split panel header, or the **Agent** tab on the left:
 
 - **Direct chat (default):** Claude, ChatGPT, or Gemini keeps the full window. On the first message of a fresh chat, the app shares your folder structure and local tool protocol automatically; follow-up messages pass through untouched. Approval cards only drop down when needed.
-- **Split panel:** Shows the live AI tab on the left and a dedicated Agent feed on the right.
+- **Split panel:** Shows the live AI tab on the left and the agent's own chat on the right. Type in the box at the bottom and press `Enter` to send (`Shift` + `Enter` adds a new line). With an empty chat, it suggests a few starting requests, like **Summarize this project**.
 
 You can drag the vertical edge of the left sidebar (and the divider in **Split panel** mode) horizontally to resize panels. Double-click either divider to snap back to the default width.
 
@@ -38,7 +45,7 @@ Every local change goes through a validation and backup pipeline:
 - **Warns about dangerous commands:** A command that deletes folders, downloads and runs a script, needs admin rights, changes system settings, touches saved passwords or keys, or uploads data shows a red warning with the reasons. Clicking **Run** then asks you to confirm a second time.
 - **Keeps your secrets out of commands:** Commands run without credential environment variables such as API keys, cloud tokens and passwords (`*_TOKEN`, `*_SECRET`, `AWS_*`, `GITHUB_*`, ...). If a build really needs one, run that build yourself in your own terminal.
 - **Keeps a record:** Every command you approve, reject or run is written to `agent-command-audit.jsonl` in the app's data folder.
-- **One-click Undo:** Every applied batch is written to an undo journal with file backups. Click **Undo** in the top Agent bar or the **Recent edits (Undo)** sidebar list to restore previous contents. Undo checks file hashes so manual edits you made afterward are not silently overwritten.
+- **One-click Undo:** Every applied batch is written to an undo journal with file backups. Click **Undo** in the bar above the chat, or in the **Recent edits** list in the **Agent** tab, to restore previous contents. Undo checks file hashes so manual edits you made afterward are not silently overwritten.
 
 ## Saving free quota with Token-Saver
 
@@ -51,7 +58,7 @@ Every local change goes through a validation and backup pipeline:
 
 ## Optional API (BYOK) mode
 
-Prefer your own API key or a local model instead of web tabs? Switch from **Web AI** to **API (BYOK)** in the **Agent Beta** tab and click **Configure API**. Built-in presets cover **Groq**, **Ollama (Local)**, **OpenAI**, **OpenRouter**, and **Gemini API**. API keys are encrypted on disk via OS credential storage (`safeStorage`) and are never written in plaintext when encryption is available.
+Prefer your own API key or a local model instead of web tabs? Switch from **Web AI** to **API (BYOK)** in the **Agent** tab and click **Configure API**. Built-in presets cover **Groq**, **Ollama (Local)**, **OpenAI**, **OpenRouter**, and **Gemini API**. API keys are encrypted on disk via OS credential storage (`safeStorage`) and are never written in plaintext when encryption is available.
 
 ---
 

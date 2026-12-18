@@ -13,6 +13,32 @@ const { buildDocxBufferFromText } = require('./document-tools');
 const MAX_OPERATIONS = 500;
 const MAX_WRITE_BYTES = 1024 * 1024; // 1 MB per file write
 
+/** True when the text has line breaks and every one is Windows-style (\r\n) */
+function usesOnlyCrlf(text) {
+  const lf = (String(text).match(/\n/g) || []).length;
+  return lf > 0 && (String(text).match(/\r\n/g) || []).length === lf;
+}
+
+/** Fingerprint of a file's text, to notice it changed between showing a plan and applying it */
+function fingerprintText(text) {
+  return crypto.createHash('sha256').update(String(text), 'utf8').digest('hex');
+}
+
+function toCrlf(text) {
+  return String(text).replace(/\r?\n/g, '\r\n');
+}
+
+/**
+ * Make new text for an existing file look like that file: same line breaks, same BOM.
+ * Models write \n even when the file uses \r\n, which would leave a file with mixed line breaks.
+ */
+function matchFileStyle(newText, oldText) {
+  let out = String(newText);
+  if (usesOnlyCrlf(oldText)) out = toCrlf(out);
+  if (String(oldText).startsWith('\uFEFF') && !out.startsWith('\uFEFF')) out = `\uFEFF${out}`;
+  return out;
+}
+
 function makeTxId(now = Date.now()) {
   const stamp = new Date(now).toISOString().replace(/[-:.TZ]/g, '').slice(0, 14);
   return `tx_${stamp}_${crypto.randomBytes(3).toString('hex')}`;
@@ -364,11 +390,15 @@ function validatePlan({ summary = 'Workspace changes', operations = [] }, worksp
     }
 
     if (op === 'write_text_file') {
-      const content = typeof step.content === 'string' ? step.content : null;
-      if (content === null) {
+      const rawContent = typeof step.content === 'string' ? step.content : null;
+      if (rawContent === null) {
         errors.push({ index: i, message: 'write_text_file requires a string content.' });
         continue;
       }
+      const kindBefore = sim.getKind(targetNorm.path);
+      const content = kindBefore === 'file'
+        ? matchFileStyle(rawContent, sim.getFileContent(targetNorm.path) || '')
+        : rawContent;
       const byteLen = Buffer.byteLength(content, 'utf8');
       if (byteLen > MAX_WRITE_BYTES) {
         errors.push({ index: i, message: `write_text_file exceeds ${MAX_WRITE_BYTES} bytes (${byteLen}).` });
@@ -390,6 +420,7 @@ function validatePlan({ summary = 'Workspace changes', operations = [] }, worksp
         relativeTarget: targetNorm.relativePath,
         content,
         existed,
+        baseHash: existed ? fingerprintText(oldContent) : null,
         destructive: existed,
         diffPreview: existed
           ? buildCompactDiff(oldContent, content)
@@ -448,16 +479,24 @@ function validatePlan({ summary = 'Workspace changes', operations = [] }, worksp
         errors.push({ index: i, message: `Could not read ${targetNorm.relativePath}.` });
         continue;
       }
-      const firstIdx = curContent.indexOf(findStr);
+      if (curContent.includes('\u0000')) {
+        errors.push({ index: i, message: `${targetNorm.relativePath} is not plain UTF-8 text (binary or UTF-16), so it cannot be patched safely.` });
+        continue;
+      }
+      // The file uses Windows line breaks but the snippet was written with \n: match and write it the file's way
+      const crlfFile = usesOnlyCrlf(curContent);
+      const findUse = crlfFile && !curContent.includes(findStr) ? toCrlf(findStr) : findStr;
+      const replaceUse = crlfFile ? toCrlf(replaceStr) : replaceStr;
+      const firstIdx = curContent.indexOf(findUse);
       if (firstIdx === -1) {
         errors.push({ index: i, message: `Target snippet not found in ${targetNorm.relativePath}.` });
         continue;
       }
-      if (curContent.indexOf(findStr, firstIdx + 1) !== -1) {
+      if (curContent.indexOf(findUse, firstIdx + 1) !== -1) {
         errors.push({ index: i, message: `Target snippet matches multiple locations in ${targetNorm.relativePath}; include more surrounding context.` });
         continue;
       }
-      const nextContent = curContent.slice(0, firstIdx) + replaceStr + curContent.slice(firstIdx + findStr.length);
+      const nextContent = curContent.slice(0, firstIdx) + replaceUse + curContent.slice(firstIdx + findUse.length);
       if (Buffer.byteLength(nextContent, 'utf8') > MAX_WRITE_BYTES) {
         errors.push({ index: i, message: `Patched file exceeds ${MAX_WRITE_BYTES} bytes.` });
         continue;
@@ -473,6 +512,7 @@ function validatePlan({ summary = 'Workspace changes', operations = [] }, worksp
         replace: replaceStr,
         content: nextContent,
         existed: true,
+        baseHash: fingerprintText(curContent),
         destructive: true,
         diffPreview: buildCompactDiff(curContent, nextContent),
         label: `PATCH ${targetNorm.relativePath}`
@@ -704,6 +744,15 @@ class PlanExecutor {
             rec.status = 'done';
           }
         } else if (spec.op === 'write_text_file' || spec.op === 'patch_text_file' || spec.op === 'export_docx') {
+          // The plan was made from the file as it was then: if it changed while waiting for approval
+          // (edited by hand, or by another tool), writing now would silently throw those changes away
+          if (spec.op !== 'export_docx' && spec.baseHash !== undefined) {
+            const nowExists = fs.existsSync(spec.target);
+            const nowHash = nowExists ? fingerprintText(fs.readFileSync(spec.target, 'utf8')) : null;
+            if (nowHash !== spec.baseHash) {
+              throw new Error(`${spec.relativeTarget} changed after this plan was made, so it was left alone. Ask again for a fresh plan.`);
+            }
+          }
           fs.mkdirSync(path.dirname(spec.target), { recursive: true });
           const existed = fs.existsSync(spec.target);
           if (existed) {

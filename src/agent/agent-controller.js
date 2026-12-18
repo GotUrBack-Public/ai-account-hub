@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { readJsonFileSafely } = require('../safe-json');
 
 const { summarizeFolder, findFiles, normalizeWorkspacePath, getDefaultProtectedRoots } = require('./workspace-tools');
 const { JournalStore, PlanExecutor, validatePlan } = require('./plan-engine');
@@ -126,8 +127,8 @@ class AgentController {
   _loadConfig() {
     const base = this._defaultConfig();
     try {
-      if (fs.existsSync(this.configFile)) {
-        const raw = JSON.parse(fs.readFileSync(this.configFile, 'utf8'));
+      const { data: raw } = readJsonFileSafely(this.configFile);
+      if (raw) {
         return {
           ...base,
           ...raw,
@@ -394,6 +395,26 @@ class AgentController {
     this._saveConfig();
 
     this._refreshSummaryOnly();
+    this._resetWorkspaceSession();
+    if (this.onDirectConfigChanged) this.onDirectConfigChanged();
+    this._emitState();
+    return { ok: true, state: this.getState() };
+  }
+
+  // Stop working in the current folder. It stays in recents, so reopening is one click.
+  closeDirectory() {
+    if (!this.config.workspaceDir) return this.getState();
+    if (this.busy) this.stopRun();
+    this.config.workspaceDir = null;
+    this.workspaceSummary = null;
+    this._saveConfig();
+    this._resetWorkspaceSession();
+    if (this.onDirectConfigChanged) this.onDirectConfigChanged();
+    this._emitState();
+    return this.getState();
+  }
+
+  _resetWorkspaceSession() {
     this.session = null;
     this.client = null;
     this.messages = [];
@@ -408,9 +429,6 @@ class AgentController {
     this.outgoingLog = [];
     this.totalBytesSent = 0;
     this.activity = 'Ready';
-    if (this.onDirectConfigChanged) this.onDirectConfigChanged();
-    this._emitState();
-    return { ok: true, state: this.getState() };
   }
 
   removeRecentDirectory(dirPath) {

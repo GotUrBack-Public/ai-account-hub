@@ -433,6 +433,26 @@ function looksBinary(buf) {
   return nullCount > 0;
 }
 
+/**
+ * File bytes as text. UTF-8 (its BOM dropped), or UTF-16 when the file starts with a UTF-16 BOM
+ * (Notepad and PowerShell `>` save files that way on Windows). null when it is binary.
+ * @param {Buffer} buf
+ * @returns {{ text: string, encoding: string } | null}
+ */
+function decodeTextBuffer(buf) {
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    const body = buf.subarray(2, 2 + ((buf.length - 2) & ~1));
+    return { text: body.toString('utf16le'), encoding: 'utf-16le' };
+  }
+  if (buf.length >= 2 && buf[0] === 0xfe && buf[1] === 0xff) {
+    const body = Buffer.from(buf.subarray(2, 2 + ((buf.length - 2) & ~1)));
+    return { text: body.swap16().toString('utf16le'), encoding: 'utf-16be' };
+  }
+  if (looksBinary(buf)) return null;
+  const text = buf.toString('utf8');
+  return { text: text.charCodeAt(0) === 0xfeff ? text.slice(1) : text, encoding: 'utf-8' };
+}
+
 function readTextFile(targetPath, workspaceRoot, { maxBytes = 16_000, startLine = null, endLine = null } = {}) {
   const norm = normalizeWorkspacePath(targetPath, workspaceRoot, { allowRoot: false });
   if (!norm.path) return { ok: false, error: norm.error, contentBytes: 0, json: toolError(norm.error) };
@@ -465,18 +485,21 @@ function readTextFile(targetPath, workspaceRoot, { maxBytes = 16_000, startLine 
     return { ok: false, error: err.message, contentBytes: 0, json: toolError(err.message) };
   }
 
-  if (looksBinary(buf)) {
+  const decoded = decodeTextBuffer(buf);
+  if (!decoded) {
     const msg = `Binary file cannot be read as text: ${norm.relativePath} (${formatBytes(stat.size)})`;
     return { ok: false, error: msg, contentBytes: 0, json: toolError(msg) };
   }
 
-  let text = buf.toString('utf8');
-  let truncated = buf.length < stat.size;
+  let text = decoded.text;
+  const readWholeFile = buf.length >= stat.size;
+  let truncated = !readWholeFile;
   let totalLines = null;
 
   if (startLine != null || endLine != null) {
     const lines = text.split(/\r?\n/);
-    totalLines = lines.length;
+    // Only the first 256 KB is read for a line range: a count of those lines would be wrong for the file
+    totalLines = readWholeFile ? lines.length : null;
     const s = Math.max(1, Number(startLine) || 1);
     const e = Math.min(lines.length, Number(endLine) || lines.length);
     text = lines.slice(s - 1, e).map((l, idx) => `${s + idx}: ${l}`).join('\n');
@@ -495,6 +518,7 @@ function readTextFile(targetPath, workspaceRoot, { maxBytes = 16_000, startLine 
     relative_path: norm.relativePath,
     size_bytes: stat.size,
     ...(totalLines != null ? { total_lines: totalLines } : {}),
+    ...(decoded.encoding !== 'utf-8' ? { encoding: decoded.encoding } : {}),
     truncated,
     content: text
   };
@@ -552,10 +576,11 @@ function searchText(query, workspaceRoot, { targetDir = '.', filePattern = '*', 
       } catch (_) {
         continue;
       }
-      if (looksBinary(buf)) continue;
+      const decoded = decodeTextBuffer(buf);
+      if (!decoded) continue;
 
       const rel = path.relative(absRoot, full).replace(/\\/g, '/');
-      const lines = buf.toString('utf8').split(/\r?\n/);
+      const lines = decoded.text.split(/\r?\n/);
       for (let i = 0; i < lines.length && hits.length < cap; i++) {
         if (lines[i].toLowerCase().includes(queryLow)) {
           hits.push({

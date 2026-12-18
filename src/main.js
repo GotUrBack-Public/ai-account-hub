@@ -668,10 +668,24 @@ function ensurePartitionConfigured(account) {
   });
 
   let cookieTimer = null;
-  sess.cookies.on('changed', (_event, cookie) => {
+  sess.cookies.on('changed', (_event, cookie, cause, removed) => {
     const d = (cookie && cookie.domain) || '';
     if (!d.includes('google.com') && !d.includes('claude.ai') && !d.includes('chatgpt.com') && !d.includes('openai.com')) {
       return;
+    }
+    // A login cookie really deleted (signed out, expired), not just refreshed: forget that the
+    // page once confirmed the login, or the account would stay "signed in" until the app restarts
+    if (removed && cause !== 'overwrite') {
+      const name = (cookie && cookie.name) || '';
+      const lost =
+        d.includes('claude.ai') && name === 'sessionKey' ? 'claude'
+          : (d.includes('chatgpt.com') || d.includes('openai.com')) && isGptAuthCookieName(name) ? 'gpt'
+            : d.includes('google.com') && (name === 'SID' || name === '__Secure-1PSID' || name === '__Secure-3PSID') ? 'gemini'
+              : null;
+      const live = lost ? liveVerifiedAuthByAccount.get(account.id) : null;
+      if (live && live[lost]) {
+        liveVerifiedAuthByAccount.set(account.id, { ...live, [lost]: false });
+      }
     }
     if (cookieTimer) clearTimeout(cookieTimer);
     cookieTimer = setTimeout(() => {
@@ -1582,7 +1596,7 @@ async function injectAndContinueOnView({
   }
 }
 
-function handleDetectedRateLimit({ accountId, providerId, bannerText, pendingComposerText = '' }) {
+function handleDetectedRateLimit({ accountId, providerId, bannerText, pendingComposerText = '', source = 'stream' }) {
   const acct = store.getAccountById(accountId);
   if (!acct || !PROVIDER_IDS.includes(providerId)) return;
   // Ignore "limit" signals from accounts that aren't signed in (e.g. login pages)
@@ -1590,6 +1604,20 @@ function handleDetectedRateLimit({ accountId, providerId, bannerText, pendingCom
 
   const viewKey = `${providerId}::${accountId}`;
   const agentHandlingTurn = Boolean(agentController && agentController.isHandlingTurnForView(viewKey));
+
+  // A notice read off the page stays on screen after it was handled (and after "Ready now").
+  // Re-reading it must not restart the timer, re-show the banner or switch accounts again.
+  if (source === 'page-text') {
+    if (store.isRepeatLimitNotice(accountId, providerId, bannerText)) return;
+    store.noteLimitNotice(accountId, providerId, bannerText);
+    const resting = store.computeProviderStatus(acct, providerId).status === 'cooldown';
+    if (resting && !agentHandlingTurn) {
+      // Already known to be out of messages: only take a better reset time from the notice, if it has one
+      store.markCooldown(accountId, providerId, { resetText: bannerText, reason: bannerText || 'Auto-detected rate limit' });
+      broadcastSnapshot();
+      return;
+    }
+  }
 
   if (contextEngine) {
     contextEngine.markInFlightInterrupted({
@@ -1768,7 +1796,7 @@ function registerIpcHandlers() {
   ipc.handle('hub:clear-cooldown', (_e, { accountId, providerId, resetWindowUsage = false }) => {
     const pid = providerId || store.getActiveProvider();
     if (accountId) {
-      store.clearCooldown(accountId, pid, { resetWindowUsage });
+      store.clearCooldown(accountId, pid, { resetWindowUsage, byUser: true });
       broadcastSnapshot();
     }
     return store.getSnapshot();
@@ -1800,7 +1828,12 @@ function registerIpcHandlers() {
   });
 
   ipc.handle('hub:add-bulk-accounts', (_e, rawText) => {
+    const idsBefore = store.getAccounts().map((a) => a.id);
     const { added, skippedCount } = store.addBulkAccounts(rawText, { source: 'bulk' });
+    // The empty starter "Account 1" is dropped when real accounts come in: close its page too
+    for (const id of idsBefore) {
+      if (!store.getAccountById(id)) destroyAllViewsForAccount(id);
+    }
     if (added.length > 0) {
       store.setActiveAccount(added[0].id, store.getActiveProvider());
       showActiveProviderAccount();
@@ -1814,7 +1847,7 @@ function registerIpcHandlers() {
     if (acct) {
       for (const entry of viewPool.values()) {
         if (entry.accountId === accountId) {
-          sendAccountConfigToView(entry.view.webContents, acct);
+          sendAccountConfigToView(entry.view.webContents, acct, entry.providerId);
         }
       }
       showActiveProviderAccount();
@@ -1838,6 +1871,7 @@ function registerIpcHandlers() {
       browserAuth.removeAccountProfile(accountId);
     }
     store.removeAccount(accountId);
+    liveVerifiedAuthByAccount.delete(accountId);
     showActiveProviderAccount();
     broadcastSnapshot();
     return store.getSnapshot();
@@ -2110,7 +2144,7 @@ function registerIpcHandlers() {
     store.updatePreferences(patch);
     for (const entry of viewPool.values()) {
       const acct = store.getAccountById(entry.accountId);
-      if (acct) sendAccountConfigToView(entry.view.webContents, acct);
+      if (acct) sendAccountConfigToView(entry.view.webContents, acct, entry.providerId);
     }
     broadcastSnapshot();
     return store.getSnapshot();
@@ -2333,7 +2367,17 @@ function registerIpcHandlers() {
     });
   });
 
-  ipc.on('ai-view:assistant-turn', (_e, { accountId, providerId, text, toolCalls, artifacts, status, interruptReason }) => {
+  ipc.on('ai-view:assistant-turn', (_e, { accountId, providerId, text, toolCalls, artifacts, status, interruptReason, fromLiveStream }) => {
+    // A full reply streamed in on an account we think is out of messages: its messages are back.
+    // Not for ChatGPT, which keeps answering on a smaller model after its limit.
+    if (fromLiveStream && status === 'complete' && providerId !== 'gpt' && PROVIDER_IDS.includes(providerId)) {
+      const acct = accountId ? store.getAccountById(accountId) : null;
+      if (acct && store.computeProviderStatus(acct, providerId).status === 'cooldown') {
+        store.clearCooldown(accountId, providerId);
+        broadcastSnapshot();
+        sendToast(`${acct.label} answered on ${PROVIDERS[providerId].name}, so it is marked ready again`, 'success');
+      }
+    }
     if (agentController && accountId && providerId && status !== 'interrupted') {
       agentController.handleDirectChatAssistantTurn({
         providerName: (PROVIDERS[providerId] && PROVIDERS[providerId].name) || providerId,
@@ -2527,8 +2571,12 @@ function registerIpcHandlers() {
     const currentStatus = acct ? store.computeProviderStatus(acct, providerId) : null;
     const isOnCooldown = Boolean(currentStatus && currentStatus.status === 'cooldown');
     const isSameInterruptedAccount = Boolean(acct && sourcePid === providerId && sourceAcctId === acct.id);
+    // "Ready now" clicked after the cut-off: the user says this account has messages again, so continue here
+    const cutOffAt = Math.max((pending && pending.updatedAt) || 0, (interrupted && interrupted.timestamp) || 0);
+    const markedReadyAt = acct && acct.usage && acct.usage[providerId] ? acct.usage[providerId].markedReadyAt || 0 : 0;
+    const userSaysReady = Boolean(isSameInterruptedAccount && !isOnCooldown && markedReadyAt > cutOffAt);
 
-    if (isSameInterruptedAccount || isOnCooldown) {
+    if ((isSameInterruptedAccount && !userSaysReady) || isOnCooldown) {
       // Check if we can switch to a ready account on this provider first
       const preferredTarget =
         pending &&
@@ -2606,7 +2654,8 @@ function registerIpcHandlers() {
     const compiledPreview = contextEngine.compileHandoffForView({
       providerId: 'export',
       accountId: 'preview',
-      userPrompt: ''
+      userPrompt: '',
+      contextId: ctx.id
     });
     return {
       name: ctx.name,
@@ -2810,7 +2859,7 @@ function registerIpcHandlers() {
     return { active: false };
   });
 
-  /* ---------- Agent (Beta) Workspace IPC ---------- */
+  /* ---------- Agent Workspace IPC ---------- */
 
   ipc.handle('agent:get-state', () => {
     return agentController ? agentController.getState() : null;
@@ -2846,6 +2895,10 @@ function registerIpcHandlers() {
     const known = recent.some((d) => (process.platform === 'win32' ? d.toLowerCase() === wanted.toLowerCase() : d === wanted));
     if (!known) return { ok: false, error: 'Pick the folder with Browse first.' };
     return agentController.selectDirectory(wanted);
+  });
+
+  ipc.handle('agent:close-directory', () => {
+    return agentController ? agentController.closeDirectory() : null;
   });
 
   ipc.handle('agent:remove-recent-dir', (_e, dirPath) => {

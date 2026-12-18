@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { readJsonFileSafely, keepDamagedFile } = require('./safe-json');
 const {
   inferLanguageFromFilename,
   extractPartialToolJsonFields,
@@ -91,8 +92,9 @@ class ContextEngine {
   _loadOrInit() {
     try {
       fs.mkdirSync(this.assetsDir, { recursive: true });
-      if (fs.existsSync(this.stateFile)) {
-        const raw = JSON.parse(fs.readFileSync(this.stateFile, 'utf8'));
+      // A damaged file is kept aside (never overwritten), so saved projects can still be recovered
+      const { data: raw } = readJsonFileSafely(this.stateFile);
+      if (raw) {
         const normalized = this._normalize(raw);
         const hadEphemeralData = Boolean(raw?.ephemeralSession && (
           (raw.ephemeralSession.turns && raw.ephemeralSession.turns.length > 0) ||
@@ -110,6 +112,7 @@ class ContextEngine {
       }
     } catch (err) {
       console.error('Failed loading ContextEngine state, creating fresh:', err.message);
+      keepDamagedFile(this.stateFile);
     }
     const fresh = this._defaultState();
     this._save(fresh);
@@ -283,7 +286,7 @@ class ContextEngine {
   createProject({ name, objective = '', color = null, adoptCurrentEphemeral = false, activate = true } = {}) {
     const idx = this.state.projects.length;
     const chosenColor = color || PROJECT_COLORS[idx % PROJECT_COLORS.length];
-    const cleanName = String(name || `Project ${idx + 1}`).trim();
+    const cleanName = String(name || '').trim() || `Project ${idx + 1}`;
     const now = Date.now();
 
     let proj;
@@ -385,14 +388,11 @@ class ContextEngine {
     const [removed] = this.state.projects.splice(idx, 1);
     this._deleteAssetFilesForContext(removed);
 
+    // Deleting the open project goes back to the scratch session, never into another project
+    // (the next messages would be saved into, and handed off from, a project you did not pick)
     if (this.state.activeProjectId === projectId) {
-      if (this.state.projects.length > 0) {
-        this.state.activeProjectId = this.state.projects[0].id;
-        this.state.activeMode = 'project';
-      } else {
-        this.state.activeProjectId = null;
-        this.state.activeMode = 'ephemeral';
-      }
+      this.state.activeProjectId = null;
+      this.state.activeMode = 'ephemeral';
     }
     this.save();
     return true;
@@ -1582,8 +1582,10 @@ class ContextEngine {
     return rawPrompt.trim();
   }
 
-  compileHandoffForView({ providerId, accountId, userPrompt = '', resumeInterrupted = false }) {
-    const ctx = this.getActiveContext();
+  compileHandoffForView({ providerId, accountId, userPrompt = '', resumeInterrupted = false, contextId = null }) {
+    // contextId: brief for that project (e.g. exporting one), otherwise for the open one
+    const picked = contextId === 'ephemeral_active' ? this.state.ephemeralSession : (contextId ? this.getProjectById(contextId) : null);
+    const ctx = picked || this.getActiveContext();
     const compiled = compileSmartHandoff(ctx, {
       userPrompt,
       targetProvider: providerId,

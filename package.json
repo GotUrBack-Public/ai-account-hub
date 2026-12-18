@@ -13,6 +13,7 @@
     "coverage": "c8 npm test",
     "typecheck": "tsc -p tsconfig.json",
     "canary:selectors": "electron scripts/selector-canary.js",
+    "screenshots": "electron scripts/capture-screenshots.js",
     "dist:win": "electron-builder --win nsis portable",
     "dist:linux": "electron-builder --linux AppImage tar.gz",
     "dist:mac": "electron-builder --mac dmg"
