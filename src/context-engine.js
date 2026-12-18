@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const { readJsonFileSafely, keepDamagedFile } = require('./safe-json');
 const {
   inferLanguageFromFilename,
+  inferMimeTypeFromFilename,
   extractPartialToolJsonFields,
   isFileInputAcceptCompatible
 } = require('./stream-parsing');
@@ -20,7 +21,10 @@ const {
   stripConversationalFluff,
   summarizeTurnOneLine,
   extractConstraintsFromPrompt,
-  classifyUploadedAssetIntent
+  classifyUploadedAssetIntent,
+  isImageAsset,
+  isBinaryDocumentFilename,
+  assistantReportsMissingFiles
 } = require('./handoff/relevance');
 const { compileSmartHandoff } = require('./handoff/compiler');
 
@@ -58,7 +62,8 @@ function createEmptyContextRecord({
     assets: [],
     lastInterruptedTurn: null,
     pendingHandoff: null,
-    syncedViews: {}
+    syncedViews: {},
+    pendingAttachmentsByView: {}
   };
 }
 
@@ -130,6 +135,9 @@ class ContextEngine {
       now: rec?.createdAt || Date.now()
     });
     const syncedViews = rec?.syncedViews && typeof rec.syncedViews === 'object' ? { ...rec.syncedViews } : {};
+    const pendingAttachmentsByView = rec?.pendingAttachmentsByView && typeof rec.pendingAttachmentsByView === 'object'
+      ? { ...rec.pendingAttachmentsByView }
+      : {};
 
     // Interrupted handoffs only survive app restarts for Projects, never ephemeral sessions
     let lastInterruptedTurn = resolvedType === 'project' ? (rec?.lastInterruptedTurn || null) : null;
@@ -158,7 +166,8 @@ class ContextEngine {
       assets: Array.isArray(rec?.assets) ? rec.assets : [],
       lastInterruptedTurn,
       pendingHandoff,
-      syncedViews
+      syncedViews,
+      pendingAttachmentsByView
     };
   }
 
@@ -457,6 +466,33 @@ class ContextEngine {
     if (!ctx || !providerId || !accountId) return;
     const key = `${providerId}::${accountId}`;
     ctx.syncedViews[key] = revision != null ? revision : ctx.revision;
+    if (ctx.pendingAttachmentsByView && ctx.pendingAttachmentsByView[key]) {
+      delete ctx.pendingAttachmentsByView[key];
+    }
+    this.save();
+  }
+
+  recordViewAttachmentOutcome({ providerId, accountId, attachedAssetIds = [], failedAssetIds = [], contextId = null } = {}) {
+    const ctx = contextId
+      ? (contextId === 'ephemeral_active' ? this.state.ephemeralSession : this.getProjectById(contextId))
+      : this.getActiveContext();
+    if (!ctx || !providerId || !accountId) return;
+    const key = `${providerId}::${accountId}`;
+    if (!ctx.pendingAttachmentsByView || typeof ctx.pendingAttachmentsByView !== 'object') {
+      ctx.pendingAttachmentsByView = {};
+    }
+    const pending = new Set(Array.isArray(ctx.pendingAttachmentsByView[key]) ? ctx.pendingAttachmentsByView[key] : []);
+    for (const id of attachedAssetIds || []) {
+      if (id) pending.delete(id);
+    }
+    for (const id of failedAssetIds || []) {
+      if (id) pending.add(id);
+    }
+    if (pending.size > 0) {
+      ctx.pendingAttachmentsByView[key] = [...pending];
+    } else {
+      delete ctx.pendingAttachmentsByView[key];
+    }
     this.save();
   }
 
@@ -650,6 +686,9 @@ class ContextEngine {
   }) {
     const ctx = this.getActiveContext();
     const cleanName = sanitizeFilename(filename || 'asset.bin');
+    const resolvedMimeType = (!mimeType || mimeType === 'application/octet-stream')
+      ? inferMimeTypeFromFilename(cleanName, 'application/octet-stream')
+      : mimeType;
 
     let buf = null;
     if (typeof textContent === 'string') {
@@ -660,9 +699,10 @@ class ContextEngine {
     }
 
     const sizeBytes = buf ? buf.length : 0;
-    // Deduplicate identical filename + size uploaded within 15 seconds
+    // Deduplicate identical filename + size within 15s (or 120s for identical generated downloads)
+    const dupWindowMs = kind === 'generated' ? 120_000 : 15_000;
     const dup = ctx.assets.find(
-      (a) => a.filename === cleanName && a.sizeBytes === sizeBytes && now - a.createdAt < 15_000
+      (a) => a.filename === cleanName && a.sizeBytes === sizeBytes && a.kind === kind && now - a.createdAt < dupWindowMs
     );
     if (dup) return dup;
 
@@ -680,6 +720,7 @@ class ContextEngine {
       }
     }
 
+    const prevRevision = ctx.revision;
     ctx.revision += 1;
     const assetId = makeId('asset');
     let diskFile = null;
@@ -695,7 +736,7 @@ class ContextEngine {
 
     const isTextLike =
       typeof textContent === 'string' ||
-      /^(?:text\/|application\/(?:json|javascript|xml|sql|x-sh|x-python))/i.test(mimeType) ||
+      /^(?:text\/|application\/(?:json|javascript|xml|sql|x-sh|x-python))/i.test(resolvedMimeType) ||
       /\.(?:txt|md|html|css|js|ts|jsx|tsx|py|json|csv|sql|yml|yaml|sh|xml|svg)$/i.test(cleanName);
 
     const textPreview = isTextLike && buf
@@ -736,7 +777,7 @@ class ContextEngine {
       if (resolvedIntent || resolvedIntentCategory) {
         const classified = classifyUploadedAssetIntent({
           filename: cleanName,
-          mimeType,
+          mimeType: resolvedMimeType,
           promptText: associatedPrompt
         });
         resolvedIntentCategory = resolvedIntentCategory || classified.intentCategory;
@@ -745,7 +786,7 @@ class ContextEngine {
       } else if (inFlight || recentUnansweredUserTurn) {
         const classified = classifyUploadedAssetIntent({
           filename: cleanName,
-          mimeType,
+          mimeType: resolvedMimeType,
           promptText: associatedPrompt
         });
         resolvedIntentCategory = classified.intentCategory;
@@ -757,7 +798,7 @@ class ContextEngine {
       } else {
         const provisional = classifyUploadedAssetIntent({
           filename: cleanName,
-          mimeType,
+          mimeType: resolvedMimeType,
           promptText: associatedPrompt
         });
         resolvedIntentCategory = provisional.intentCategory;
@@ -771,7 +812,7 @@ class ContextEngine {
       id: assetId,
       revision: ctx.revision,
       filename: cleanName,
-      mimeType,
+      mimeType: resolvedMimeType,
       sizeBytes,
       kind,
       intent: resolvedIntent,
@@ -810,8 +851,10 @@ class ContextEngine {
       });
     }
 
-    if (providerId && accountId) {
-      ctx.syncedViews[`${providerId}::${accountId}`] = ctx.revision;
+    // Only advance this view's sync pointer if it was already caught up to prevRevision;
+    // otherwise keep its older pointer so pending handoffs from other views still trigger.
+    if (viewKey && ((ctx.syncedViews[viewKey] || 0) >= prevRevision)) {
+      ctx.syncedViews[viewKey] = ctx.revision;
     }
     ctx.updatedAt = now;
     this.save();
@@ -850,13 +893,27 @@ class ContextEngine {
 
   _refreshUploadedAssetPurposes(ctx, { turn, producedFilenames = [], isInterrupted = false }) {
     if (!ctx || !Array.isArray(ctx.assets) || ctx.assets.length === 0) return;
+    const reportsMissingFiles = !isInterrupted && assistantReportsMissingFiles(turn.rawText || turn.text || '');
     const turnHadInterruptedArtifact = producedFilenames.some((fn) => {
       const art = ctx.artifacts && ctx.artifacts[String(fn).toLowerCase()];
       return art && art.status === 'interrupted';
     });
+    const hasGeneratedDocumentSince = (sinceRev) =>
+      ctx.assets.some((ga) =>
+        ga &&
+        ga.kind === 'generated' &&
+        (ga.revision || 0) >= sinceRev &&
+        isBinaryDocumentFilename(ga.filename)
+      );
+    const hasNonImageGeneratedAssetSince = (sinceRev) =>
+      ctx.assets.some((ga) =>
+        ga &&
+        ga.kind === 'generated' &&
+        (ga.revision || 0) >= sinceRev &&
+        !isImageAsset(ga)
+      );
     const hasGeneratedSince = (sinceRev) =>
-      producedFilenames.length > 0 ||
-      ctx.assets.some((ga) => ga && ga.kind === 'generated' && (ga.revision || 0) >= sinceRev);
+      producedFilenames.length > 0 || hasNonImageGeneratedAssetSince(sinceRev);
 
     for (const asset of ctx.assets) {
       if (!asset || asset.kind !== 'uploaded' || asset.purposeStatus !== 'active') continue;
@@ -866,6 +923,12 @@ class ContextEngine {
       if (isInterrupted || turnHadInterruptedArtifact) {
         asset.purposeStatus = 'active';
         asset.purposeReason = 'Turn interrupted before finishing — keep file for continuation';
+        continue;
+      }
+
+      if (reportsMissingFiles) {
+        asset.purposeStatus = 'active';
+        asset.purposeReason = 'AI reported missing file — keep for re-attachment';
         continue;
       }
 
@@ -879,6 +942,21 @@ class ContextEngine {
         asset.purposeStatus = 'served';
         asset.servedAtRevision = turn.revision;
         asset.purposeReason = 'Inspected and answered in completed turn';
+        continue;
+      }
+
+      // Binary working documents (.docx, .pdf, .xlsx, .pptx, ...) cannot be reconstructed from text
+      // alone and a helper Python script in markdown is not the final document output: keep active
+      // until a generated downloadable file asset is actually captured.
+      if (isBinaryDocumentFilename(asset.filename)) {
+        if (hasGeneratedDocumentSince(triggerRev)) {
+          asset.purposeStatus = 'served';
+          asset.servedAtRevision = turn.revision;
+          asset.purposeReason = 'Updated output document captured';
+        } else {
+          asset.purposeStatus = 'active';
+          asset.purposeReason = 'Working document — keep attached until output file is captured';
+        }
         continue;
       }
 
@@ -922,6 +1000,7 @@ class ContextEngine {
       return lastTurn;
     }
 
+    const prevRevision = ctx.revision;
     ctx.revision += 1;
     const viewKey = `${providerId}::${accountId}`;
 
@@ -981,7 +1060,9 @@ class ContextEngine {
       promptText: strippedHandoff,
       now
     });
-    ctx.syncedViews[viewKey] = ctx.revision;
+    if ((ctx.syncedViews[viewKey] || 0) >= prevRevision) {
+      ctx.syncedViews[viewKey] = ctx.revision;
+    }
     ctx.updatedAt = now;
 
     // Initialize in-flight expectation so if HTTP 429 immediately blocks the reply, the prompt is marked interrupted!

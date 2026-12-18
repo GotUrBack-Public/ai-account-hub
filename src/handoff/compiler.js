@@ -8,6 +8,9 @@ const {
   tokenizeForRelevance,
   stripConversationalFluff,
   isAssetExplicitlyReferenced,
+  isImageAsset,
+  hasImplicitModificationIntent,
+  isBinaryDocumentFilename,
   findReferencedArtifactKeys
 } = require('./relevance');
 
@@ -40,7 +43,11 @@ function compileSmartHandoff(context, {
 
   const viewKey = targetProvider && targetAccountId ? `${targetProvider}::${targetAccountId}` : '';
   const rawSyncedRev = (viewKey && context.syncedViews && context.syncedViews[viewKey]) || 0;
-  if (rawSyncedRev >= context.revision && !resumeInterrupted) {
+  const pendingAssetIds = (viewKey && context.pendingAttachmentsByView && Array.isArray(context.pendingAttachmentsByView[viewKey]))
+    ? context.pendingAttachmentsByView[viewKey]
+    : [];
+  const pendingAssetSet = new Set(pendingAssetIds);
+  if (rawSyncedRev >= context.revision && !resumeInterrupted && pendingAssetSet.size === 0) {
     return {
       needed: false,
       handoffText: '',
@@ -190,10 +197,92 @@ function compileSmartHandoff(context, {
     : 0;
   const recentWorkCutoffRev = Math.max(1, Math.min(recentAssistantCutoffRev || context.revision, context.revision - 4));
 
+  // Detect unmodified parent deliverable files that newer generated/uploaded parts (e.g. images)
+  // still need to be integrated back into when work was interrupted or modified mid-task.
+  const recentUserIntentText = [
+    effectivePrompt,
+    interrupted && interrupted.userPrompt ? interrupted.userPrompt : '',
+    ...(context.turns || []).filter((t) => t.role === 'user').slice(-2).map((t) => t.rawText || t.text || '')
+  ].filter(Boolean).join(' ');
+  const hasUnfinishedModContext = Boolean(
+    hasActiveInterruption ||
+    resumeInterrupted ||
+    context.pendingHandoff ||
+    hasImplicitModificationIntent(recentUserIntentText)
+  );
+  const latestPartRevision = allAssets.reduce((maxRev, a) => {
+    if (!a || !isImageAsset(a)) return maxRev;
+    const isRelevantPart =
+      a.kind === 'generated' ||
+      a.purposeStatus === 'active' ||
+      (a.revision || 0) > lastSyncedRev ||
+      pendingAssetSet.has(a.id);
+    return isRelevantPart ? Math.max(maxRev, a.revision || 0) : maxRev;
+  }, 0);
+
+  const unmodifiedParentAssetIds = new Set();
+  const nonImageDeliverableAssets = allAssets
+    .filter((a) =>
+      a &&
+      !isImageAsset(a) &&
+      (a.kind === 'generated' || (a.kind === 'uploaded' && isBinaryDocumentFilename(a.filename) && a.purposeStatus !== 'superseded'))
+    )
+    .sort((a, b) => (b.revision || 0) - (a.revision || 0) || (b.createdAt || 0) - (a.createdAt || 0));
+
+  if (nonImageDeliverableAssets.length > 0 && hasUnfinishedModContext) {
+    const topParent = nonImageDeliverableAssets[0];
+    const parentBeforeNewParts = latestPartRevision > 0 && (topParent.revision || 0) < latestPartRevision;
+    const parentBeforeInterruptedMod = Boolean(
+      (hasActiveInterruption || resumeInterrupted) &&
+      interrupted &&
+      (topParent.revision || 0) < (interrupted.revision || 0) &&
+      hasImplicitModificationIntent(recentUserIntentText)
+    );
+    if (parentBeforeNewParts || parentBeforeInterruptedMod) {
+      const seenNames = new Set();
+      for (const cand of nonImageDeliverableAssets) {
+        const nameLow = String(cand.filename || '').toLowerCase();
+        if (seenNames.has(nameLow)) continue;
+        seenNames.add(nameLow);
+        const sameBatch =
+          Math.abs((cand.revision || 0) - (topParent.revision || 0)) <= 2 &&
+          cand.accountId === topParent.accountId &&
+          cand.providerId === topParent.providerId;
+        if (cand.id === topParent.id || sameBatch) {
+          unmodifiedParentAssetIds.add(cand.id);
+        }
+      }
+    }
+  }
+
+  const unmodifiedParentArtifactKeys = new Set();
+  const hasNewerGeneratedDocAfterParts = allAssets.some((a) =>
+    a && a.kind === 'generated' && !isImageAsset(a) && (a.revision || 0) >= latestPartRevision && latestPartRevision > 0
+  );
+  if (unmodifiedParentAssetIds.size === 0 && latestPartRevision > 0 && hasUnfinishedModContext && !hasNewerGeneratedDocAfterParts) {
+    const generatedArtifacts = allArtifactsList
+      .filter((a) => a && a.origin !== 'uploaded')
+      .sort((a, b) => (b.revision || 0) - (a.revision || 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
+    const topArtifact = generatedArtifacts[0];
+    if (topArtifact && (topArtifact.revision || 0) < latestPartRevision) {
+      for (const cand of generatedArtifacts) {
+        const sameBatch =
+          Math.abs((cand.revision || 0) - (topArtifact.revision || 0)) <= 2 &&
+          cand.accountId === topArtifact.accountId &&
+          cand.providerId === topArtifact.providerId;
+        if (cand.key === topArtifact.key || sameBatch) {
+          unmodifiedParentArtifactKeys.add(cand.key);
+        }
+      }
+    }
+  }
+
   // 3. Score & Select Canonical Artifacts
   const candidateArtifacts = allArtifactsList.filter((a) => {
     if (!a) return false;
-    if (isDelta && a.revision <= lastSyncedRev && a.status !== 'interrupted') return false;
+    if (isDelta && a.revision <= lastSyncedRev && a.status !== 'interrupted' && !unmodifiedParentArtifactKeys.has(a.key)) {
+      return false;
+    }
     // If an artifact entry was only mirrored from an uploaded file that already served its purpose, omit it
     if (a.origin === 'uploaded' && servedUploadKeys.has(String(a.key || a.filename || '').toLowerCase())) {
       return false;
@@ -208,8 +297,10 @@ function compileSmartHandoff(context, {
     const fileBase = keyLow.replace(/\.[a-z0-9]+$/, '');
     const fromPrev = isFromPreviousAccount(art);
     const isNewlyCreated = art.origin !== 'uploaded' && fromPrev && art.revision >= recentWorkCutoffRev && art.revision > lastSyncedRev;
+    const isUnmodifiedParent = unmodifiedParentArtifactKeys.has(art.key);
 
     if (art.status === 'interrupted') score += 30;
+    if (isUnmodifiedParent) score += 12;
     if (isNewlyCreated) score += 8;
     if (art.revision >= latestRev - 1) score += 5;
     else if (art.revision >= latestRev - 3) score += 2;
@@ -233,7 +324,7 @@ function compileSmartHandoff(context, {
     // Small project guard: don't omit core file when only 1-2 generated artifacts exist
     if (allArtifactsList.length <= 2 && art.origin !== 'uploaded') score += 4;
 
-    return { art, score, isNewlyCreated };
+    return { art, score, isNewlyCreated, isUnmodifiedParent };
   });
 
   // Dependency boost: if a high-scoring file imports/links another artifact, bring that dependency along
@@ -262,10 +353,10 @@ function compileSmartHandoff(context, {
   const candidateAttachments = [];
   const MAX_HANDOFF_ATTACHMENTS = 15;
 
-  for (const { art, score, isNewlyCreated } of scoredArtifacts) {
+  for (const { art, score, isNewlyCreated, isUnmodifiedParent } of scoredArtifacts) {
     const contentLen = (art.content || '').length;
     const isPartial = art.status === 'interrupted';
-    const isRelevant = isPartial || score >= 6 || (includedArtifacts.length === 0 && score >= 2);
+    const isRelevant = isPartial || isUnmodifiedParent || score >= 6 || (includedArtifacts.length === 0 && score >= 2);
 
     if (!isRelevant) {
       manifestOnlyArtifacts.push(art);
@@ -291,8 +382,8 @@ function compileSmartHandoff(context, {
         status: art.status,
         isPartial,
         alreadyInline: false,
-        priorityTier: isPartial ? 1 : (isNewlyCreated ? 2 : 3),
-        priority: (isPartial || isNewlyCreated) ? 'high' : 'normal',
+        priorityTier: (isPartial || isUnmodifiedParent) ? 1 : (isNewlyCreated ? 2 : 3),
+        priority: (isPartial || isNewlyCreated || isUnmodifiedParent) ? 'high' : 'normal',
         revision: art.revision || 0,
         timestamp: art.updatedAt || 0
       });
@@ -313,7 +404,7 @@ function compileSmartHandoff(context, {
       // Small/medium relevant file -> inline AND attach when new/partial/full handoff so target receives natively
       const shouldAlsoAttach =
         contentLen > 0 &&
-        (isPartial || isNewlyCreated || !isDelta || art.revision > lastSyncedRev);
+        (isPartial || isUnmodifiedParent || isNewlyCreated || !isDelta || art.revision > lastSyncedRev);
       if (shouldAlsoAttach) {
         candidateAttachments.push({
           filename: art.filename,
@@ -324,8 +415,8 @@ function compileSmartHandoff(context, {
           status: art.status,
           isPartial,
           alreadyInline: true,
-          priorityTier: isPartial ? 1 : (isNewlyCreated ? 3 : 4),
-          priority: (isPartial || isNewlyCreated) ? 'high' : 'normal',
+          priorityTier: (isPartial || isUnmodifiedParent) ? 1 : (isNewlyCreated ? 3 : 4),
+          priority: (isPartial || isNewlyCreated || isUnmodifiedParent) ? 'high' : 'normal',
           revision: art.revision || 0,
           timestamp: art.updatedAt || 0
         });
@@ -351,8 +442,8 @@ function compileSmartHandoff(context, {
         status: art.status,
         isPartial,
         alreadyInline: false,
-        priorityTier: isPartial ? 1 : (isNewlyCreated ? 2 : 3),
-        priority: (isPartial || isNewlyCreated) ? 'high' : 'normal',
+        priorityTier: (isPartial || isUnmodifiedParent) ? 1 : (isNewlyCreated ? 2 : 3),
+        priority: (isPartial || isNewlyCreated || isUnmodifiedParent) ? 'high' : 'normal',
         revision: art.revision || 0,
         timestamp: art.updatedAt || 0
       });
@@ -426,29 +517,32 @@ function compileSmartHandoff(context, {
 
   for (const asset of allAssets) {
     if (!asset) continue;
+    const isPendingRetry = pendingAssetSet.has(asset.id);
+    const isUnmodifiedParent = unmodifiedParentAssetIds.has(asset.id);
     const isNewFromPrev = asset.kind === 'generated' && isFromPreviousAccount(asset) && (asset.revision > lastSyncedRev || !isDelta);
     const isUnsynced = asset.revision > lastSyncedRev;
+    const explicitlyReferenced = isAssetExplicitlyReferenced(asset, effectivePrompt);
+    const isBinaryDoc = isBinaryDocumentFilename(asset.filename);
 
     if (asset.kind === 'generated') {
-      if (isDelta && !isUnsynced && !isNewFromPrev) continue;
-      const matchesQuery = queryTokens.length === 0 || isAssetExplicitlyReferenced(asset, effectivePrompt) ||
+      if (isDelta && !isUnsynced && !isNewFromPrev && !explicitlyReferenced && !isPendingRetry && !isUnmodifiedParent) continue;
+      const matchesQuery = queryTokens.length === 0 || explicitlyReferenced ||
         queryTokens.some((qt) => `${asset.filename} ${asset.textPreview || ''}`.toLowerCase().includes(qt));
-      if (isNewFromPrev || isUnsynced || matchesQuery || asset.revision >= latestRev - 3) {
-        selectedAssets.push({ asset, isNewFromPrev, priorityTier: isNewFromPrev ? 1 : 2 });
+      if (isPendingRetry || isUnmodifiedParent || isNewFromPrev || isUnsynced || matchesQuery || isBinaryDoc || asset.revision >= latestRev - 3) {
+        selectedAssets.push({ asset, isNewFromPrev, isUnmodifiedParent, priorityTier: (isNewFromPrev || isUnmodifiedParent) ? 1 : 2 });
       }
       continue;
     }
 
     // Uploaded asset: check intent and whether it already served its purpose
-    const explicitlyReferenced = isAssetExplicitlyReferenced(asset, effectivePrompt);
     const purposeStatus = asset.purposeStatus || 'active';
 
-    if ((purposeStatus === 'served' || purposeStatus === 'superseded') && !explicitlyReferenced) {
+    if ((purposeStatus === 'served' || purposeStatus === 'superseded') && !explicitlyReferenced && !isPendingRetry && !isUnmodifiedParent) {
       omittedServedAssetCount++;
       continue;
     }
 
-    if (isDelta && !isUnsynced && !explicitlyReferenced && purposeStatus !== 'active') {
+    if (isDelta && !isUnsynced && !explicitlyReferenced && purposeStatus !== 'active' && !isPendingRetry && !isUnmodifiedParent) {
       continue;
     }
 
@@ -459,13 +553,20 @@ function compileSmartHandoff(context, {
       queryTokens.some((qt) => `${asset.filename} ${asset.intent || ''} ${(asset.textPreview || '').slice(0, 800)}`.toLowerCase().includes(qt));
     const isPersistentRelevant = asset.intentCategory === 'persistent_reference' && (queryTokens.length === 0 || matchesQuery || allAssets.length <= 3);
 
-    if (explicitlyReferenced || unansweredOrInterrupted || isPersistentRelevant || (!isDelta && matchesQuery && purposeStatus === 'active')) {
-      selectedAssets.push({ asset, isNewFromPrev: false, priorityTier: 3 });
+    if (
+      isPendingRetry ||
+      isUnmodifiedParent ||
+      explicitlyReferenced ||
+      unansweredOrInterrupted ||
+      isPersistentRelevant ||
+      (purposeStatus === 'active' && ((!isDelta && matchesQuery) || isUnsynced || (isBinaryDoc && (matchesQuery || allAssets.length <= 4))))
+    ) {
+      selectedAssets.push({ asset, isNewFromPrev: false, isUnmodifiedParent, priorityTier: isUnmodifiedParent ? 1 : (isBinaryDoc ? 2 : 3) });
     }
   }
 
   // Deduplicate & priority-sort attachments so newly created attachments & partial files from previous account never get dropped
-  for (const { asset, isNewFromPrev, priorityTier } of selectedAssets) {
+  for (const { asset, isNewFromPrev, isUnmodifiedParent, priorityTier } of selectedAssets) {
     const nameKey = String(asset.filename || '').toLowerCase();
     const existingIdx = candidateAttachments.findIndex((a) => String(a.filename || '').toLowerCase() === nameKey);
     const newEntry = {
@@ -477,7 +578,7 @@ function compileSmartHandoff(context, {
       kind: asset.kind,
       alreadyInline: false,
       priorityTier,
-      priority: isNewFromPrev ? 'high' : 'normal',
+      priority: (isNewFromPrev || isUnmodifiedParent) ? 'high' : 'normal',
       isNewFromPreviousAccount: isNewFromPrev,
       intent: asset.intent || null,
       revision: asset.revision || 0,
@@ -508,16 +609,18 @@ function compileSmartHandoff(context, {
   const regularSelectedAssets = selectedAssets.filter((s) => !s.isNewFromPrev);
 
   if (prioritizedNewAssets.length > 0) {
-    const newLines = prioritizedNewAssets.slice(-6).map(({ asset }) =>
-      `- ${asset.filename} (${asset.mimeType || 'file'}, ${Math.max(1, Math.round((asset.sizeBytes || 0) / 1024))} KB — created by previous account, attached)` +
+    const newLines = prioritizedNewAssets.slice(-6).map(({ asset, isUnmodifiedParent }) =>
+      `- ${asset.filename} (${asset.mimeType || 'file'}, ${Math.max(1, Math.round((asset.sizeBytes || 0) / 1024))} KB — created by previous account, attached${isUnmodifiedParent ? '; unmodified target file to update with attached parts/images' : ''})` +
       (asset.textPreview ? `\n  Preview: ${asset.textPreview.slice(0, 320).replace(/\s+/g, ' ')}` : '')
     );
     sections.push(`Newly Created Attachments from Previous Account (preserve & use):\n${newLines.join('\n')}`);
   }
 
   if (regularSelectedAssets.length > 0) {
-    const assetLines = regularSelectedAssets.slice(-6).map(({ asset }) => {
-      const intentNote = asset.intent ? ` | intent: ${asset.intent.slice(0, 80)}` : '';
+    const assetLines = regularSelectedAssets.slice(-6).map(({ asset, isUnmodifiedParent }) => {
+      const intentNote = isUnmodifiedParent
+        ? ' | target file to update with attached parts/images'
+        : (asset.intent ? ` | intent: ${asset.intent.slice(0, 80)}` : '');
       return (
         `- ${asset.filename} (${asset.kind}, ${asset.mimeType || 'file'}, ${Math.max(1, Math.round((asset.sizeBytes || 0) / 1024))} KB${intentNote})` +
         (asset.textPreview ? `\n  Preview: ${asset.textPreview.slice(0, 320).replace(/\s+/g, ' ')}` : '')

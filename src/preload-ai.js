@@ -3,7 +3,8 @@
 const { ipcRenderer, webFrame } = require('electron');
 const {
   extractPartialToolJsonFields,
-  isFileInputAcceptCompatible
+  isFileInputAcceptCompatible,
+  inferMimeTypeFromFilename
 } = require('./stream-parsing');
 const {
   isGooglePopupRetryPromptText,
@@ -102,6 +103,19 @@ ipcRenderer.on('ai-view:agent-direct-config', (_event, cfg) => {
   }
 });
 
+ipcRenderer.on('ai-view:handoff-overlay', (_event, payload) => {
+  if (!payload || typeof payload !== 'object') return;
+  if (payload.active) {
+    showHandoffOverlay({
+      title: payload.title || 'Continuing conversation...',
+      detail: payload.detail || '',
+      notifyShell: false
+    });
+  } else {
+    hideHandoffOverlay({ notifyShell: false });
+  }
+});
+
 ipcRenderer.on('ai-view:inject-and-send', async (_event, payload) => {
   const requestId = payload && payload.requestId;
   if (!payload || !payload.combinedPrompt) {
@@ -113,33 +127,54 @@ ipcRenderer.on('ai-view:inject-and-send', async (_event, payload) => {
     if (requestId) ipcRenderer.send('ai-view:inject-and-send-ack', { requestId, ok: false, isLoginPage: true, error: 'Account requires sign-in' });
     return;
   }
-  const editor = await waitForComposerElement(payload.timeoutMs || 9500);
-  if (!editor) {
-    if (requestId) ipcRenderer.send('ai-view:inject-and-send-ack', { requestId, ok: false, error: 'Chat composer not ready yet' });
-    return;
-  }
-  const beforeTurns = queryConversationDomTurns();
-  const beforeImageUrls = collectVisibleGeneratedImageUrls();
-  if (payload.markDirectAgentSeeded || directAgentMeta.enabled) {
-    directAgentMeta.seeded = true;
-  }
-  const ok = await applyHandoffToComposerAndSubmit({
-    combinedPrompt: payload.combinedPrompt,
-    attachments: payload.attachments || [],
-    badgeLabel: payload.badgeLabel || 'AI Hub: resuming interrupted task'
+  showHandoffOverlay({
+    title: 'Continuing conversation...',
+    detail: 'Locating chat composer...'
   });
-  if (ok && directAgentMeta.enabled) {
-    const watchId = `direct_resume_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-    startActiveAgentTurnWatcher({
-      requestId: watchId,
-      expectImage: false,
-      isDirectAgent: true,
-      beforeAssistantText: beforeTurns.lastAssistantText || '',
-      beforeImageUrls
+  try {
+    const editor = await waitForComposerElement(payload.timeoutMs || 9500);
+    if (!editor) {
+      hideHandoffOverlay();
+      if (requestId) ipcRenderer.send('ai-view:inject-and-send-ack', { requestId, ok: false, error: 'Chat composer not ready yet' });
+      return;
+    }
+    const beforeTurns = queryConversationDomTurns();
+    const beforeImageUrls = collectVisibleGeneratedImageUrls();
+    if (payload.markDirectAgentSeeded || directAgentMeta.enabled) {
+      directAgentMeta.seeded = true;
+    }
+    const result = await applyHandoffToComposerAndSubmit({
+      combinedPrompt: payload.combinedPrompt,
+      attachments: payload.attachments || [],
+      badgeLabel: payload.badgeLabel || 'AI Hub: resuming interrupted task'
     });
-  }
-  if (requestId) {
-    ipcRenderer.send('ai-view:inject-and-send-ack', { requestId, ok: Boolean(ok) });
+    const ok = Boolean(result && result.ok);
+    if (ok && directAgentMeta.enabled) {
+      const watchId = `direct_resume_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+      startActiveAgentTurnWatcher({
+        requestId: watchId,
+        expectImage: false,
+        isDirectAgent: true,
+        beforeAssistantText: beforeTurns.lastAssistantText || '',
+        beforeImageUrls
+      });
+    }
+    if (requestId) {
+      const outcome = buildAttachmentOutcomeFromResult(payload.attachments || [], result);
+      ipcRenderer.send('ai-view:inject-and-send-ack', {
+        requestId,
+        ok,
+        unattachedFiles: outcome.unattachedFiles,
+        attachedFilenames: outcome.attachedFilenames,
+        attachedAssetIds: outcome.attachedAssetIds,
+        failedAssetIds: outcome.failedAssetIds,
+        error: !ok && outcome.unattachedFiles.length > 0
+          ? `Could not auto-attach: ${outcome.unattachedFiles.join(', ')}`
+          : (result && result.error) || null
+      });
+    }
+  } finally {
+    hideHandoffOverlay();
   }
 });
 
@@ -471,28 +506,41 @@ ipcRenderer.on('ai-view:agent-send', async (_event, payload) => {
     if (requestId) ipcRenderer.send('ai-view:agent-send-ack', { requestId, ok: false, error: 'Empty agent prompt.' });
     return;
   }
-  const editor = await waitForComposerElement(payload.timeoutMs || 8500);
-  if (!editor) {
-    if (requestId) {
-      ipcRenderer.send('ai-view:agent-send-ack', {
-        requestId,
-        ok: false,
-        error: 'Could not find a chat input box on the active AI page. Sign in and open a chat first.'
-      });
-    }
-    return;
-  }
-  const beforeTurns = queryConversationDomTurns();
-  const beforeImageUrls = collectVisibleGeneratedImageUrls();
-  if (payload.markSeeded) {
-    directAgentMeta.seeded = true;
+  const attachments = Array.isArray(payload.attachments) ? payload.attachments : [];
+  const shouldShowOverlay = Boolean(attachments.length > 0 || payload.markSeeded);
+  const overlayTitle = payload.markSeeded ? 'Continuing Agent workspace...' : 'Attaching files...';
+  if (shouldShowOverlay) {
+    showHandoffOverlay({
+      title: overlayTitle,
+      detail: 'Locating chat composer...'
+    });
   }
   try {
-    const ok = await applyHandoffToComposerAndSubmit({
+    const editor = await waitForComposerElement(payload.timeoutMs || 8500);
+    if (!editor) {
+      if (shouldShowOverlay) hideHandoffOverlay();
+      if (requestId) {
+        ipcRenderer.send('ai-view:agent-send-ack', {
+          requestId,
+          ok: false,
+          error: 'Could not find a chat input box on the active AI page. Sign in and open a chat first.'
+        });
+      }
+      return;
+    }
+    const beforeTurns = queryConversationDomTurns();
+    const beforeImageUrls = collectVisibleGeneratedImageUrls();
+    if (payload.markSeeded) {
+      directAgentMeta.seeded = true;
+    }
+    const result = await applyHandoffToComposerAndSubmit({
       combinedPrompt: payload.prompt,
-      attachments: Array.isArray(payload.attachments) ? payload.attachments : [],
-      badgeLabel: payload.badgeLabel || 'AI Hub Agent: sending step'
+      attachments,
+      badgeLabel: payload.badgeLabel || 'AI Hub Agent: sending step',
+      showOverlay: shouldShowOverlay,
+      overlayTitle
     });
+    const ok = Boolean(result && result.ok);
     if (ok && requestId) {
       startActiveAgentTurnWatcher({
         requestId,
@@ -503,10 +551,16 @@ ipcRenderer.on('ai-view:agent-send', async (_event, payload) => {
       });
     }
     if (requestId) {
+      const unattached = (result && Array.isArray(result.unattachedFiles)) ? result.unattachedFiles : [];
       ipcRenderer.send('ai-view:agent-send-ack', {
         requestId,
-        ok: Boolean(ok),
-        error: ok ? null : 'Could not submit prompt to active AI page.'
+        ok,
+        unattachedFiles: unattached,
+        error: ok
+          ? null
+          : (unattached.length > 0
+            ? `Could not auto-attach: ${unattached.join(', ')}`
+            : (result && result.error) || 'Could not submit prompt to active AI page.')
       });
     }
   } catch (err) {
@@ -517,6 +571,8 @@ ipcRenderer.on('ai-view:agent-send', async (_event, payload) => {
         error: err && err.message ? err.message : 'Agent send failed.'
       });
     }
+  } finally {
+    if (shouldShowOverlay) hideHandoffOverlay();
   }
 });
 
@@ -542,7 +598,7 @@ function setNativeInputValue(input, value) {
   input.dispatchEvent(new Event('change', { bubbles: true }));
 }
 
-function showSubtleBadge(message, durationMs = 2800) {
+function showSubtleBadge(message, durationMs = 2800, { isWarning = false } = {}) {
   try {
     if (!document || !document.body) return;
     const existing = document.getElementById('__ai_hub_status_badge');
@@ -556,9 +612,9 @@ function showSubtleBadge(message, durationMs = 2800) {
       bottom: '16px',
       right: '16px',
       zIndex: '2147483647',
-      background: '#18181b',
-      color: '#e4e4e7',
-      border: '1px solid #3f3f46',
+      background: isWarning ? '#451a03' : '#18181b',
+      color: isWarning ? '#fef3c7' : '#e4e4e7',
+      border: isWarning ? '1px solid #d97706' : '1px solid #3f3f46',
       borderRadius: '8px',
       padding: '7px 12px',
       fontSize: '12px',
@@ -574,6 +630,152 @@ function showSubtleBadge(message, durationMs = 2800) {
       setTimeout(() => badge.remove(), 300);
     }, durationMs);
   } catch (_) {}
+}
+
+let handoffOverlayActive = false;
+
+/**
+ * Render or update the in-page blocking handoff progress overlay without injecting <style>
+ * tags (CSP-safe) and without resetting the spinner animation on step updates.
+ */
+function showHandoffOverlay({ title = 'Continuing conversation...', detail = '', notifyShell = true } = {}) {
+  const safeTitle = String(title || 'Continuing conversation...');
+  const safeDetail = String(detail || '');
+  handoffOverlayActive = true;
+
+  try {
+    const host = document && (document.body || document.documentElement);
+    if (host) {
+      let overlay = document.getElementById('__ai_hub_handoff_overlay');
+      if (!overlay) {
+        overlay = document.createElement('div');
+        overlay.id = '__ai_hub_handoff_overlay';
+        overlay.setAttribute('role', 'status');
+        overlay.setAttribute('aria-live', 'polite');
+        Object.assign(overlay.style, {
+          position: 'fixed',
+          inset: '0',
+          zIndex: '2147483647',
+          background: 'rgba(13, 14, 16, 0.72)',
+          backdropFilter: 'blur(4px)',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: '24px',
+          pointerEvents: 'auto',
+          fontFamily: 'Inter, system-ui, -apple-system, sans-serif',
+          boxSizing: 'border-box'
+        });
+
+        const card = document.createElement('div');
+        Object.assign(card.style, {
+          display: 'flex',
+          alignItems: 'center',
+          gap: '14px',
+          minWidth: '280px',
+          maxWidth: '440px',
+          padding: '16px 20px',
+          borderRadius: '12px',
+          background: '#1b1c20',
+          border: '1px solid rgba(255, 255, 255, 0.14)',
+          boxShadow: '0 16px 40px rgba(0, 0, 0, 0.55)',
+          boxSizing: 'border-box'
+        });
+
+        const spinner = document.createElement('div');
+        Object.assign(spinner.style, {
+          width: '20px',
+          height: '20px',
+          flexShrink: '0',
+          borderRadius: '50%',
+          border: '2.5px solid rgba(255, 255, 255, 0.16)',
+          borderTopColor: '#e4e6eb',
+          boxSizing: 'border-box'
+        });
+        if (typeof spinner.animate === 'function') {
+          spinner.animate(
+            [{ transform: 'rotate(0deg)' }, { transform: 'rotate(360deg)' }],
+            { duration: 750, iterations: Infinity, easing: 'linear' }
+          );
+        }
+
+        const textWrap = document.createElement('div');
+        Object.assign(textWrap.style, {
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '3px',
+          minWidth: '0'
+        });
+
+        const titleEl = document.createElement('strong');
+        titleEl.id = '__ai_hub_handoff_title';
+        Object.assign(titleEl.style, {
+          color: '#f2f3f5',
+          fontSize: '13.5px',
+          fontWeight: '600',
+          lineHeight: '1.35',
+          margin: '0'
+        });
+
+        const detailEl = document.createElement('span');
+        detailEl.id = '__ai_hub_handoff_detail';
+        Object.assign(detailEl.style, {
+          color: '#a1a5b0',
+          fontSize: '12px',
+          lineHeight: '1.4'
+        });
+
+        textWrap.appendChild(titleEl);
+        textWrap.appendChild(detailEl);
+        card.appendChild(spinner);
+        card.appendChild(textWrap);
+        overlay.appendChild(card);
+        host.appendChild(overlay);
+      }
+
+      const titleNode = document.getElementById('__ai_hub_handoff_title');
+      const detailNode = document.getElementById('__ai_hub_handoff_detail');
+      if (titleNode) titleNode.textContent = safeTitle;
+      if (detailNode) {
+        detailNode.textContent = safeDetail;
+        detailNode.style.display = safeDetail ? 'block' : 'none';
+      }
+    }
+  } catch (_) {}
+
+  if (notifyShell !== false) {
+    try {
+      ipcRenderer.send('ai-view:handoff-progress', {
+        accountId: ACCOUNT_ID,
+        providerId: PROVIDER_ID,
+        active: true,
+        title: safeTitle,
+        detail: safeDetail
+      });
+    } catch (_) {}
+  }
+}
+
+function hideHandoffOverlay({ notifyShell = true } = {}) {
+  const wasActive = handoffOverlayActive;
+  handoffOverlayActive = false;
+
+  try {
+    const existing = document && document.getElementById('__ai_hub_handoff_overlay');
+    if (existing) existing.remove();
+  } catch (_) {}
+
+  if (notifyShell !== false && wasActive) {
+    try {
+      ipcRenderer.send('ai-view:handoff-progress', {
+        accountId: ACCOUNT_ID,
+        providerId: PROVIDER_ID,
+        active: false,
+        title: '',
+        detail: ''
+      });
+    } catch (_) {}
+  }
 }
 
 function isLoginHost(hostname, pathname) {
@@ -1378,6 +1580,78 @@ function scrapeRenderedArtifactsFromDom() {
 }
 
 const capturedGeneratedAssetKeys = new Set();
+const inFlightGeneratedAssetKeys = new Set();
+
+const GENERATED_FILENAME_RE = /([A-Za-z0-9_.\-]+\.(?:docx?|xlsx?|pptx?|pdf|odt|ods|odp|rtf|epub|pages|numbers|key|csv|tsv|txt|md|json|html?|css|js|mjs|ts|py|sql|yml|yaml|sh|xml|svg|png|jpe?g|webp|gif|zip))\b/i;
+
+function parseContentDispositionFilename(headerValue) {
+  const raw = String(headerValue || '').trim();
+  if (!raw) return '';
+  const utf8Match = raw.match(/filename\*\s*=\s*(?:UTF-8''|utf-8'')([^;\r\n]+)/i);
+  if (utf8Match && utf8Match[1]) {
+    try {
+      return decodeURIComponent(utf8Match[1].trim().replace(/^["']|["']$/g, ''));
+    } catch (_) {
+      return utf8Match[1].trim().replace(/^["']|["']$/g, '');
+    }
+  }
+  const quotedMatch = raw.match(/filename\s*=\s*"([^"]+)"/i);
+  if (quotedMatch && quotedMatch[1]) return quotedMatch[1].trim();
+  const bareMatch = raw.match(/filename\s*=\s*([^;\r\n]+)/i);
+  if (bareMatch && bareMatch[1]) return bareMatch[1].trim().replace(/^["']|["']$/g, '');
+  return '';
+}
+
+function extractDownloadFilename({ link, contentDisposition = '', href = '', mimeType = '' }) {
+  const fromCd = parseContentDispositionFilename(contentDisposition);
+  if (fromCd && fromCd.length <= 120) return fromCd;
+
+  const dlAttr = (link.getAttribute('download') || '').trim();
+  if (dlAttr && !/^download$/i.test(dlAttr) && dlAttr.length <= 120) {
+    const match = dlAttr.match(GENERATED_FILENAME_RE);
+    return match ? match[1] : dlAttr;
+  }
+
+  for (const candidate of [
+    link.getAttribute('aria-label') || '',
+    link.getAttribute('title') || '',
+    link.textContent || ''
+  ]) {
+    const m = String(candidate).match(GENERATED_FILENAME_RE);
+    if (m && m[1] && m[1].length <= 120) return m[1];
+  }
+
+  try {
+    const urlObj = new URL(href, window.location.href);
+    const paramName = urlObj.searchParams.get('filename') || urlObj.searchParams.get('file') || '';
+    if (paramName && GENERATED_FILENAME_RE.test(paramName)) {
+      return paramName.match(GENERATED_FILENAME_RE)[1];
+    }
+    const lastSeg = decodeURIComponent((urlObj.pathname || '').split('/').pop() || '');
+    if (lastSeg && GENERATED_FILENAME_RE.test(lastSeg)) {
+      return lastSeg.match(GENERATED_FILENAME_RE)[1];
+    }
+  } catch (_) {}
+
+  const rawText = (link.textContent || '').trim();
+  if (rawText && !/^(?:download|save|export|file)$/i.test(rawText) && rawText.length <= 120) {
+    return rawText;
+  }
+
+  const extMap = {
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+    'application/pdf': 'pdf',
+    'text/csv': 'csv',
+    'application/json': 'json',
+    'text/plain': 'txt',
+    'image/png': 'png',
+    'image/jpeg': 'jpg'
+  };
+  const fallbackExt = extMap[String(mimeType || '').toLowerCase()] || '';
+  return fallbackExt ? `generated-file.${fallbackExt}` : '';
+}
 
 function captureGeneratedAssetsFromDom() {
   if (!document || !document.body) return;
@@ -1396,17 +1670,19 @@ function captureGeneratedAssetsFromDom() {
       if (seenImgs.has(img)) continue;
       seenImgs.add(img);
       const src = img.currentSrc || img.src || '';
-      if (!src || capturedGeneratedAssetKeys.has(`img::${src}`)) continue;
+      const key = `img::${src}`;
+      if (!src || capturedGeneratedAssetKeys.has(key) || inFlightGeneratedAssetKeys.has(key)) continue;
       const w = img.naturalWidth || img.width || 0;
       const h = img.naturalHeight || img.height || 0;
       if (w < 160 || h < 160) continue;
       if (/avatar|profile|logo|icon/i.test(`${img.className || ''} ${img.alt || ''}`)) continue;
-      capturedGeneratedAssetKeys.add(`img::${src}`);
+      inFlightGeneratedAssetKeys.add(key);
       imgIdx++;
       const altSlug = String(img.alt || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 28);
       const filename = `${altSlug || 'generated-image'}-${imgIdx}.png`;
       captureImageAsDataUrl(img).then((dataUrl) => {
         if (!dataUrl) return;
+        capturedGeneratedAssetKeys.add(key);
         ipcRenderer.send('ai-view:asset-captured', {
           accountId: ACCOUNT_ID,
           providerId: PROVIDER_ID,
@@ -1415,35 +1691,53 @@ function captureGeneratedAssetsFromDom() {
           base64Data: dataUrl,
           kind: 'generated'
         });
-      }).catch(() => {});
+      }).catch(() => {}).finally(() => {
+        inFlightGeneratedAssetKeys.delete(key);
+      });
     }
   }
 
   // 2. Downloadable generated files (blob URLs, <a download>, or provider file endpoints) across chat & artifact panels
-  const links = document.querySelectorAll('a[download], a[href^="blob:"], a[href*="/files/"], a[href*="estuary/content"]');
+  const links = document.querySelectorAll('a[download], a[href^="blob:"], a[href*="/files/"], a[href*="estuary/content"], a[href*="/download" i]');
   for (const link of links) {
     if (link.closest('nav, aside, [role="navigation"]')) continue;
     const href = link.href || '';
-    if (!href || capturedGeneratedAssetKeys.has(`link::${href}`)) continue;
-    const rawName = (link.getAttribute('download') || link.textContent || '').trim();
-    if (!rawName || rawName.length > 120) continue;
-    capturedGeneratedAssetKeys.add(`link::${href}`);
+    const key = `link::${href}`;
+    if (!href || capturedGeneratedAssetKeys.has(key) || inFlightGeneratedAssetKeys.has(key)) continue;
+    const hasHint = Boolean(
+      link.hasAttribute('download') ||
+      href.startsWith('blob:') ||
+      href.includes('/files/') ||
+      href.includes('estuary/content') ||
+      GENERATED_FILENAME_RE.test(`${link.getAttribute('aria-label') || ''} ${link.getAttribute('title') || ''} ${link.textContent || ''}`)
+    );
+    if (!hasHint) continue;
+    inFlightGeneratedAssetKeys.add(key);
 
     window.fetch(href, { credentials: 'include' })
       .then(async (res) => {
         if (!res.ok) return;
         const blob = await res.blob();
         if (!blob || blob.size === 0 || blob.size > 8 * 1024 * 1024) return;
-        const mimeType = blob.type || 'application/octet-stream';
-        const isText = /^(?:text\/|application\/(?:json|javascript|xml|sql))/i.test(mimeType) ||
-          /\.(?:txt|md|html|css|js|ts|py|json|csv|sql|yml|yaml|sh|xml|svg)$/i.test(rawName);
+        const contentDisposition = res.headers.get('content-disposition') || '';
+        const rawMime = String(blob.type || res.headers.get('content-type') || '').split(';')[0].trim();
+        const filename = extractDownloadFilename({ link, contentDisposition, href, mimeType: rawMime });
+        if (!filename || filename.length > 120) return;
+
+        const resolvedMime = (!rawMime || rawMime === 'application/octet-stream')
+          ? inferMimeTypeFromFilename(filename, 'application/octet-stream')
+          : rawMime;
+        const isText = /^(?:text\/|application\/(?:json|javascript|xml|sql|x-sh|x-python))/i.test(resolvedMime) ||
+          /\.(?:txt|md|html|css|js|ts|py|json|csv|sql|yml|yaml|sh|xml|svg)$/i.test(filename);
         if (isText) {
           const textContent = await blob.text();
+          if (!textContent) return;
+          capturedGeneratedAssetKeys.add(key);
           ipcRenderer.send('ai-view:asset-captured', {
             accountId: ACCOUNT_ID,
             providerId: PROVIDER_ID,
-            filename: rawName,
-            mimeType,
+            filename,
+            mimeType: resolvedMime,
             textContent,
             kind: 'generated'
           });
@@ -1455,18 +1749,22 @@ function captureGeneratedAssetsFromDom() {
             fr.readAsDataURL(blob);
           });
           if (base64Data) {
+            capturedGeneratedAssetKeys.add(key);
             ipcRenderer.send('ai-view:asset-captured', {
               accountId: ACCOUNT_ID,
               providerId: PROVIDER_ID,
-              filename: rawName,
-              mimeType,
+              filename,
+              mimeType: resolvedMime,
               base64Data,
               kind: 'generated'
             });
           }
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => {
+        inFlightGeneratedAssetKeys.delete(key);
+      });
   }
 }
 
@@ -1599,9 +1897,15 @@ function captureFileListAsAssets(fileList, kind = 'uploaded') {
   const promptHint = editor ? readComposerText(editor) : '';
   for (const file of fileList) {
     if (!file || !file.name || file.size > 8 * 1024 * 1024) continue;
+    const rawType = String(file.type || '').trim();
+    const inferredMime = inferMimeTypeFromFilename(file.name, '');
+    const resolvedMime = (!rawType || rawType === 'application/octet-stream')
+      ? (inferredMime || rawType)
+      : rawType;
     const isText =
-      /^(?:text\/|application\/(?:json|javascript|xml|sql|x-sh|x-python))/i.test(file.type || '') ||
+      /^(?:text\/|application\/(?:json|javascript|xml|sql|x-sh|x-python))/i.test(resolvedMime) ||
       /\.(?:txt|md|html|css|js|ts|jsx|tsx|py|json|csv|sql|yml|yaml|sh|xml|svg)$/i.test(file.name);
+    const finalMime = resolvedMime || (isText ? 'text/plain' : 'application/octet-stream');
 
     const reader = new FileReader();
     if (isText) {
@@ -1610,7 +1914,7 @@ function captureFileListAsAssets(fileList, kind = 'uploaded') {
           accountId: ACCOUNT_ID,
           providerId: PROVIDER_ID,
           filename: file.name,
-          mimeType: file.type || 'text/plain',
+          mimeType: finalMime,
           textContent: String(reader.result || ''),
           promptText: promptHint,
           kind
@@ -1623,7 +1927,7 @@ function captureFileListAsAssets(fileList, kind = 'uploaded') {
           accountId: ACCOUNT_ID,
           providerId: PROVIDER_ID,
           filename: file.name,
-          mimeType: file.type || 'application/octet-stream',
+          mimeType: finalMime,
           base64Data: String(reader.result || ''),
           promptText: promptHint,
           kind
@@ -1725,42 +2029,135 @@ async function waitForComposerElement(timeoutMs = 4000) {
   return null;
 }
 
-function getComposerScopeContainer(editor) {
-  if (!editor) return document.body;
-  const form = editor.closest('form');
-  if (form) return form;
-  let cur = editor;
-  for (let i = 0; i < 4 && cur && cur.parentElement && cur.parentElement !== document.body; i++) {
-    cur = cur.parentElement;
-    if (cur.querySelector('button')) {
-      const r = cur.getBoundingClientRect();
-      if (r.height > 40 && r.height < window.innerHeight * 0.65) {
-        return cur;
-      }
+const HANDOFF_ENVELOPE_MARKER = '\n\n---\nContinue seamlessly from the context above and respond directly to my next message:\n\n';
+
+function isAlreadyWrappedHandoffPrompt(text) {
+  const s = String(text || '');
+  return s.includes(HANDOFF_ENVELOPE_MARKER) && (s.startsWith('[') || s.includes('\n\n---\n['));
+}
+
+function buildAttachmentOutcomeFromResult(attachments = [], result = null) {
+  const atts = Array.isArray(attachments) ? attachments : [];
+  const attachedFilenames = Array.isArray(result && result.attachedFilenames) ? result.attachedFilenames : [];
+  const unattachedFiles = Array.isArray(result && result.unattachedFiles) ? result.unattachedFiles : [];
+  const attachedNameSet = new Set(attachedFilenames.map((n) => String(n).toLowerCase()));
+  const unattachedNameSet = new Set(unattachedFiles.map((n) => String(n).toLowerCase()));
+  const ok = Boolean(result && result.ok);
+  const attachedAssetIds = [];
+  const failedAssetIds = [];
+  for (const att of atts) {
+    if (!att || !att.assetId) continue;
+    const fnLow = String(att.filename || '').toLowerCase();
+    if (attachedNameSet.has(fnLow)) {
+      attachedAssetIds.push(att.assetId);
+    } else if (
+      unattachedNameSet.has(fnLow) ||
+      (!ok && !att.alreadyInline && !(typeof att.content === 'string' && att.content.length > 0))
+    ) {
+      failedAssetIds.push(att.assetId);
     }
   }
-  return editor.parentElement || document.body;
+  return { ok, attachedFilenames, unattachedFiles, attachedAssetIds, failedAssetIds };
+}
+
+function queryAllDeep(root, selector) {
+  const results = [];
+  const visited = new Set();
+  const visit = (node) => {
+    if (!node || visited.has(node)) return;
+    visited.add(node);
+    if (typeof node.querySelectorAll === 'function') {
+      for (const match of node.querySelectorAll(selector)) {
+        results.push(match);
+      }
+      for (const el of node.querySelectorAll('*')) {
+        if (el.shadowRoot) visit(el.shadowRoot);
+      }
+    }
+  };
+  visit(root);
+  return results;
+}
+
+function getParentCrossingShadow(node) {
+  if (!node) return null;
+  if (node.parentElement) return node.parentElement;
+  if (node.parentNode && node.parentNode.host) return node.parentNode.host;
+  return null;
+}
+
+function getComposerScopeContainer(editor) {
+  if (!editor) return document.body;
+  const maxHeight = Math.max(240, window.innerHeight * 0.68);
+  const hasConversationTurns = (el) => {
+    if (!el || typeof el.querySelector !== 'function') return false;
+    return Boolean(el.querySelector(
+      '[data-message-author-role], .font-claude-message, model-response, user-query, [data-testid*="conversation-turn" i]'
+    ));
+  };
+
+  let best = null;
+  let cur = editor;
+  for (let i = 0; i < 8 && cur; i++) {
+    const parent = getParentCrossingShadow(cur);
+    if (!parent || parent === document.body || parent === document.documentElement) break;
+    cur = parent;
+    const tag = (cur.tagName || '').toLowerCase();
+    const role = typeof cur.getAttribute === 'function' ? (cur.getAttribute('role') || '').toLowerCase() : '';
+    if (tag === 'main' || tag === 'nav' || tag === 'aside' || role === 'main') break;
+    const r = typeof cur.getBoundingClientRect === 'function' ? cur.getBoundingClientRect() : null;
+    if (r && r.height >= maxHeight) break;
+    if (hasConversationTurns(cur)) break;
+
+    if (
+      tag === 'form' ||
+      tag === 'fieldset' ||
+      (r && r.height > 40 && (cur.querySelector('button') || queryAllDeep(cur, 'input[type="file"]').length > 0))
+    ) {
+      best = cur;
+    }
+  }
+
+  if (best) return best;
+  const form = typeof editor.closest === 'function' ? editor.closest('form') : null;
+  if (form && !hasConversationTurns(form)) return form;
+  return getParentCrossingShadow(editor) || document.body;
 }
 
 function countComposerAttachmentIndicators(editor) {
   const scope = getComposerScopeContainer(editor);
   if (!scope) return 0;
-  const matches = scope.querySelectorAll([
+  const matches = queryAllDeep(scope, [
     '[data-testid*="attachment" i]',
     '[data-testid*="file-tile" i]',
+    '[data-testid*="file-preview" i]',
+    '[data-testid*="file-thumbnail" i]',
+    '[data-testid*="file-chip" i]',
+    '[data-testid*="file-card" i]',
     '[data-testid*="uploaded-file" i]',
+    '[data-testid*="document" i]',
     'button[aria-label*="remove file" i]',
     'button[aria-label*="remove attachment" i]',
+    'button[aria-label*="remove image" i]',
     'button[aria-label*="delete file" i]',
+    'button[aria-label*="delete attachment" i]',
+    'button[aria-label*="cancel upload" i]',
     '[class*="attachment" i]',
     '[class*="file-chip" i]',
     '[class*="file-card" i]',
+    '[class*="file-preview" i]',
+    '[class*="file-tile" i]',
+    '[class*="file-item" i]',
+    '[class*="uploaded-file" i]',
+    '[class*="upload-item" i]',
+    '[aria-label*="attached" i]',
+    '[aria-label*="uploaded" i]',
     'img[src^="blob:"]',
     'img[src^="data:image/"]'
   ].join(', '));
   let visibleCount = 0;
   for (const el of matches) {
-    if (el === editor || editor.contains(el)) continue;
+    if (el === editor || (typeof editor.contains === 'function' && editor.contains(el))) continue;
     const r = el.getBoundingClientRect();
     if (r.width > 8 && r.height > 8) visibleCount++;
   }
@@ -1770,10 +2167,66 @@ function countComposerAttachmentIndicators(editor) {
 function hasActiveUploadInComposer(editor) {
   const scope = getComposerScopeContainer(editor);
   if (!scope) return false;
-  const spinners = scope.querySelectorAll('[role="progressbar"], [aria-busy="true"], [data-testid*="uploading" i]');
+  const spinners = queryAllDeep(scope, [
+    '[role="progressbar"]',
+    '[aria-busy="true"]',
+    '[data-testid*="uploading" i]',
+    '[data-testid*="upload-progress" i]',
+    '[aria-label*="uploading" i]',
+    '.animate-spin'
+  ].join(', '));
   for (const el of spinners) {
+    if (el === editor || (typeof editor.contains === 'function' && editor.contains(el))) continue;
     const r = el.getBoundingClientRect();
     if (r.width > 4 && r.height > 4) return true;
+  }
+  return false;
+}
+
+function getScopeNonEditorText(scope, editor) {
+  if (!scope) return '';
+  const chunks = [];
+  const visited = new Set();
+  const walk = (node) => {
+    if (!node || visited.has(node)) return;
+    visited.add(node);
+    if (node === editor) return;
+    if (node.nodeType === 3) {
+      const t = (node.textContent || '').trim();
+      if (t) chunks.push(t);
+      return;
+    }
+    if (node.nodeType === 1) {
+      if (typeof node.getAttribute === 'function') {
+        const aria = node.getAttribute('aria-label');
+        const title = node.getAttribute('title');
+        if (aria) chunks.push(aria);
+        if (title) chunks.push(title);
+      }
+      if (node.shadowRoot) walk(node.shadowRoot);
+    }
+    const children = node.childNodes || [];
+    for (const child of children) {
+      walk(child);
+    }
+  };
+  walk(scope);
+  return chunks.join(' ').toLowerCase();
+}
+
+function scopeTextMatchesFilename(curText, beforeText, filenameLower) {
+  if (!filenameLower || filenameLower.length < 3 || curText === beforeText) return false;
+  if (curText.includes(filenameLower) && !beforeText.includes(filenameLower)) {
+    return true;
+  }
+  const dot = filenameLower.lastIndexOf('.');
+  const stem = dot > 0 ? filenameLower.slice(0, dot) : filenameLower;
+  const ext = dot > 0 ? filenameLower.slice(dot + 1) : '';
+  if (stem.length >= 5) {
+    const prefix = stem.slice(0, Math.min(8, stem.length));
+    if (curText.includes(prefix) && (!ext || curText.includes(ext)) && !beforeText.includes(prefix)) {
+      return true;
+    }
   }
   return false;
 }
@@ -1793,20 +2246,52 @@ function buildAttachmentDataTransfer(attachments = []) {
       bytes = new TextEncoder().encode(att.content);
     }
     if (!bytes) continue;
-    const file = new File([bytes], att.filename || 'context.txt', {
-      type: att.mimeType || 'text/plain'
-    });
+    const filename = att.filename || 'context.txt';
+    const rawMime = String(att.mimeType || '').trim();
+    const fallbackMime = typeof att.content === 'string' && att.content.length > 0 && !att.base64Data
+      ? 'text/plain'
+      : 'application/octet-stream';
+    const mimeType = (!rawMime || rawMime === 'application/octet-stream')
+      ? inferMimeTypeFromFilename(filename, rawMime || fallbackMime)
+      : rawMime;
+    const file = new File([bytes], filename, { type: mimeType });
     dt.items.add(file);
     files.push(file);
   }
   return { dt, files };
 }
 
-function findCompatibleFileInputs(files = []) {
-  const allInputs = [...document.querySelectorAll('input[type="file"]')];
+function findCompatibleFileInputs(files = [], editor = null) {
+  const allInputs = queryAllDeep(document, 'input[type="file"]');
+  const scope = editor ? getComposerScopeContainer(editor) : null;
+  const nearAncestors = new Set();
+  let anc = scope;
+  for (let i = 0; i < 3 && anc; i++) {
+    anc = getParentCrossingShadow(anc);
+    if (!anc || anc === document.body || anc === document.documentElement) break;
+    nearAncestors.add(anc);
+  }
+
+  const getScopeRank = (input) => {
+    if (scope && typeof scope.contains === 'function' && scope.contains(input)) return 0;
+    let cur = input;
+    for (let i = 0; i < 12 && cur; i++) {
+      if (scope && cur === scope) return 0;
+      if (nearAncestors.has(cur)) return 1;
+      cur = getParentCrossingShadow(cur);
+    }
+    return 2;
+  };
+
   return allInputs
-    .filter((input) => !input.disabled && isFileInputAcceptCompatible(input.getAttribute('accept'), files))
+    .filter((input) => {
+      if (input.disabled) return false;
+      if (files.length > 1 && !input.multiple) return false;
+      return isFileInputAcceptCompatible(input.getAttribute('accept'), files);
+    })
     .sort((a, b) => {
+      const scopeDiff = getScopeRank(a) - getScopeRank(b);
+      if (scopeDiff !== 0) return scopeDiff;
       // Prefer unrestricted inputs (empty accept or */*) over narrow ones
       const aAcc = (a.getAttribute('accept') || '').trim();
       const bAcc = (b.getAttribute('accept') || '').trim();
@@ -1834,9 +2319,10 @@ async function attachBatchToComposer(editor, attachments = []) {
 
   const scope = getComposerScopeContainer(editor);
   const beforeIndicators = countComposerAttachmentIndicators(editor);
+  const beforeScopeText = getScopeNonEditorText(scope, editor);
   const hadUploadSpinner = hasActiveUploadInComposer(editor);
   const fileNamesLower = files.map((f) => String(f.name || '').toLowerCase()).filter(Boolean);
-  const waitForMount = async (maxMs = 450) => {
+  const waitForMount = async (maxMs = 1500) => {
     const deadline = Date.now() + maxMs;
     while (Date.now() < deadline) {
       if (countComposerAttachmentIndicators(editor) > beforeIndicators) {
@@ -1846,8 +2332,8 @@ async function attachBatchToComposer(editor, attachments = []) {
         return true;
       }
       if (scope) {
-        const scopeText = (scope.textContent || '').toLowerCase();
-        if (fileNamesLower.some((fn) => fn.length >= 3 && scopeText.includes(fn))) {
+        const curScopeText = getScopeNonEditorText(scope, editor);
+        if (fileNamesLower.some((fn) => scopeTextMatchesFilename(curScopeText, beforeScopeText, fn))) {
           return true;
         }
       }
@@ -1859,13 +2345,14 @@ async function attachBatchToComposer(editor, attachments = []) {
   let mounted = false;
 
   // Strategy 1: Compatible <input type="file">
-  const compatibleInputs = findCompatibleFileInputs(files);
+  const compatibleInputs = findCompatibleFileInputs(files, editor);
   for (const fileInput of compatibleInputs) {
     try {
+      try { fileInput.value = ''; } catch (_) {}
       fileInput.files = dt.files;
       fileInput.dispatchEvent(new Event('input', { bubbles: true }));
       fileInput.dispatchEvent(new Event('change', { bubbles: true }));
-      if (await waitForMount(520)) {
+      if (await waitForMount(1500)) {
         mounted = true;
         break;
       }
@@ -1882,16 +2369,16 @@ async function attachBatchToComposer(editor, attachments = []) {
         cancelable: true
       });
       editor.dispatchEvent(pasteEvt);
-      if (await waitForMount(450)) {
+      if (await waitForMount(1500)) {
         mounted = true;
       }
     } catch (_) {}
   }
 
-  // Strategy 3: Drag-and-drop DataTransfer onto the composer or form dropzone
+  // Strategy 3: Drag-and-drop DataTransfer onto the composer or scope dropzone
   if (!mounted && editor) {
-    const dropTarget = editor.closest('form') || editor;
-    for (const target of [editor, dropTarget]) {
+    const dropTarget = (scope && scope !== document.body) ? scope : (editor.closest('form') || editor);
+    for (const target of (dropTarget === editor ? [editor] : [editor, dropTarget])) {
       if (!target) continue;
       try {
         for (const evtName of ['dragenter', 'dragover', 'drop']) {
@@ -1901,7 +2388,7 @@ async function attachBatchToComposer(editor, attachments = []) {
             cancelable: true
           }));
         }
-        if (await waitForMount(450)) {
+        if (await waitForMount(1500)) {
           mounted = true;
           break;
         }
@@ -1931,39 +2418,58 @@ async function attachFilesToComposer(editor, attachments = []) {
     return { attachedCount: 0, verified: false, attachedFilenames: new Set() };
   }
 
-  const fullAttempt = await attachBatchToComposer(editor, attachments);
-  if (fullAttempt.verified) return fullAttempt;
+  const isBinaryNonInline = (a) => Boolean(a && !a.alreadyInline && !(typeof a.content === 'string' && a.content.length > 0));
+  const batchKey = (list) => list.map((a) => String(a && a.filename || '').toLowerCase()).sort().join('\0');
+  const triedBatches = new Set();
+  const tryBatch = async (list) => {
+    if (!list || list.length === 0) return null;
+    const key = batchKey(list);
+    if (triedBatches.has(key)) return null;
+    triedBatches.add(key);
+    const res = await attachBatchToComposer(editor, list);
+    return res && res.verified ? res : null;
+  };
 
-  // If mixed/inline-redundant batch failed (e.g. image-only input or attachment count cap),
-  // retry with non-inline attachments, then priority newly created/partial attachments, then binary/images.
-  const nonInline = attachments.filter((a) => !a.alreadyInline);
-  if (nonInline.length > 0 && nonInline.length < attachments.length) {
-    const nonInlineAttempt = await attachBatchToComposer(editor, nonInline);
-    if (nonInlineAttempt.verified) return nonInlineAttempt;
+  // Prioritize non-inline binary files first inside the batch so alreadyInline text files never starve them
+  const ordered = [
+    ...attachments.filter((a) => isBinaryNonInline(a)),
+    ...attachments.filter((a) => !a.alreadyInline && !isBinaryNonInline(a)),
+    ...attachments.filter((a) => a.alreadyInline)
+  ];
+
+  const fullAttempt = await tryBatch(ordered);
+  if (fullAttempt) return fullAttempt;
+
+  // Retry with non-inline attachments, then binary/images, then high-priority items
+  const nonInline = ordered.filter((a) => !a.alreadyInline);
+  const nonInlineAttempt = await tryBatch(nonInline);
+  if (nonInlineAttempt) return nonInlineAttempt;
+
+  const binaryOrImages = ordered.filter((a) => isBinaryNonInline(a) || (a.base64Data && /^image\//i.test(a.mimeType || '')));
+  const binAttempt = await tryBatch(binaryOrImages);
+  if (binAttempt) return binAttempt;
+
+  const highPriority = ordered.filter((a) => a.priority === 'high' || a.kind === 'generated' || a.isPartial);
+  const priorityAttempt = await tryBatch(highPriority);
+  if (priorityAttempt) return priorityAttempt;
+
+  // Last-resort: attach non-inline binary files, remaining non-inline files, and high-priority items individually
+  const individualPool = [];
+  const seenNames = new Set();
+  for (const att of [...binaryOrImages, ...nonInline, ...highPriority]) {
+    if (!att) continue;
+    const fnKey = String(att.filename || '').toLowerCase();
+    if (fnKey && seenNames.has(fnKey)) continue;
+    if (fnKey) seenNames.add(fnKey);
+    individualPool.push(att);
   }
 
-  const highPriority = attachments.filter((a) => a.priority === 'high' || a.kind === 'generated' || a.isPartial);
-  if (highPriority.length > 0 && highPriority.length < attachments.length) {
-    const priorityAttempt = await attachBatchToComposer(editor, highPriority);
-    if (priorityAttempt.verified) return priorityAttempt;
-  }
-
-  const binaryOrImages = attachments.filter((a) => a.base64Data && (
-    /^image\//i.test(a.mimeType || '') || !(typeof a.content === 'string' && a.content.length > 0)
-  ));
-  if (binaryOrImages.length > 0 && binaryOrImages.length < attachments.length) {
-    const binAttempt = await attachBatchToComposer(editor, binaryOrImages);
-    if (binAttempt.verified) return binAttempt;
-  }
-
-  // Last-resort: attach top-priority newly created/partial items individually so at least critical ones mount
-  const individualPool = highPriority.length > 0 ? highPriority : nonInline;
-  if (individualPool.length > 1) {
+  if (individualPool.length >= 1) {
     const mountedNames = new Set();
     let mountedCount = 0;
-    for (const att of individualPool.slice(0, 4)) {
-      const single = await attachBatchToComposer(editor, [att]);
-      if (single.verified) {
+    for (const att of individualPool) {
+      const single = await tryBatch([att]);
+      if (single) {
         mountedCount += single.attachedCount;
         for (const fn of single.attachedFilenames) mountedNames.add(fn);
       }
@@ -1991,19 +2497,43 @@ async function waitForSendReadyAfterUpload(timeoutMs = 10_000) {
   return findSendButton();
 }
 
-async function applyHandoffToComposerAndSubmit({ combinedPrompt, attachments = [], badgeLabel = '' }) {
+async function applyHandoffToComposerAndSubmit({
+  combinedPrompt,
+  attachments = [],
+  badgeLabel = '',
+  showOverlay = true,
+  overlayTitle = 'Continuing conversation...'
+}) {
+  if (showOverlay) {
+    showHandoffOverlay({
+      title: overlayTitle,
+      detail: 'Locating chat composer...'
+    });
+  }
   const editor = await waitForComposerElement(6500);
-  if (!editor) return false;
+  if (!editor) {
+    if (showOverlay) hideHandoffOverlay();
+    return { ok: false, unattachedFiles: [], attachedFilenames: [], error: 'Chat composer not ready' };
+  }
 
   handoffInProgress = true;
   try {
+    if (showOverlay && Array.isArray(attachments) && attachments.length > 0) {
+      showHandoffOverlay({
+        title: overlayTitle,
+        detail: `Attaching ${attachments.length} file${attachments.length === 1 ? '' : 's'}...`
+      });
+    }
     const attachResult = await attachFilesToComposer(editor, attachments);
+    const mountedNames = attachResult.attachedFilenames || new Set();
+    const attachedFilenames = attachments
+      .filter((a) => a && attachResult.verified && mountedNames.has(String(a.filename || '').toLowerCase()))
+      .map((a) => a.filename);
 
     // Include any non-inline text files that were NOT verified as mounted in the UI
     // directly in the prompt so generated files from the previous account are never lost!
     let finalText = combinedPrompt;
     if (attachments.length > 0) {
-      const mountedNames = attachResult.attachedFilenames || new Set();
       const fallbackTextFiles = attachments
         .filter((a) => {
           if (a.alreadyInline) return false;
@@ -2017,13 +2547,40 @@ async function applyHandoffToComposerAndSubmit({ combinedPrompt, attachments = [
       }
     }
 
+    const unattachedFiles = attachments
+      .filter((a) => {
+        if (!a || a.alreadyInline) return false;
+        const hasTextContent = typeof a.content === 'string' && a.content.length > 0;
+        if (hasTextContent) return false;
+        return !attachResult.verified || !mountedNames.has(String(a.filename || '').toLowerCase());
+      })
+      .map((a) => a.filename)
+      .filter(Boolean);
+
     writeComposerText(editor, finalText);
+
+    if (unattachedFiles.length > 0) {
+      if (showOverlay) hideHandoffOverlay();
+      showSubtleBadge(
+        `AI Hub: please attach manually before sending — ${unattachedFiles.join(', ')}`,
+        6500,
+        { isWarning: true }
+      );
+      return { ok: false, unattachedFiles, attachedFilenames };
+    }
+
     if (badgeLabel) {
       const attachNote = attachResult.verified ? ` · ${attachResult.attachedCount} file${attachResult.attachedCount === 1 ? '' : 's'} attached` : '';
       showSubtleBadge(`${badgeLabel}${attachNote}`, 3400);
     }
 
     handoffBypassUntil = Date.now() + (attachResult.verified ? 12_000 : 4500);
+    if (showOverlay) {
+      showHandoffOverlay({
+        title: overlayTitle,
+        detail: attachResult.verified ? 'Waiting for uploads to finish...' : 'Submitting prompt...'
+      });
+    }
     const sendBtn = attachResult.verified
       ? await waitForSendReadyAfterUpload(10_000)
       : await (async () => {
@@ -2039,6 +2596,12 @@ async function applyHandoffToComposerAndSubmit({ combinedPrompt, attachments = [
           return btn;
         })();
 
+    if (showOverlay) {
+      showHandoffOverlay({
+        title: overlayTitle,
+        detail: 'Submitting prompt...'
+      });
+    }
     if (sendBtn && !sendBtn.disabled) {
       sendBtn.click();
     } else {
@@ -2052,8 +2615,10 @@ async function applyHandoffToComposerAndSubmit({ combinedPrompt, attachments = [
         cancelable: true
       }));
     }
-    return true;
+    if (showOverlay) hideHandoffOverlay();
+    return { ok: true, unattachedFiles: [], attachedFilenames };
   } finally {
+    if (showOverlay) hideHandoffOverlay();
     setTimeout(() => {
       handoffInProgress = false;
     }, 300);
@@ -2073,6 +2638,28 @@ async function interceptPromptSendForDirectAgent(event) {
   const beforeTurns = queryConversationDomTurns();
   const beforeImageUrls = collectVisibleGeneratedImageUrls();
   const reqId = `direct_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+
+  // If the composer already holds a prepared handoff prompt (e.g. user manually attached a file after partial mount),
+  // let the native Send go through without double-wrapping and confirm sync.
+  if (contextSyncMeta.needsHandoff && isAlreadyWrappedHandoffPrompt(userPrompt)) {
+    contextSyncMeta.needsHandoff = false;
+    contextSyncMeta.syncedRevision = contextSyncMeta.revision;
+    directAgentMeta.seeded = true;
+    ipcRenderer.send('ai-view:handoff-applied', {
+      accountId: ACCOUNT_ID,
+      providerId: PROVIDER_ID,
+      ok: true,
+      manualRetry: true
+    });
+    startActiveAgentTurnWatcher({
+      requestId: reqId,
+      expectImage: false,
+      isDirectAgent: true,
+      beforeAssistantText: beforeTurns.lastAssistantText || '',
+      beforeImageUrls
+    });
+    return true;
+  }
 
   // If this chat is already seeded with local tools AND no shared context handoff is pending, send raw!
   if (directAgentMeta.seeded && !contextSyncMeta.needsHandoff) {
@@ -2095,6 +2682,14 @@ async function interceptPromptSendForDirectAgent(event) {
   event.preventDefault();
   event.stopImmediatePropagation();
 
+  const overlayTitle = contextSyncMeta.needsHandoff
+    ? `Preparing ${contextSyncMeta.contextName || 'context'} handoff...`
+    : 'Linking workspace tools...';
+  showHandoffOverlay({
+    title: overlayTitle,
+    detail: 'Compiling context...'
+  });
+
   handoffInProgress = true;
   try {
     let compiled = null;
@@ -2104,8 +2699,6 @@ async function interceptPromptSendForDirectAgent(event) {
         providerId: PROVIDER_ID,
         userPrompt
       });
-      contextSyncMeta.needsHandoff = false;
-      contextSyncMeta.syncedRevision = contextSyncMeta.revision;
     }
 
     const prep = !directAgentMeta.seeded
@@ -2117,6 +2710,9 @@ async function interceptPromptSendForDirectAgent(event) {
       : { armed: true, needsWrap: false };
 
     if ((!prep || !prep.armed) && (!compiled || !compiled.needed)) {
+      hideHandoffOverlay();
+      contextSyncMeta.needsHandoff = false;
+      contextSyncMeta.syncedRevision = contextSyncMeta.revision;
       handoffBypassUntil = Date.now() + 2500;
       const sendBtn = findSendButton();
       if (sendBtn) sendBtn.click();
@@ -2145,12 +2741,32 @@ async function interceptPromptSendForDirectAgent(event) {
       : (directAgentMeta.workspaceName
         ? `AI Hub Agent: linked to ${directAgentMeta.workspaceName}`
         : 'AI Hub Agent: local tools active');
-    const ok = await applyHandoffToComposerAndSubmit({
+    const result = await applyHandoffToComposerAndSubmit({
       combinedPrompt: finalCombined,
       attachments,
-      badgeLabel: badge
+      badgeLabel: badge,
+      overlayTitle
     });
-    if (ok) {
+
+    if (compiled && compiled.needed) {
+      const outcome = buildAttachmentOutcomeFromResult(attachments, result);
+      ipcRenderer.send('ai-view:handoff-applied', {
+        accountId: ACCOUNT_ID,
+        providerId: PROVIDER_ID,
+        ok: outcome.ok,
+        attachedFilenames: outcome.attachedFilenames,
+        unattachedFiles: outcome.unattachedFiles,
+        attachedAssetIds: outcome.attachedAssetIds,
+        failedAssetIds: outcome.failedAssetIds,
+        toRevision: compiled.toRevision || contextSyncMeta.revision
+      });
+    }
+
+    if (result && result.ok) {
+      if (compiled && compiled.needed) {
+        contextSyncMeta.needsHandoff = false;
+        contextSyncMeta.syncedRevision = compiled.toRevision || contextSyncMeta.revision;
+      }
       startActiveAgentTurnWatcher({
         requestId: reqId,
         expectImage: false,
@@ -2164,6 +2780,7 @@ async function interceptPromptSendForDirectAgent(event) {
   } catch (_) {
     handoffBypassUntil = Date.now() + 2500;
   } finally {
+    hideHandoffOverlay();
     handoffInProgress = false;
   }
   return true;
@@ -2179,9 +2796,27 @@ async function interceptPromptSendForSmartHandoff(event) {
   const userPrompt = readComposerText(editor);
   if (!userPrompt) return;
 
+  if (isAlreadyWrappedHandoffPrompt(userPrompt)) {
+    contextSyncMeta.needsHandoff = false;
+    contextSyncMeta.syncedRevision = contextSyncMeta.revision;
+    ipcRenderer.send('ai-view:handoff-applied', {
+      accountId: ACCOUNT_ID,
+      providerId: PROVIDER_ID,
+      ok: true,
+      manualRetry: true
+    });
+    return;
+  }
+
   // Pause immediate raw send while compiling smart handoff delta
   event.preventDefault();
   event.stopImmediatePropagation();
+
+  const overlayTitle = `Preparing ${contextSyncMeta.contextName || 'context'} handoff...`;
+  showHandoffOverlay({
+    title: overlayTitle,
+    detail: 'Compiling context...'
+  });
 
   handoffInProgress = true;
   try {
@@ -2191,10 +2826,10 @@ async function interceptPromptSendForSmartHandoff(event) {
       userPrompt
     });
 
-    contextSyncMeta.needsHandoff = false;
-    contextSyncMeta.syncedRevision = contextSyncMeta.revision;
-
     if (!compiled || !compiled.needed || !compiled.combinedPrompt) {
+      hideHandoffOverlay();
+      contextSyncMeta.needsHandoff = false;
+      contextSyncMeta.syncedRevision = contextSyncMeta.revision;
       handoffBypassUntil = Date.now() + 3000;
       const sendBtn = findSendButton();
       if (sendBtn) sendBtn.click();
@@ -2204,17 +2839,36 @@ async function interceptPromptSendForSmartHandoff(event) {
     const savedNote = compiled.stats && compiled.stats.savedPercent > 0
       ? ` (${compiled.stats.savedPercent}% tokens saved)`
       : '';
-    const submitted = await applyHandoffToComposerAndSubmit({
+    const attachments = compiled.attachments || [];
+    const result = await applyHandoffToComposerAndSubmit({
       combinedPrompt: compiled.combinedPrompt,
-      attachments: compiled.attachments || [],
-      badgeLabel: `AI Hub: synced ${contextSyncMeta.contextName}${savedNote}`
+      attachments,
+      badgeLabel: `AI Hub: synced ${contextSyncMeta.contextName}${savedNote}`,
+      overlayTitle
     });
-    if (!submitted) {
+
+    const outcome = buildAttachmentOutcomeFromResult(attachments, result);
+    ipcRenderer.send('ai-view:handoff-applied', {
+      accountId: ACCOUNT_ID,
+      providerId: PROVIDER_ID,
+      ok: outcome.ok,
+      attachedFilenames: outcome.attachedFilenames,
+      unattachedFiles: outcome.unattachedFiles,
+      attachedAssetIds: outcome.attachedAssetIds,
+      failedAssetIds: outcome.failedAssetIds,
+      toRevision: compiled.toRevision || contextSyncMeta.revision
+    });
+
+    if (outcome.ok) {
+      contextSyncMeta.needsHandoff = false;
+      contextSyncMeta.syncedRevision = compiled.toRevision || contextSyncMeta.revision;
+    } else {
       contextSyncMeta.needsHandoff = true;
     }
   } catch (_) {
     handoffBypassUntil = Date.now() + 3000;
   } finally {
+    hideHandoffOverlay();
     handoffInProgress = false;
   }
 }
@@ -2239,20 +2893,23 @@ function isInPageNewChatTrigger(target) {
 }
 
 function installInteractionListeners() {
-  // 1. Capture file uploads, drops, and pasted files
+  // 1. Capture file uploads, drops, and pasted files (skip our own handoff attachment injection)
   document.addEventListener('change', (e) => {
+    if (handoffInProgress) return;
     if (e.target && e.target.tagName === 'INPUT' && e.target.type === 'file') {
       captureFileListAsAssets(e.target.files, 'uploaded');
     }
   }, true);
 
   document.addEventListener('drop', (e) => {
+    if (handoffInProgress) return;
     if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
       captureFileListAsAssets(e.dataTransfer.files, 'uploaded');
     }
   }, true);
 
   document.addEventListener('paste', (e) => {
+    if (handoffInProgress) return;
     if (e.clipboardData && e.clipboardData.files && e.clipboardData.files.length > 0) {
       captureFileListAsAssets(e.clipboardData.files, 'uploaded');
     }

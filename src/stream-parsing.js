@@ -32,6 +32,51 @@ function inferLanguageFromFilename(filename, fallback = 'txt') {
   return map[ext] || ext;
 }
 
+const MIME_BY_EXTENSION = {
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  doc: 'application/msword',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xls: 'application/vnd.ms-excel',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  ppt: 'application/vnd.ms-powerpoint',
+  pdf: 'application/pdf',
+  odt: 'application/vnd.oasis.opendocument.text',
+  ods: 'application/vnd.oasis.opendocument.spreadsheet',
+  odp: 'application/vnd.oasis.opendocument.presentation',
+  rtf: 'application/rtf',
+  csv: 'text/csv',
+  tsv: 'text/tab-separated-values',
+  txt: 'text/plain',
+  md: 'text/markdown',
+  json: 'application/json',
+  html: 'text/html',
+  htm: 'text/html',
+  css: 'text/css',
+  js: 'text/javascript',
+  mjs: 'text/javascript',
+  ts: 'text/typescript',
+  py: 'text/x-python',
+  xml: 'application/xml',
+  svg: 'image/svg+xml',
+  png: 'image/png',
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  webp: 'image/webp',
+  gif: 'image/gif',
+  zip: 'application/zip'
+};
+
+/**
+ * Infer a canonical MIME type from filename extension when browser/OS leaves File.type empty
+ * or generic (e.g. application/octet-stream for .docx on Linux/Windows).
+ */
+function inferMimeTypeFromFilename(filename, fallback = 'application/octet-stream') {
+  const base = String(filename || '').split(/[\\/]/).pop() || '';
+  const dot = base.lastIndexOf('.');
+  const ext = dot > 0 ? base.slice(dot + 1).toLowerCase() : '';
+  return (ext && MIME_BY_EXTENSION[ext]) || fallback;
+}
+
 /**
  * Parse complete OR mid-stream truncated tool_use JSON payloads (e.g. when Claude or ChatGPT
  * gets cut off by a rate limit in the middle of writing a Python script or HTML artifact).
@@ -180,9 +225,11 @@ function isFileInputAcceptCompatible(acceptAttr, files = []) {
   if (tokens.length === 0) return true;
 
   return files.every((file) => {
-    const mime = String((file && (file.type || file.mimeType)) || '').toLowerCase();
+    const rawMime = String((file && (file.type || file.mimeType)) || '').toLowerCase();
     const name = String((file && (file.name || file.filename)) || '').toLowerCase();
     const ext = name.includes('.') ? `.${name.split('.').pop()}` : '';
+    const inferredMime = name ? inferMimeTypeFromFilename(name, '') : '';
+    const mime = (!rawMime || rawMime === 'application/octet-stream') && inferredMime ? inferredMime : rawMime;
 
     return tokens.some((tok) => {
       if (tok === '*/*' || tok === '*') return true;
@@ -200,6 +247,7 @@ function isFileInputAcceptCompatible(acceptAttr, files = []) {
 
 module.exports = {
   inferLanguageFromFilename,
+  inferMimeTypeFromFilename,
   extractPartialToolJsonFields,
   isFileInputAcceptCompatible
 };

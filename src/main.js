@@ -63,6 +63,7 @@ const {
   sanitizeLayoutMetrics
 } = require('./ipc-guard');
 const { isSameOrInside } = require('./agent/workspace-tools');
+const { inferMimeTypeFromFilename } = require('./stream-parsing');
 const { matchProviderMessageRequest } = require('./providers/requests');
 const { usesPageAuth } = require('./providers/selectors');
 const {
@@ -322,6 +323,27 @@ function broadcastSnapshot() {
 
 function sendToast(message, type = 'info') {
   broadcast('hub:toast', { message, type, timestamp: Date.now() });
+}
+
+function broadcastHandoffState(state) {
+  const payload = state && state.active
+    ? {
+        active: true,
+        title: state.title || 'Continuing conversation...',
+        detail: state.detail || '',
+        providerId: state.providerId || null,
+        accountId: state.accountId || null,
+        hideWebView: Boolean(state.hideWebView)
+      }
+    : {
+        active: false,
+        title: '',
+        detail: '',
+        providerId: null,
+        accountId: null,
+        hideWebView: false
+      };
+  broadcast('hub:handoff-state', payload);
 }
 
 function isSystemOnline() {
@@ -665,6 +687,50 @@ function ensurePartitionConfigured(account) {
       store.recordMessageSent(account.id, hit.providerId);
       broadcastSnapshot();
     }
+  });
+
+  sess.on('will-download', (_event, item, webContents) => {
+    if (!item || !webContents || webContents.isDestroyed()) return;
+    let matchedEntry = null;
+    for (const entry of viewPool.values()) {
+      if (entry && entry.view && !entry.view.webContents.isDestroyed() && entry.view.webContents.id === webContents.id) {
+        matchedEntry = entry;
+        break;
+      }
+    }
+    // Skip auth popups and non-AI-view downloads
+    if (!matchedEntry) return;
+
+    const MAX_DOWNLOAD_CAPTURE_BYTES = 10 * 1024 * 1024;
+    item.once('done', (_doneEvent, state) => {
+      if (state !== 'completed' || !contextEngine) return;
+      const totalBytes = item.getTotalBytes() || item.getReceivedBytes() || 0;
+      if (totalBytes > MAX_DOWNLOAD_CAPTURE_BYTES) return;
+      const filePath = item.getSavePath();
+      if (!filePath) return;
+      try {
+        const stat = fs.statSync(filePath);
+        if (!stat.isFile() || stat.size === 0 || stat.size > MAX_DOWNLOAD_CAPTURE_BYTES) return;
+        const rawBuf = fs.readFileSync(filePath);
+        const filename = item.getFilename() || path.basename(filePath);
+        const rawMime = String(item.getMimeType() || '').trim();
+        const mimeType = (!rawMime || rawMime === 'application/octet-stream')
+          ? inferMimeTypeFromFilename(filename, 'application/octet-stream')
+          : rawMime;
+        const isTextLike =
+          /^(?:text\/|application\/(?:json|javascript|xml|sql|x-sh|x-python))/i.test(mimeType) ||
+          /\.(?:txt|md|html|css|js|ts|jsx|tsx|py|json|csv|sql|yml|yaml|sh|xml|svg)$/i.test(filename);
+        contextEngine.recordAsset({
+          filename,
+          mimeType,
+          ...(isTextLike ? { textContent: rawBuf.toString('utf8') } : { base64Data: rawBuf.toString('base64') }),
+          kind: 'generated',
+          providerId: matchedEntry.providerId,
+          accountId: matchedEntry.accountId
+        });
+        broadcastSnapshot();
+      } catch (_) {}
+    });
   });
 
   let cookieTimer = null;
@@ -1505,16 +1571,31 @@ async function injectAndContinueOnView({
   }
   autoContinueInFlightKeys.add(viewKey);
 
+  let entry = null;
   try {
-    if (settleDelayMs > 0) {
-      await new Promise((r) => setTimeout(r, settleDelayMs));
-    }
-
     const acct = store.getAccountById(accountId);
     if (!acct) return { ok: false, error: 'Account not found' };
-    const entry = viewPool.get(viewKey) || getOrCreateView(providerId, acct);
+    const provName = (PROVIDERS[providerId] && PROVIDERS[providerId].name) || providerId;
+    entry = viewPool.get(viewKey) || getOrCreateView(providerId, acct);
     if (!entry || !entry.view || entry.view.webContents.isDestroyed()) {
       return { ok: false, error: 'Target view unavailable' };
+    }
+
+    const wc = entry.view.webContents;
+    const readyNow = !wc.isLoading() && readyWebContentsIds.has(wc.id);
+    if (!readyNow || settleDelayMs > 0) {
+      broadcastHandoffState({
+        active: true,
+        title: `Opening ${acct.label} on ${provName}...`,
+        detail: 'Waiting for chat page to finish loading...',
+        providerId,
+        accountId,
+        hideWebView: true
+      });
+    }
+
+    if (settleDelayMs > 0) {
+      await new Promise((r) => setTimeout(r, settleDelayMs));
     }
 
     const ready = await waitForViewReady(entry, 15_000);
@@ -1525,6 +1606,23 @@ async function injectAndContinueOnView({
     const curUrl = entry.view.webContents.getURL() || '';
     if (/accounts\.google\.com|claude\.ai\/login|chatgpt\.com\/auth|auth\.openai\.com/i.test(curUrl)) {
       return { ok: false, isLoginPage: true, error: 'Next account needs sign-in first' };
+    }
+
+    broadcastHandoffState({
+      active: true,
+      title: `Continuing on ${acct.label}`,
+      detail: 'Compiling context...',
+      providerId,
+      accountId,
+      hideWebView: false
+    });
+    entry.view.webContents.send('ai-view:handoff-overlay', {
+      active: true,
+      title: `Continuing on ${acct.label}`,
+      detail: 'Compiling context...'
+    });
+    if (layoutMetrics.overlayOpen) {
+      await new Promise((r) => setTimeout(r, 25));
     }
 
     const activeCtxBefore = contextEngine.getActiveContext();
@@ -1585,14 +1683,30 @@ async function injectAndContinueOnView({
       return { ok: true, stats: compiled.stats, snapshot: store.getSnapshot() };
     }
 
+    const unattachedFiles = Array.isArray(ack && ack.unattachedFiles) ? ack.unattachedFiles.filter(Boolean) : [];
+    const attachedAssetIds = Array.isArray(ack && ack.attachedAssetIds) ? ack.attachedAssetIds : [];
+    const failedAssetIds = Array.isArray(ack && ack.failedAssetIds) ? ack.failedAssetIds : [];
+    if (attachedAssetIds.length > 0 || failedAssetIds.length > 0) {
+      contextEngine.recordViewAttachmentOutcome({
+        providerId,
+        accountId,
+        attachedAssetIds,
+        failedAssetIds
+      });
+    }
     broadcastSnapshot();
     return {
       ok: false,
       isLoginPage: Boolean(ack && ack.isLoginPage),
+      unattachedFiles,
       error: (ack && ack.error) || 'Could not submit continuation prompt'
     };
   } finally {
     autoContinueInFlightKeys.delete(viewKey);
+    broadcastHandoffState({ active: false });
+    if (entry && entry.view && !entry.view.webContents.isDestroyed()) {
+      entry.view.webContents.send('ai-view:handoff-overlay', { active: false });
+    }
   }
 }
 
@@ -1668,6 +1782,11 @@ function handleDetectedRateLimit({ accountId, providerId, bannerText, pendingCom
           }).then((res) => {
             if (res && res.ok) {
               sendToast(`Continuing conversation on ${nextAcct.label} with shared context`, 'success');
+            } else if (res && res.unattachedFiles && res.unattachedFiles.length > 0) {
+              sendToast(
+                `Switched to ${nextAcct.label} — please attach manually before sending: ${res.unattachedFiles.join(', ')}`,
+                'warning'
+              );
             } else if (res && res.isLoginPage) {
               sendToast(`Sign in to ${nextAcct.label}, then click "Continue here" to resume`, 'warning');
             }
@@ -2472,12 +2591,20 @@ function registerIpcHandlers() {
     if (!contextEngine) return { needed: false, combinedPrompt: userPrompt, attachments: [] };
     const pid = providerId || store.getActiveProvider();
     const aid = accountId || store.getActiveAccount(pid)?.id;
-    const compiled = contextEngine.compileHandoffForView({
+    return contextEngine.compileHandoffForView({
       providerId: pid,
       accountId: aid,
       userPrompt
     });
-    if (compiled && compiled.needed && pid && aid) {
+  });
+
+  ipc.on('ai-view:handoff-applied', (_e, payload = {}) => {
+    if (!contextEngine) return;
+    const pid = payload.providerId || store.getActiveProvider();
+    const aid = payload.accountId || store.getActiveAccount(pid)?.id;
+    if (!pid || !aid) return;
+
+    if (payload.ok) {
       const activeCtx = contextEngine.getActiveContext();
       if (activeCtx && activeCtx.type === 'project' && (activeCtx.lastInterruptedTurn || activeCtx.pendingHandoff)) {
         contextEngine.markHandoffSubmitted({ providerId: pid, accountId: aid });
@@ -2485,8 +2612,45 @@ function registerIpcHandlers() {
         contextEngine.markViewSynced(pid, aid);
       }
       broadcastSnapshot();
+      return;
     }
-    return compiled;
+
+    const unattachedFiles = Array.isArray(payload.unattachedFiles) ? payload.unattachedFiles.filter(Boolean) : [];
+    const attachedAssetIds = Array.isArray(payload.attachedAssetIds) ? payload.attachedAssetIds : [];
+    const failedAssetIds = Array.isArray(payload.failedAssetIds) ? payload.failedAssetIds : [];
+    if (attachedAssetIds.length > 0 || failedAssetIds.length > 0) {
+      contextEngine.recordViewAttachmentOutcome({
+        providerId: pid,
+        accountId: aid,
+        attachedAssetIds,
+        failedAssetIds
+      });
+    }
+    if (unattachedFiles.length > 0) {
+      sendToast(
+        `Prompt placed in composer — please attach manually before sending: ${unattachedFiles.join(', ')}`,
+        'warning'
+      );
+    }
+    broadcastSnapshot();
+  });
+
+  ipc.on('ai-view:handoff-progress', (_e, payload = {}) => {
+    const pid = payload.providerId || null;
+    const aid = payload.accountId || null;
+    if (activeViewKey && pid && aid && `${pid}::${aid}` !== activeViewKey) return;
+    if (payload.active) {
+      broadcastHandoffState({
+        active: true,
+        title: payload.title || 'Continuing conversation...',
+        detail: payload.detail || '',
+        providerId: pid,
+        accountId: aid,
+        hideWebView: false
+      });
+    } else {
+      broadcastHandoffState({ active: false });
+    }
   });
 
   ipc.handle('hub:create-project', (_e, { name, objective = '', color = null, adoptCurrentEphemeral = false, startNewChat = false } = {}) => {
@@ -2602,6 +2766,14 @@ function registerIpcHandlers() {
           });
         }
         store.setActiveAccount(nextCandidate.account.id, providerId);
+        broadcastHandoffState({
+          active: true,
+          title: `Switching to ${nextCandidate.account.label}...`,
+          detail: `Opening ${PROVIDERS[providerId].name} chat...`,
+          providerId,
+          accountId: nextCandidate.account.id,
+          hideWebView: true
+        });
         showActiveProviderAccount();
         broadcastSnapshot();
         acct = nextCandidate.account;
@@ -2628,9 +2800,16 @@ function registerIpcHandlers() {
       resumeInterrupted: true,
       badgeLabel: 'AI Hub: resuming interrupted turn with context'
     });
+    if (res && res.unattachedFiles && res.unattachedFiles.length > 0) {
+      sendToast(
+        `Prompt placed in composer — please attach manually before sending: ${res.unattachedFiles.join(', ')}`,
+        'warning'
+      );
+    }
     return {
       ok: Boolean(res && res.ok),
       isLoginPage: Boolean(res && res.isLoginPage),
+      unattachedFiles: (res && res.unattachedFiles) || [],
       error: res ? res.error : null,
       stats: res ? res.stats : null,
       snapshot: store.getSnapshot()
@@ -3321,75 +3500,103 @@ function initAgentController() {
       broadcastSnapshot();
     },
     rotateActiveWebViewOnLimit: async (reason, { failedProviderId = null, failedAccountId = null } = {}) => {
-      const curPid = store.getActiveProvider();
-      const curAcct = store.getActiveAccount(curPid);
-      // If handleDetectedRateLimit already switched away from the failed account to a ready account, use it!
-      if (
-        failedProviderId &&
-        failedAccountId &&
-        (curPid !== failedProviderId || (curAcct && curAcct.id !== failedAccountId))
-      ) {
-        const curStatus = curAcct ? store.computeProviderStatus(curAcct, curPid) : null;
-        if (curAcct && isSignedIn(curAcct, curPid) && curStatus && curStatus.status !== 'cooldown') {
-          if (contextEngine) {
-            contextEngine.beginPendingHandoff({
-              sourceProviderId: failedProviderId,
-              sourceAccountId: failedAccountId,
-              targetProviderId: curPid,
-              targetAccountId: curAcct.id,
-              reason: reason || 'Rate limit reached'
-            });
-          }
-          const entry = viewPool.get(`${curPid}::${curAcct.id}`) || getOrCreateView(curPid, curAcct);
-          await waitForViewReady(entry, 12_000);
-          return { switched: true, providerId: curPid, accountId: curAcct.id };
-        }
-      }
-
-      const res = performSmartSwitch({ providerId: failedProviderId || curPid, markCurrentLimitHit: true, reason });
-      const switchedPid = failedProviderId || curPid;
-      const sameProviderSwitched = Boolean(
-        res && res.account && res.tier !== 'already_on_only_available' && res.tier !== 'all_cooldown' && res.tier !== 'not_signed_in'
-      );
-      if (sameProviderSwitched) {
-        if (contextEngine) {
-          contextEngine.beginPendingHandoff({
-            sourceProviderId: failedProviderId || curPid,
-            sourceAccountId: failedAccountId || (curAcct && curAcct.id) || null,
-            targetProviderId: switchedPid,
-            targetAccountId: res.account.id,
-            reason: reason || 'Rate limit reached'
-          });
-        }
-        const entry = viewPool.get(`${switchedPid}::${res.account.id}`) || getOrCreateView(switchedPid, res.account);
+      const waitWithOverlay = async (pid, acct, detail) => {
+        const key = `${pid}::${acct.id}`;
+        const entry = viewPool.get(key) || getOrCreateView(pid, acct);
+        const wc = entry && entry.view ? entry.view.webContents : null;
+        const readyNow = Boolean(wc && !wc.isDestroyed() && !wc.isLoading() && readyWebContentsIds.has(wc.id));
+        broadcastHandoffState({
+          active: true,
+          title: `Switching to ${PROVIDERS[pid].name} (${acct.label})...`,
+          detail,
+          providerId: pid,
+          accountId: acct.id,
+          hideWebView: !readyNow
+        });
         await waitForViewReady(entry, 12_000);
-        return { switched: true, providerId: switchedPid, accountId: res.account.id };
-      }
-      // All accounts on this provider are resting: try failing over to another ready provider!
-      for (const fallbackPid of PROVIDER_IDS) {
-        if (fallbackPid === switchedPid) continue;
-        const readyAcct = pickReadyAccountForProvider(fallbackPid);
-        if (readyAcct) {
-          store.setActiveProvider(fallbackPid);
-          store.setActiveAccount(readyAcct.id, fallbackPid);
+        if (!readyNow && layoutMetrics.overlayOpen) {
+          broadcastHandoffState({
+            active: true,
+            title: `Continuing on ${acct.label}`,
+            detail: 'Preparing Agent handoff...',
+            providerId: pid,
+            accountId: acct.id,
+            hideWebView: false
+          });
+          await new Promise((r) => setTimeout(r, 25));
+        }
+      };
+
+      try {
+        const curPid = store.getActiveProvider();
+        const curAcct = store.getActiveAccount(curPid);
+        // If handleDetectedRateLimit already switched away from the failed account to a ready account, use it!
+        if (
+          failedProviderId &&
+          failedAccountId &&
+          (curPid !== failedProviderId || (curAcct && curAcct.id !== failedAccountId))
+        ) {
+          const curStatus = curAcct ? store.computeProviderStatus(curAcct, curPid) : null;
+          if (curAcct && isSignedIn(curAcct, curPid) && curStatus && curStatus.status !== 'cooldown') {
+            if (contextEngine) {
+              contextEngine.beginPendingHandoff({
+                sourceProviderId: failedProviderId,
+                sourceAccountId: failedAccountId,
+                targetProviderId: curPid,
+                targetAccountId: curAcct.id,
+                reason: reason || 'Rate limit reached'
+              });
+            }
+            await waitWithOverlay(curPid, curAcct, `Loading ${PROVIDERS[curPid].name} chat...`);
+            return { switched: true, providerId: curPid, accountId: curAcct.id };
+          }
+        }
+
+        const res = performSmartSwitch({ providerId: failedProviderId || curPid, markCurrentLimitHit: true, reason });
+        const switchedPid = failedProviderId || curPid;
+        const sameProviderSwitched = Boolean(
+          res && res.account && res.tier !== 'already_on_only_available' && res.tier !== 'all_cooldown' && res.tier !== 'not_signed_in'
+        );
+        if (sameProviderSwitched) {
           if (contextEngine) {
             contextEngine.beginPendingHandoff({
               sourceProviderId: failedProviderId || curPid,
               sourceAccountId: failedAccountId || (curAcct && curAcct.id) || null,
-              targetProviderId: fallbackPid,
-              targetAccountId: readyAcct.id,
+              targetProviderId: switchedPid,
+              targetAccountId: res.account.id,
               reason: reason || 'Rate limit reached'
             });
           }
-          showActiveProviderAccount();
-          broadcastSnapshot();
-          sendToast(`All ${PROVIDERS[switchedPid].name} accounts are resting — continuing Agent on ${PROVIDERS[fallbackPid].name} (${readyAcct.label})`, 'info');
-          const entry = viewPool.get(`${fallbackPid}::${readyAcct.id}`) || getOrCreateView(fallbackPid, readyAcct);
-          await waitForViewReady(entry, 12_000);
-          return { switched: true, providerId: fallbackPid, accountId: readyAcct.id };
+          await waitWithOverlay(switchedPid, res.account, `Loading ${PROVIDERS[switchedPid].name} chat...`);
+          return { switched: true, providerId: switchedPid, accountId: res.account.id };
         }
+        // All accounts on this provider are resting: try failing over to another ready provider!
+        for (const fallbackPid of PROVIDER_IDS) {
+          if (fallbackPid === switchedPid) continue;
+          const readyAcct = pickReadyAccountForProvider(fallbackPid);
+          if (readyAcct) {
+            store.setActiveProvider(fallbackPid);
+            store.setActiveAccount(readyAcct.id, fallbackPid);
+            if (contextEngine) {
+              contextEngine.beginPendingHandoff({
+                sourceProviderId: failedProviderId || curPid,
+                sourceAccountId: failedAccountId || (curAcct && curAcct.id) || null,
+                targetProviderId: fallbackPid,
+                targetAccountId: readyAcct.id,
+                reason: reason || 'Rate limit reached'
+              });
+            }
+            showActiveProviderAccount();
+            broadcastSnapshot();
+            sendToast(`All ${PROVIDERS[switchedPid].name} accounts are resting — continuing Agent on ${PROVIDERS[fallbackPid].name} (${readyAcct.label})`, 'info');
+            await waitWithOverlay(fallbackPid, readyAcct, 'Loading fallback provider chat...');
+            return { switched: true, providerId: fallbackPid, accountId: readyAcct.id };
+          }
+        }
+        return { switched: false };
+      } finally {
+        broadcastHandoffState({ active: false });
       }
-      return { switched: false };
     },
     onStateChange: (state) => {
       broadcast('agent:state', state);

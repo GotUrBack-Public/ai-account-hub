@@ -114,6 +114,11 @@ contextBridge.exposeInMainWorld('aiHub', {
     ipcRenderer.on('hub:view-loading', listener);
     return () => ipcRenderer.removeListener('hub:view-loading', listener);
   },
+  onHandoffState: (callback) => {
+    const listener = (_event, state) => callback(state);
+    ipcRenderer.on('hub:handoff-state', listener);
+    return () => ipcRenderer.removeListener('hub:handoff-state', listener);
+  },
   onSsoBatchState: (callback) => {
     const listener = (_event, state) => callback(state);
     ipcRenderer.on('hub:sso-batch-state', listener);

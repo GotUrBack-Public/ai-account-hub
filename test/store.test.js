@@ -34,6 +34,9 @@ const {
   isFileInputAcceptCompatible
 } = require('../src/context-engine');
 const {
+  inferMimeTypeFromFilename
+} = require('../src/stream-parsing');
+const {
   PROMPT_RETRY_COOLDOWN_MS,
   SILENT_STALL_RETRY_COOLDOWN_MS,
   POPUP_CLOSE_IPC_GRACE_MS,
@@ -1981,4 +1984,331 @@ test('Deleting the open project goes back to the scratch session, not into anoth
   assert.equal(engine.state.activeMode, 'ephemeral');
   assert.notEqual(engine.getActiveContext().id, keep.id);
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('inferMimeTypeFromFilename and isFileInputAcceptCompatible resolve .docx even with empty or generic MIME type', () => {
+  const docxMime = inferMimeTypeFromFilename('Quarterly_Report.docx');
+  assert.equal(docxMime, 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+  assert.equal(inferMimeTypeFromFilename('slides.pptx'), 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+  assert.equal(inferMimeTypeFromFilename('unknown.xyzbin', 'application/octet-stream'), 'application/octet-stream');
+
+  // Empty file.type or application/octet-stream must still match accept rules by MIME or extension
+  assert.equal(
+    isFileInputAcceptCompatible('application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/pdf', [
+      { name: 'report.docx', type: '' }
+    ]),
+    true
+  );
+  assert.equal(
+    isFileInputAcceptCompatible('application/vnd.openxmlformats-officedocument.wordprocessingml.document', [
+      { name: 'report.docx', type: 'application/octet-stream' }
+    ]),
+    true
+  );
+  assert.equal(
+    isFileInputAcceptCompatible('.docx,.pdf', [
+      { name: 'report.docx', type: '' }
+    ]),
+    true
+  );
+  assert.equal(
+    isFileInputAcceptCompatible('image/*', [
+      { name: 'report.docx', type: '' }
+    ]),
+    false
+  );
+});
+
+test('Binary .docx uploads stay active across Python-only or missing-file turns and survive unsynced recordAsset', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-docx-handoff-'));
+  const engine = new ContextEngine(tmpDir);
+  const proj = engine.createProject({ name: 'Docx Handoff Project' });
+
+  const docxB64 = Buffer.from('PK\x03\x04fake-docx-binary-content').toString('base64');
+  const uploadedDocx = engine.recordAsset({
+    filename: 'Client_Brief.docx',
+    mimeType: 'application/octet-stream',
+    base64Data: docxB64,
+    kind: 'uploaded',
+    promptText: 'Update section 2 and fix the formatting',
+    providerId: 'claude',
+    accountId: 'a1'
+  });
+  assert.equal(
+    uploadedDocx.mimeType,
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    'recordAsset should canonicalize generic octet-stream MIME for .docx'
+  );
+
+  engine.recordUserTurn({
+    providerId: 'claude',
+    accountId: 'a1',
+    text: 'Update section 2 and fix the formatting in the attached document'
+  });
+
+  // Assistant emits only a Python helper script (no actual downloadable .docx output captured)
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'a1',
+    text: 'Here is a script to update it:\n```python:edit_doc.py\nprint("editing")\n```',
+    status: 'complete'
+  });
+
+  const ctx = engine.getProjectById(proj.id);
+  const storedAsset = ctx.assets.find((a) => a.id === uploadedDocx.id);
+  assert.equal(storedAsset.purposeStatus, 'active', 'binary .docx must remain active until generated file asset is captured');
+
+  // Switch to account a2 -> a2 should receive Client_Brief.docx with base64Data
+  const handoffToA2 = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'a2',
+    userPrompt: 'Continue formatting the document'
+  });
+  assert.equal(handoffToA2.needed, true);
+  assert.ok(
+    handoffToA2.attachments.some((a) => a.filename === 'Client_Brief.docx' && a.base64Data === docxB64),
+    'handoff to a2 must include Client_Brief.docx binary attachment'
+  );
+
+  // Now simulate a2 reporting that no files were attached (e.g. a user turn happened on a2 after failed mount)
+  engine.recordUserTurn({
+    providerId: 'claude',
+    accountId: 'a2',
+    text: 'Continue formatting'
+  });
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'a2',
+    text: 'The uploads and outputs folders are empty. Please re-attach your document so I can inspect it.',
+    status: 'complete'
+  });
+  assert.equal(storedAsset.purposeStatus, 'active', 'missing-files assistant reply must keep asset active');
+
+  // Upload a new file on an UNSYNCED view a3: must NOT advance syncedViews[claude::a3] past older pending state
+  assert.equal(ctx.syncedViews['claude::a3'] || 0, 0);
+  engine.recordAsset({
+    filename: 'Extra_Notes.pdf',
+    mimeType: '',
+    base64Data: Buffer.from('%PDF-1.4 fake').toString('base64'),
+    kind: 'uploaded',
+    providerId: 'claude',
+    accountId: 'a3'
+  });
+  assert.equal(ctx.syncedViews['claude::a3'] || 0, 0, 'uploading on an unsynced view must preserve pending handoff');
+
+  const handoffToA3 = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'a3',
+    userPrompt: 'Check the earlier document copy and apply extra notes'
+  });
+  assert.equal(handoffToA3.needed, true);
+  assert.ok(handoffToA3.attachments.some((a) => a.filename === 'Client_Brief.docx'));
+  assert.ok(handoffToA3.attachments.some((a) => a.filename === 'Extra_Notes.pdf'));
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('Pending attachment retry tracking via recordViewAttachmentOutcome survives synced revision and clears on success', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-pending-att-'));
+  const engine = new ContextEngine(tmpDir);
+  engine.createProject({ name: 'Retry Project' });
+
+  const docxB64 = Buffer.from('PK\x03\x04report-docx').toString('base64');
+  const asset = engine.recordAsset({
+    filename: 'Board_Deck.pptx',
+    mimeType: '',
+    base64Data: docxB64,
+    kind: 'generated',
+    providerId: 'gpt',
+    accountId: 'a1'
+  });
+  engine.recordUserTurn({
+    providerId: 'gpt',
+    accountId: 'a1',
+    text: 'Create Board_Deck.pptx'
+  });
+
+  // Target view a2 already has syncedViews at current revision, EXCEPT attachment failed to mount
+  engine.markViewSynced('claude', 'a2');
+  engine.recordViewAttachmentOutcome({
+    providerId: 'claude',
+    accountId: 'a2',
+    failedAssetIds: [asset.id]
+  });
+
+  const retryHandoff = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'a2',
+    userPrompt: 'Polish the slides'
+  });
+  assert.equal(retryHandoff.needed, true, 'pending failed attachment must bypass synced revision early return');
+  assert.ok(
+    retryHandoff.attachments.some((a) => a.assetId === asset.id && a.filename === 'Board_Deck.pptx' && a.base64Data === docxB64),
+    'pending failed attachment must be re-selected for retry'
+  );
+
+  // Marking the attachment as succeeded clears it from pendingAttachmentsByView
+  engine.recordViewAttachmentOutcome({
+    providerId: 'claude',
+    accountId: 'a2',
+    attachedAssetIds: [asset.id]
+  });
+  const afterClear = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'a2',
+    userPrompt: 'One more tweak'
+  });
+  assert.equal(afterClear.needed, false, 'once attachment succeeds and view is synced, handoff is no longer needed');
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('Handoff keeps unmodified generated or uploaded main file alongside newly generated images on mid-edit rate limit', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-parent-parts-'));
+  const engine = new ContextEngine(tmpDir);
+  engine.createProject({ name: 'Parent With Improved Images' });
+
+  // 1. Account a1 generates main report.docx
+  engine.recordUserTurn({ providerId: 'claude', accountId: 'a1', text: 'Create a detailed report.docx with charts' });
+  const docxB64 = Buffer.from('PK\x03\x04original-report-docx').toString('base64');
+  engine.recordAsset({
+    filename: 'report.docx',
+    mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    base64Data: docxB64,
+    kind: 'generated',
+    providerId: 'claude',
+    accountId: 'a1'
+  });
+  engine.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'a1',
+    text: 'I created report.docx for you.',
+    status: 'complete'
+  });
+
+  // Sync a2 at this point (so a2 is in delta mode when later resumed/handed off)
+  engine.markViewSynced('claude', 'a2');
+
+  // 2. User tells a2 to improve some parts of it (images), a2 generates hero_v2.png and hits limit BEFORE modifying report.docx
+  engine.recordUserTurn({
+    providerId: 'claude',
+    accountId: 'a2',
+    text: 'Improve some parts of it — regenerate the hero and chart images'
+  });
+  const imgB64 = Buffer.from('fake-png-bytes').toString('base64');
+  engine.recordAsset({
+    filename: 'hero_v2.png',
+    mimeType: 'image/png',
+    base64Data: imgB64,
+    kind: 'generated',
+    providerId: 'claude',
+    accountId: 'a2'
+  });
+  engine.markInFlightInterrupted({
+    providerId: 'claude',
+    accountId: 'a2',
+    reason: 'HTTP 429 rate limit'
+  });
+
+  // Handoff to fresh account a3 (prompt does NOT explicitly name report.docx)
+  const toA3 = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'a3',
+    resumeInterrupted: true
+  });
+  const a3Files = toA3.attachments.map((a) => a.filename);
+  assert.ok(a3Files.includes('hero_v2.png'), 'generated image must be attached');
+  assert.ok(a3Files.includes('report.docx'), 'unmodified generated main file must also be attached');
+
+  // Delta handoff back to a1 (which already saw rev 2 when it created report.docx!)
+  const backToA1 = engine.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'a1',
+    userPrompt: 'Attach the image back into it and finish'
+  });
+  const a1Files = backToA1.attachments.map((a) => a.filename);
+  assert.ok(a1Files.includes('hero_v2.png'), 'generated image must be attached on delta handoff');
+  assert.ok(a1Files.includes('report.docx'), 'unmodified main file must survive delta handoff so images can be attached back');
+
+  // 3. Also verify uploaded binary document is NOT marked served when only an image is generated
+  const engine2 = new ContextEngine(fs.mkdtempSync(path.join(tmpDir, 'sub-')));
+  engine2.createProject({ name: 'Uploaded Doc With Image Gen' });
+  engine2.recordAsset({
+    filename: 'deck.pptx',
+    mimeType: '',
+    base64Data: docxB64,
+    kind: 'uploaded',
+    promptText: 'Improve the diagram image in deck.pptx',
+    providerId: 'gpt',
+    accountId: 'g1'
+  });
+  engine2.recordUserTurn({ providerId: 'gpt', accountId: 'g1', text: 'Improve the diagram image in it' });
+  engine2.recordAsset({
+    filename: 'diagram_v2.png',
+    mimeType: 'image/png',
+    base64Data: imgB64,
+    kind: 'generated',
+    providerId: 'gpt',
+    accountId: 'g1'
+  });
+  engine2.recordAssistantTurn({
+    providerId: 'gpt',
+    accountId: 'g1',
+    text: 'Here is the updated diagram image.',
+    status: 'complete'
+  });
+  const handoffG2 = engine2.compileHandoffForView({
+    providerId: 'gpt',
+    accountId: 'g2',
+    userPrompt: 'Now put it back into the presentation'
+  });
+  const g2Files = handoffG2.attachments.map((a) => a.filename);
+  assert.ok(g2Files.includes('diagram_v2.png'));
+  assert.ok(g2Files.includes('deck.pptx'), 'uploaded deck.pptx must stay active when only an image was generated');
+
+  // 4. Also verify generated HTML artifact older than recent window survives alongside generated images
+  const engine3 = new ContextEngine(fs.mkdtempSync(path.join(tmpDir, 'art-')));
+  engine3.createProject({ name: 'Artifact With Image Gen' });
+  engine3.recordUserTurn({ providerId: 'claude', accountId: 'c1', text: 'Build brochure.html' });
+  engine3.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'c1',
+    text: '```html brochure.html\n<!DOCTYPE html><html><body><h1>Brochure</h1><img src="hero.png"></body></html>\n```',
+    status: 'complete'
+  });
+  engine3.recordUserTurn({ providerId: 'claude', accountId: 'c1', text: 'Improve the hero image' });
+  engine3.recordAsset({
+    filename: 'hero_better.png',
+    mimeType: 'image/png',
+    base64Data: imgB64,
+    kind: 'generated',
+    providerId: 'claude',
+    accountId: 'c1'
+  });
+  engine3.recordAssistantTurn({
+    providerId: 'claude',
+    accountId: 'c1',
+    text: 'Generated first image candidate.',
+    status: 'complete'
+  });
+  engine3.recordUserTurn({ providerId: 'claude', accountId: 'c1', text: 'Make one more banner image and update it' });
+  engine3.recordAsset({
+    filename: 'banner_better.png',
+    mimeType: 'image/png',
+    base64Data: imgB64,
+    kind: 'generated',
+    providerId: 'claude',
+    accountId: 'c1'
+  });
+  engine3.markInFlightInterrupted({ providerId: 'claude', accountId: 'c1', reason: 'HTTP 429' });
+  const handoffC2 = engine3.compileHandoffForView({
+    providerId: 'claude',
+    accountId: 'c2',
+    resumeInterrupted: true
+  });
+  const c2Files = handoffC2.attachments.map((a) => a.filename);
+  assert.ok(c2Files.includes('banner_better.png'));
+  assert.ok(c2Files.includes('brochure.html'), 'unmodified generated artifact must be attached alongside generated images');
+
+  fs.rmSync(tmpDir, { recursive: true, force: true });
 });

@@ -177,10 +177,16 @@
   let ssoBatchState = { active: false };
   let connectivityState = { online: navigator.onLine !== false, activeViewError: null, popupError: null };
   let dismissedConnectivityKey = '';
+  let handoffState = { active: false, title: '', detail: '', providerId: null, accountId: null, hideWebView: false };
 
   const stageEl = $('webview-stage');
   const stageSpinnerEl = $('stage-spinner');
   const stageStatusTextEl = $('stage-status-text');
+  const topHandoffPillEl = $('top-handoff-pill');
+  const topHandoffLabelEl = $('top-handoff-label');
+  const stageHandoffOverlayEl = $('stage-handoff-overlay');
+  const stageHandoffTitleEl = $('stage-handoff-title');
+  const stageHandoffDetailEl = $('stage-handoff-detail');
   const overlayBackdropEl = $('overlay-backdrop');
   const toastContainerEl = $('toast-container');
 
@@ -276,9 +282,44 @@
     return { showWorkspace: false, showWebView: true, splitMode: false, isDirectMode: true };
   }
 
+  function renderHandoffOverlay() {
+    const active = Boolean(handoffState && handoffState.active);
+    const showStageOverlay = active && Boolean(handoffState.hideWebView);
+    const title = (handoffState && handoffState.title) || 'Continuing conversation...';
+    const detail = (handoffState && handoffState.detail) || '';
+
+    topHandoffPillEl.classList.toggle('hidden', !active);
+    if (active) {
+      topHandoffLabelEl.textContent = detail || title;
+      topHandoffPillEl.title = detail ? `${title} — ${detail}` : title;
+    }
+
+    stageHandoffOverlayEl.classList.toggle('hidden', !showStageOverlay);
+    if (showStageOverlay) {
+      stageHandoffTitleEl.textContent = title;
+      stageHandoffDetailEl.textContent = detail;
+      stageHandoffDetailEl.classList.toggle('hidden', !detail);
+    }
+  }
+
+  function setHandoffState(nextState) {
+    handoffState = nextState && nextState.active
+      ? {
+          active: true,
+          title: nextState.title || 'Continuing conversation...',
+          detail: nextState.detail || '',
+          providerId: nextState.providerId || null,
+          accountId: nextState.accountId || null,
+          hideWebView: Boolean(nextState.hideWebView)
+        }
+      : { active: false, title: '', detail: '', providerId: null, accountId: null, hideWebView: false };
+    renderHandoffOverlay();
+    syncStageBounds();
+  }
+
   function syncStageBounds() {
     const vis = getAgentWorkspaceVisibility();
-    const hideWebView = Boolean(activeModalId) || !vis.showWebView;
+    const hideWebView = Boolean(activeModalId) || !vis.showWebView || Boolean(handoffState && handoffState.active && handoffState.hideWebView);
     const rect = stageEl.getBoundingClientRect();
     window.aiHub.setLayoutMetrics({
       x: rect.left,
@@ -1400,6 +1441,12 @@
     const prevText = resumeInterruptedBtn.textContent;
     resumeInterruptedBtn.disabled = true;
     resumeInterruptedBtn.textContent = 'Continuing...';
+    setHandoffState({
+      active: true,
+      title: 'Continuing where you left off...',
+      detail: 'Preparing target account and context...',
+      hideWebView: true
+    });
     try {
       const res = await window.aiHub.resumeInterruptedTurn();
       if (res && res.ok) {
@@ -1408,6 +1455,7 @@
         showToast((res && res.error) || 'Open a chat first, then try again', 'warning');
       }
     } finally {
+      setHandoffState({ active: false });
       resumeInterruptedBtn.disabled = false;
       resumeInterruptedBtn.textContent = prevText;
       renderInterruptedBanner();
@@ -2573,6 +2621,12 @@
       stageStatusTextEl.textContent = '';
     }
   });
+
+  if (window.aiHub.onHandoffState) {
+    window.aiHub.onHandoffState((state) => {
+      setHandoffState(state);
+    });
+  }
 
   if (window.aiHub.onConnectivityState) {
     window.aiHub.onConnectivityState((state) => {

@@ -172,6 +172,11 @@
               <span id="top-project-dot" class="provider-dot"></span>
               <span id="top-project-name">Project</span>
             </button>
+
+            <div id="top-handoff-pill" class="top-handoff-pill hidden" role="status" aria-live="polite">
+              <span class="mini-spinner" aria-hidden="true"></span>
+              <span id="top-handoff-label">Continuing...</span>
+            </div>
           </div>
 
           <div class="topbar-right">
@@ -410,6 +415,15 @@
             <div class="stage-placeholder">
               <div id="stage-spinner" class="spinner"></div>
               <p id="stage-status-text">Loading...</p>
+            </div>
+            <div id="stage-handoff-overlay" class="stage-handoff-overlay hidden" role="status" aria-live="polite">
+              <div class="stage-handoff-card">
+                <div class="spinner" aria-hidden="true"></div>
+                <div class="stage-handoff-text">
+                  <strong id="stage-handoff-title">Continuing conversation...</strong>
+                  <span id="stage-handoff-detail">Preparing account and context...</span>
+                </div>
+              </div>
             </div>
           </div>
 

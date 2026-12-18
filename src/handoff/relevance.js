@@ -187,17 +187,44 @@ function isAssetExplicitlyReferenced(asset, promptText = '') {
     if (new RegExp(`\\b${escaped}\\b`, 'i').test(promptLow)) return true;
   }
 
-  const backRefRe = /\b(?:original|uploaded|attached|previous|that|same)\s+(?:file|image|screenshot|mockup|wireframe|csv|pdf|document|attachment|asset)\b/i;
+  const backRefRe = /\b(?:original|uploaded|attached|previous|that|same|earlier|generated|output|main|exported|created)\s+(?:file|image|screenshot|mockup|wireframe|csv|pdf|doc|docx|document|spreadsheet|workbook|presentation|slides|report|deck|attachment|asset|copy)\b|\b(?:earlier\s+session|from\s+(?:before|last\s+time)|the\s+(?:docx|pdf|xlsx|pptx|document|presentation|deck|report|spreadsheet)\b)/i;
   if (backRefRe.test(promptLow)) {
     const isImage = /^image\//i.test(asset.mimeType || '') || /\.(?:png|jpe?g|webp|gif|svg)$/i.test(filenameLow);
     const isCsv = /csv|spreadsheet/i.test(asset.mimeType || '') || /\.csv$/i.test(filenameLow);
     const isPdf = /pdf/i.test(asset.mimeType || '') || /\.pdf$/i.test(filenameLow);
+    const isDoc = isBinaryDocumentFilename(filenameLow) || /wordprocessingml|msword|spreadsheetml|presentationml|opendocument|rtf/i.test(asset.mimeType || '');
     if (isImage && /\b(?:image|screenshot|mockup|wireframe)\b/i.test(promptLow)) return true;
     if (isCsv && /\b(?:csv|spreadsheet|dataset|data)\b/i.test(promptLow)) return true;
     if (isPdf && /\b(?:pdf|document|report)\b/i.test(promptLow)) return true;
-    if (/\b(?:original|uploaded)\s+(?:file|attachment)\b/i.test(promptLow)) return true;
+    if (isDoc && /\b(?:doc|docx|document|report|spreadsheet|workbook|presentation|slides|deck|copy|earlier\s+session)\b/i.test(promptLow)) return true;
+    if (/\b(?:original|uploaded|attached|previous|that|same|generated|output|main|exported|created)\s+(?:file|attachment|copy)\b/i.test(promptLow)) return true;
   }
   return false;
+}
+
+function isImageAsset(asset) {
+  if (!asset) return false;
+  const mime = String(asset.mimeType || '').toLowerCase();
+  const name = String(asset.filename || '').toLowerCase();
+  return /^image\//i.test(mime) || /\.(?:png|jpe?g|webp|gif|bmp|ico|svg)$/i.test(name);
+}
+
+function hasImplicitModificationIntent(text = '') {
+  const s = String(text || '');
+  if (!s) return false;
+  return /\b(?:improv|updat|edit|modif|fix|replac|embed|attach|insert|integrat|incorporat|put|add|re-?generat|re-?creat|export|apply|combin|merg|continu|resum|finish|complet)\w*\b|\b(?:parts?\s+of\s+it|back\s+in(?:to)?|into\s+(?:it|the\s+file|the\s+doc(?:ument)?)|generated\s+file|main\s+file|output\s+file)\b/i.test(s);
+}
+
+function isBinaryDocumentFilename(filename = '') {
+  return /\.(?:docx?|xlsx?|pptx?|pdf|odt|ods|odp|rtf|epub|pages|numbers|key)$/i.test(String(filename || '').trim());
+}
+
+function assistantReportsMissingFiles(text = '') {
+  const s = String(text || '');
+  if (!s) return false;
+  return (
+    /(?:uploads?\s+(?:and|or)\s+outputs?\s+folders?\s+(?:are|is)\s+empty|(?:neither|none)\s+[^\n.]{0,80}\b(?:is\s+available|was\s+attached|is\s+attached)|no\s+files?\s+(?:are|were)\s+(?:uploaded|attached|available)|please\s+(?:re-?)?attach\s+(?:one\s+of\s+these|the\s+file|your\s+file|your\s+document)|can(?:'t|not)\s+(?:see|find|access)\s+(?:the\s+|your\s+)?(?:attached|uploaded)\s+(?:file|document))/i.test(s)
+  );
 }
 
 function findReferencedArtifactKeys(artifact, candidateArtifacts = []) {
@@ -226,5 +253,9 @@ module.exports = {
   extractConstraintsFromPrompt,
   classifyUploadedAssetIntent,
   isAssetExplicitlyReferenced,
+  isImageAsset,
+  hasImplicitModificationIntent,
+  isBinaryDocumentFilename,
+  assistantReportsMissingFiles,
   findReferencedArtifactKeys
 };
