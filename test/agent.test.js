@@ -970,3 +970,68 @@ test('Bridge refusal detection self-heals on Claude "regular chat" response, ded
     fs.rmSync(journalDir, { recursive: true, force: true });
   }
 });
+
+test('Direct-Chat Native Agent rotates cleanly on rate limit, shares ContextEngine handoff & created files, and guards against double-rotation', async () => {
+  const root = makeTempWorkspace();
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aihub-agent-rot-'));
+  try {
+    const followUps = [];
+    const syncedCalls = [];
+    const rotationCalls = [];
+
+    const ctrl = new AgentController({
+      dataDir,
+      getRoster: () => ({
+        claude: { id: 'claude', name: 'Claude', readyCount: 1, restingCount: 1 },
+        gpt: { id: 'gpt', name: 'ChatGPT', readyCount: 1, restingCount: 0 }
+      }),
+      rotateActiveWebViewOnLimit: async (reason, meta) => {
+        rotationCalls.push({ reason, meta });
+        return { switched: true, providerId: 'claude', accountId: 'acct_2' };
+      },
+      compileContextHandoff: ({ providerId, accountId, userPrompt, resumeInterrupted }) => ({
+        needed: true,
+        combinedPrompt: `[Shared Context for ${providerId}::${accountId} | resume=${resumeInterrupted}]\nCreated: landing.html\n\n---\n${userPrompt}`,
+        attachments: [{ filename: 'landing.html', mimeType: 'text/plain', content: '<h1>Landing</h1>', alreadyInline: false }]
+      }),
+      markContextSynced: (info) => syncedCalls.push(info),
+      injectDirectFollowUp: async (payload) => {
+        followUps.push(payload);
+        return { ok: true, viewKey: `${payload.providerId}::${payload.accountId}`, providerId: payload.providerId, providerName: 'Claude' };
+      }
+    });
+    ctrl.selectDirectory(root);
+    ctrl.updateConfig({ directAgentEnabled: true, layoutMode: 'direct' });
+
+    ctrl.prepareDirectPrompt({ viewKey: 'claude::acct_1', userPrompt: 'Build landing.html and styles.css' });
+    assert.equal(ctrl.isHandlingTurnForView('claude::acct_1'), true);
+
+    const rotRes = await ctrl.handleDirectAgentResponse({
+      viewKey: 'claude::acct_1',
+      providerId: 'claude',
+      accountId: 'acct_1',
+      providerName: 'Claude',
+      rateLimited: true,
+      reason: 'HTTP 429 rate limit'
+    });
+
+    assert.equal(rotRes.handled, true);
+    assert.equal(rotRes.rotated, true);
+    assert.equal(rotationCalls.length, 1);
+    assert.equal(rotationCalls[0].meta.failedProviderId, 'claude');
+    assert.equal(rotationCalls[0].meta.failedAccountId, 'acct_1');
+    assert.equal(followUps.length, 1);
+    assert.equal(followUps[0].markSeeded, true);
+    assert.equal(followUps[0].attachments.length, 1);
+    assert.equal(followUps[0].attachments[0].filename, 'landing.html');
+    assert.match(followUps[0].prompt, /Local Multi-AI Coding Agent/);
+    assert.match(followUps[0].prompt, /Shared Context for claude::acct_2/);
+    assert.equal(syncedCalls.length, 1);
+    assert.deepEqual(syncedCalls[0], { providerId: 'claude', accountId: 'acct_2' });
+    assert.equal(ctrl.isViewSeeded('claude::acct_2'), true);
+    assert.equal(ctrl.isHandlingTurnForView('claude::acct_2'), true);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

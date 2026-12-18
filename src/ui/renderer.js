@@ -153,10 +153,20 @@
   const ssoBatchBannerEl = $('sso-batch-banner');
   const ssoBatchTitleEl = $('sso-batch-title');
   const ssoBatchDescEl = $('sso-batch-desc');
+  const ssoBatchRetryBtn = $('btn-sso-batch-retry');
+
+  const connectivityBannerEl = $('connectivity-banner');
+  const connectivityBannerTitleEl = $('connectivity-banner-title');
+  const connectivityBannerDescEl = $('connectivity-banner-desc');
+  const connectivityBannerCodeEl = $('connectivity-banner-code');
+  const connectivityDismissBtn = $('btn-connectivity-dismiss');
 
   let ssoBatchState = { active: false };
+  let connectivityState = { online: navigator.onLine !== false, activeViewError: null, popupError: null };
+  let dismissedConnectivityKey = '';
 
   const stageEl = $('webview-stage');
+  const stageSpinnerEl = $('stage-spinner');
   const stageStatusTextEl = $('stage-status-text');
   const overlayBackdropEl = $('overlay-backdrop');
   const toastContainerEl = $('toast-container');
@@ -463,15 +473,47 @@
   }
 
   function renderInterruptedBanner() {
-    const interrupted = snapshot.context && snapshot.context.activeContext && snapshot.context.activeContext.lastInterruptedTurn;
-    if (!interrupted) {
+    const activeCtx = snapshot.context && snapshot.context.activeContext;
+    const interrupted = activeCtx && activeCtx.lastInterruptedTurn;
+    const pending = activeCtx && activeCtx.pendingHandoff;
+    if (!interrupted && !pending) {
       interruptedBannerEl.classList.add('hidden');
       return;
     }
     interruptedBannerEl.classList.remove('hidden');
-    const provLabel = providerName(interrupted.providerId);
-    interruptedBannerTitleEl.textContent = `${provLabel}'s last answer was cut off`;
-    interruptedBannerDescEl.textContent = 'We saved what was written so far. Click "Continue here" to finish it on this account.';
+    const activePid = snapshot.activeProvider;
+    const activeAcct = getActiveAccount();
+    const provId = (interrupted && interrupted.providerId) || (pending && pending.sourceProviderId) || activePid;
+    const provLabel = providerName(provId);
+    const sourceAcctId = (pending && pending.sourceAccountId) || (interrupted && interrupted.accountId) || null;
+    const isStillOnSourceAcct = Boolean(activeAcct && sourceAcctId === activeAcct.id && provId === activePid);
+    const sum = summarizeProvider(activePid);
+    const hasOtherReady = Boolean(
+      isStillOnSourceAcct &&
+      snapshot.accounts.some((a) => {
+        if (a.id === activeAcct.id) return false;
+        const d = describeAccount(a, activePid);
+        return d.kind !== 'cooldown' && d.kind !== 'signedout';
+      })
+    );
+
+    const resumeBtn = $('btn-resume-interrupted');
+    if (pending && pending.interruptedByAppClose) {
+      interruptedBannerTitleEl.textContent = `${provLabel} handoff was interrupted before finishing`;
+    } else {
+      interruptedBannerTitleEl.textContent = `${provLabel}'s last answer was cut off`;
+    }
+
+    if (hasOtherReady) {
+      interruptedBannerDescEl.textContent = `${activeAcct.label} hit its limit. Click "Switch & continue" to resume where you left off on your next account.`;
+      if (!resumeBtn.disabled) resumeBtn.textContent = 'Switch & continue';
+    } else if (activeAcct && isStillOnSourceAcct && sum.ready === 0) {
+      interruptedBannerDescEl.textContent = `All ${providerName(activePid)} accounts are resting. Switch to another AI above, or wait and click "Continue here".`;
+      if (!resumeBtn.disabled) resumeBtn.textContent = 'Continue here';
+    } else {
+      interruptedBannerDescEl.textContent = `We saved what was written so far. Click "Continue here" to finish where you left off${activeAcct ? ` on ${activeAcct.label}` : ''}.`;
+      if (!resumeBtn.disabled) resumeBtn.textContent = 'Continue here';
+    }
   }
 
   function renderBrowserAuthBanner() {
@@ -577,6 +619,10 @@
 
     setHtml(projectsSidebarListEl, projects.map((proj) => {
       const isActive = isProject && ctxSnap.activeProjectId === proj.id;
+      const statusParts = [];
+      if (proj.artifactCount) statusParts.push(plural(proj.artifactCount, 'file'));
+      statusParts.push(plural(proj.turnCount || 0, 'message'));
+      if (proj.hasInterruptedTurn || proj.hasPendingHandoff) statusParts.push('Resume ready');
       return `
         <div class="account-card project-card ${isActive ? 'active' : ''}" data-select-project-id="${proj.id}"
              title="${escapeHtml(proj.name)}${proj.objective ? `: ${escapeHtml(proj.objective)}` : ''}">
@@ -584,7 +630,7 @@
           <span class="acct-rail-chip" aria-hidden="true">${escapeHtml(getInitials(proj.name))}</span>
           <div class="acct-main">
             <span class="acct-name">${escapeHtml(proj.name)}</span>
-            <span class="status-tag used">${proj.artifactCount ? `${plural(proj.artifactCount, 'file')} · ` : ''}${plural(proj.turnCount || 0, 'message')}</span>
+            <span class="status-tag used">${escapeHtml(statusParts.join(' · '))}</span>
           </div>
           <div class="acct-actions">
             <button class="mini-action-btn" data-proj-action="inspect" data-id="${proj.id}" title="See saved work">${ICONS.open}</button>
@@ -594,6 +640,45 @@
     }).join(''));
   }
 
+  function getActiveConnectivityBannerData() {
+    const isOffline = connectivityState.online === false || navigator.onLine === false;
+    if (isOffline) {
+      return {
+        key: 'offline',
+        title: 'No internet connection',
+        message: 'You appear to be offline. Pages and automatic sign-in cannot load until your Wi-Fi, Ethernet, or VPN reconnects.',
+        codeLabel: 'Offline'
+      };
+    }
+    const err = connectivityState.popupError || connectivityState.activeViewError;
+    if (!err) return null;
+    return {
+      key: `${err.viewKey || 'popup'}::${err.timestamp || ''}::${err.codeLabel || err.kind}`,
+      title: err.title || 'Connectivity issue',
+      message: err.message || 'Check your internet connection or VPN and try again.',
+      codeLabel: err.codeLabel || ''
+    };
+  }
+
+  function renderConnectivityBanner() {
+    const data = getActiveConnectivityBannerData();
+    if (!data || data.key === dismissedConnectivityKey) {
+      connectivityBannerEl.classList.add('hidden');
+      return;
+    }
+    connectivityBannerEl.classList.remove('hidden');
+    connectivityBannerTitleEl.textContent = data.title;
+    connectivityBannerDescEl.textContent = data.message;
+    if (data.codeLabel) {
+      connectivityBannerCodeEl.textContent = data.codeLabel;
+      connectivityBannerCodeEl.classList.remove('hidden');
+    } else {
+      connectivityBannerCodeEl.textContent = '';
+      connectivityBannerCodeEl.classList.add('hidden');
+    }
+    connectivityDismissBtn.classList.toggle('hidden', data.key === 'offline');
+  }
+
   function renderSsoBatchBanner() {
     if (!ssoBatchState || !ssoBatchState.active) {
       ssoBatchBannerEl.classList.add('hidden');
@@ -601,9 +686,10 @@
     }
     ssoBatchBannerEl.classList.remove('hidden');
     const stepInfo = `(${ssoBatchState.stepNumber}/${ssoBatchState.totalSteps})`;
+    ssoBatchRetryBtn.classList.toggle('hidden', !ssoBatchState.pausedReason);
     if (ssoBatchState.pausedReason) {
-      ssoBatchTitleEl.textContent = `Manual step needed ${stepInfo}: ${ssoBatchState.providerName} (${ssoBatchState.accountLabel})`;
-      ssoBatchDescEl.textContent = `${ssoBatchState.pausedReason}. Queue continues automatically once signed in.`;
+      ssoBatchTitleEl.textContent = `Sign-in paused ${stepInfo}: ${ssoBatchState.providerName} (${ssoBatchState.accountLabel})`;
+      ssoBatchDescEl.textContent = `${ssoBatchState.pausedReason}. Click Retry once ready, or Queue continues automatically once signed in.`;
     } else {
       ssoBatchTitleEl.textContent = `Auto-Connecting SSO ${stepInfo}: ${ssoBatchState.providerName} (${ssoBatchState.accountLabel})`;
       ssoBatchDescEl.textContent = 'Signing in automatically with synced Google SSO...';
@@ -618,6 +704,7 @@
     renderProjectsTab();
     renderAgentUi();
     renderTopBar();
+    renderConnectivityBanner();
     renderBrowserAuthBanner();
     renderSsoBatchBanner();
     renderRapidBanner();
@@ -1127,12 +1214,23 @@
     requestAnimationFrame(syncStageBounds);
   });
 
-  $('btn-resume-interrupted').addEventListener('click', async () => {
-    const res = await window.aiHub.resumeInterruptedTurn();
-    if (res && res.ok) {
-      showToast('Continuing where it stopped', 'success');
-    } else {
-      showToast('Open a chat first, then try again', 'warning');
+  const resumeInterruptedBtn = $('btn-resume-interrupted');
+  resumeInterruptedBtn.addEventListener('click', async () => {
+    if (resumeInterruptedBtn.disabled) return;
+    const prevText = resumeInterruptedBtn.textContent;
+    resumeInterruptedBtn.disabled = true;
+    resumeInterruptedBtn.textContent = 'Continuing...';
+    try {
+      const res = await window.aiHub.resumeInterruptedTurn();
+      if (res && res.ok) {
+        showToast('Continuing where you left off', 'success');
+      } else {
+        showToast((res && res.error) || 'Open a chat first, then try again', 'warning');
+      }
+    } finally {
+      resumeInterruptedBtn.disabled = false;
+      resumeInterruptedBtn.textContent = prevText;
+      renderInterruptedBanner();
     }
   });
 
@@ -1151,11 +1249,32 @@
   $('btn-auto-connect-sso').addEventListener('click', async () => {
     await window.aiHub.startSsoBatchConnect();
   });
+  ssoBatchRetryBtn.addEventListener('click', async () => {
+    if (window.aiHub.retrySsoBatchStep) {
+      await window.aiHub.retrySsoBatchStep();
+    }
+  });
   $('btn-sso-batch-skip').addEventListener('click', async () => {
     await window.aiHub.skipSsoBatchStep();
   });
   $('btn-sso-batch-stop').addEventListener('click', async () => {
     await window.aiHub.stopSsoBatchConnect();
+  });
+
+  $('btn-connectivity-retry').addEventListener('click', async () => {
+    dismissedConnectivityKey = '';
+    if (window.aiHub.retryActiveView) {
+      await window.aiHub.retryActiveView();
+    }
+  });
+  connectivityDismissBtn.addEventListener('click', async () => {
+    const data = getActiveConnectivityBannerData();
+    if (data) dismissedConnectivityKey = data.key;
+    connectivityBannerEl.classList.add('hidden');
+    requestAnimationFrame(syncStageBounds);
+    if (window.aiHub.dismissConnectivityError) {
+      await window.aiHub.dismissConnectivityError();
+    }
   });
 
   /* ---------- projects ---------- */
@@ -2070,14 +2189,26 @@
       : emptyCard('Nothing yet. Scripts the AI runs will show up here.'));
 
     const assetsHtml = (activeCtx.assets && activeCtx.assets.length > 0)
-      ? activeCtx.assets.map((a) => `
+      ? activeCtx.assets.map((a) => {
+        const statusLabel = a.kind === 'generated'
+          ? '<span class="sso-pill provider-ok">Created</span>'
+          : (a.purposeStatus === 'served' || a.purposeStatus === 'superseded'
+            ? '<span class="sso-pill">Served</span>'
+            : '<span class="sso-pill provider-ok">Active</span>');
+        const reasonMeta = a.purposeReason || a.intent || '';
+        return `
         <div class="inspector-item-card">
           <div class="inspector-item-header">
-            <strong>${escapeHtml(a.filename)}</strong>
+            <div class="inspector-item-title">
+              <strong>${escapeHtml(a.filename)}</strong>
+              ${statusLabel}
+            </div>
             <span class="sso-pill">${Math.max(1, Math.round((a.sizeBytes || 0) / 1024))} KB</span>
           </div>
+          ${reasonMeta ? `<div class="inspector-output">${escapeHtml(reasonMeta)}</div>` : ''}
           ${a.textPreview ? `<pre class="inspector-code-block">${escapeHtml(a.textPreview)}</pre>` : ''}
-        </div>`).join('')
+        </div>`;
+      }).join('')
       : '';
     const turnsHtml = (activeCtx.recentTurns && activeCtx.recentTurns.length > 0)
       ? `<div class="inspector-item-card">
@@ -2170,8 +2301,43 @@
   });
 
   window.aiHub.onViewLoading((state) => {
-    stageStatusTextEl.textContent = state.loading ? 'Opening...' : '';
+    if (state && state.error) {
+      stageSpinnerEl.classList.add('hidden');
+      stageStatusTextEl.textContent = `${state.error.title}: ${state.error.message}`;
+    } else if (state && state.loading) {
+      stageSpinnerEl.classList.remove('hidden');
+      stageStatusTextEl.textContent = connectivityState.online === false ? 'Waiting for internet connection...' : 'Opening...';
+    } else {
+      stageSpinnerEl.classList.remove('hidden');
+      stageStatusTextEl.textContent = '';
+    }
   });
+
+  if (window.aiHub.onConnectivityState) {
+    window.aiHub.onConnectivityState((state) => {
+      connectivityState = state || { online: true, activeViewError: null, popupError: null };
+      if (!connectivityState.activeViewError && !connectivityState.popupError && connectivityState.online) {
+        dismissedConnectivityKey = '';
+      }
+      renderConnectivityBanner();
+      requestAnimationFrame(syncStageBounds);
+    });
+  }
+
+  const handleBrowserOnlineChange = () => {
+    const online = navigator.onLine !== false;
+    connectivityState = { ...connectivityState, online };
+    if (online && dismissedConnectivityKey === 'offline') {
+      dismissedConnectivityKey = '';
+    }
+    if (window.aiHub.reportNetworkStatus) {
+      window.aiHub.reportNetworkStatus(online);
+    }
+    renderConnectivityBanner();
+    requestAnimationFrame(syncStageBounds);
+  };
+  window.addEventListener('online', handleBrowserOnlineChange);
+  window.addEventListener('offline', handleBrowserOnlineChange);
 
   if (window.aiHub.onSsoBatchState) {
     window.aiHub.onSsoBatchState((state) => {
@@ -2337,6 +2503,15 @@
     browserAuthStatus = status || { active: false };
     renderAll();
   });
+  if (window.aiHub.getConnectivityState) {
+    window.aiHub.getConnectivityState().then((st) => {
+      if (st) {
+        connectivityState = { ...connectivityState, ...st, online: Boolean(st.online && navigator.onLine !== false) };
+        renderConnectivityBanner();
+        requestAnimationFrame(syncStageBounds);
+      }
+    }).catch(() => {});
+  }
   if (window.aiHub.agentGetState) {
     window.aiHub.agentGetState().then((st) => {
       agentState = st;

@@ -3,6 +3,55 @@
 const PROMPT_RETRY_COOLDOWN_MS = 1800;
 const SILENT_STALL_RETRY_COOLDOWN_MS = 4500;
 const MAX_SSO_STEP_ATTEMPTS = 3;
+const POPUP_CLOSE_IPC_GRACE_MS = 450;
+
+/**
+ * Track how far an OAuth popup navigated so GIS `gis_transform` popups (which stay on
+ * `accounts.google.com/gsi/transform` and postMessage the opener) and provider-callback
+ * popups (e.g. `/login/popup-google-auth`) are both recognized as having completed the flow.
+ */
+function classifyOAuthPopupNavigation(rawUrl, prevState = {}) {
+  let visitedGoogle = Boolean(prevState && prevState.visitedGoogle);
+  let completedTrip = Boolean(prevState && prevState.completedTrip);
+  let host = '';
+  let pathname = '';
+
+  try {
+    const u = new URL(rawUrl);
+    host = u.hostname.toLowerCase();
+    pathname = u.pathname || '';
+    const lowerPath = pathname.toLowerCase();
+
+    if (host === 'accounts.google.com') {
+      visitedGoogle = true;
+      if (lowerPath === '/gsi/transform' || lowerPath.startsWith('/gsi/transform/')) {
+        completedTrip = true;
+      }
+    } else if (visitedGoogle && /(^|\.)(claude\.ai|anthropic\.com|chatgpt\.com|openai\.com)$/.test(host)) {
+      completedTrip = true;
+    }
+  } catch (_) {}
+
+  return { visitedGoogle, completedTrip, host, pathname };
+}
+
+/**
+ * After OAuth cookies arrive, avoid interrupting a Claude view that has already navigated
+ * past `/login` (e.g. `/new` or `/onboarding`), while still reloading views stuck on login/blank pages.
+ */
+function shouldReloadProviderViewAfterOAuth(providerId, currentUrl) {
+  if (!currentUrl || currentUrl === 'about:blank') return true;
+  if (providerId !== 'claude') return true;
+  try {
+    const u = new URL(currentUrl);
+    const h = u.hostname.toLowerCase();
+    const p = (u.pathname || '').toLowerCase();
+    if (h.endsWith('claude.ai') && p && p !== '/' && !p.startsWith('/login')) {
+      return false;
+    }
+  } catch (_) {}
+  return true;
+}
 
 /**
  * Detect provider error banners indicating the Google OAuth popup window
@@ -78,6 +127,9 @@ module.exports = {
   PROMPT_RETRY_COOLDOWN_MS,
   SILENT_STALL_RETRY_COOLDOWN_MS,
   MAX_SSO_STEP_ATTEMPTS,
+  POPUP_CLOSE_IPC_GRACE_MS,
   isGooglePopupRetryPromptText,
-  evaluateSsoStepAttempt
+  evaluateSsoStepAttempt,
+  classifyOAuthPopupNavigation,
+  shouldReloadProviderViewAfterOAuth
 };

@@ -36,6 +36,8 @@ class AgentController {
     cancelWebViewWatchers = null,
     downloadImageFromPartition = null,
     rotateActiveWebViewOnLimit = null,
+    compileContextHandoff = null,
+    markContextSynced = null,
     getActiveWebViewLabel = null,
     onStateChange = null,
     onAssistantDelta = null
@@ -56,6 +58,8 @@ class AgentController {
     this.cancelWebViewWatchers = cancelWebViewWatchers;
     this.downloadImageFromPartition = downloadImageFromPartition;
     this.rotateActiveWebViewOnLimit = rotateActiveWebViewOnLimit;
+    this.compileContextHandoff = compileContextHandoff;
+    this.markContextSynced = markContextSynced;
     this.getActiveWebViewLabel = getActiveWebViewLabel || (() => 'Active Web AI');
     this.onStateChange = onStateChange;
     this.onAssistantDelta = onAssistantDelta;
@@ -83,6 +87,8 @@ class AgentController {
     this._directRefusalRetriedByView = new Set();
     this._threadBytesByView = new Map();
     this._lastActiveViewKey = null;
+    this._activeDirectTurnViewKey = null;
+    this._directProcessingViewKey = null;
     this._directLastUserPrompt = '';
     this._directProcessing = false;
 
@@ -212,6 +218,38 @@ class AgentController {
 
   isViewSeeded(viewKey) {
     return Boolean(viewKey && this._seededDirectViews.has(viewKey));
+  }
+
+  markViewSeeded(viewKey) {
+    if (!viewKey) return;
+    this._seededDirectViews.add(viewKey);
+    if (this.onDirectConfigChanged) this.onDirectConfigChanged();
+  }
+
+  isHandlingTurnForView(viewKey) {
+    if (!viewKey) return false;
+    for (const req of this._pendingWebRequests.values()) {
+      if (req.viewKey === viewKey) return true;
+    }
+    if (!this.isDirectAgentArmed()) return false;
+    return this._activeDirectTurnViewKey === viewKey || this._directProcessingViewKey === viewKey;
+  }
+
+  buildDirectHandoffHeader(userPrompt = '') {
+    if (!this.isDirectAgentArmed()) return '';
+    this._refreshSummaryOnly();
+    const fileList = this._getFileListPreview();
+    const useTokenSaver = this.config.tokenSaver !== false;
+    const prepacked = useTokenSaver && this.config.workspaceDir
+      ? prepackWorkspaceContextForPrompt(this.config.workspaceDir, userPrompt || '', fileList)
+      : { promptSection: '' };
+    return buildWebToolProtocolPrompt({
+      workspaceSummary: this.workspaceSummary,
+      roster: this.getRoster(),
+      fileList,
+      prepackedContext: prepacked.promptSection,
+      tokenSaver: useTokenSaver
+    });
   }
 
   clearSeededView(viewKey = null) {
@@ -610,10 +648,23 @@ class AgentController {
   }
 
   handleWebViewRateLimit({ viewKey, reason }) {
+    let handledPending = false;
     for (const req of this._pendingWebRequests.values()) {
       if (!req.viewKey || !viewKey || req.viewKey === viewKey) {
+        handledPending = true;
         req.finish({ rateLimited: true, reason: reason || 'Rate limit reached', viewKey: req.viewKey });
       }
+    }
+    if (!handledPending && viewKey && this.isDirectAgentArmed() && this._activeDirectTurnViewKey === viewKey && !this._directProcessing) {
+      if (this.cancelWebViewWatchers) this.cancelWebViewWatchers();
+      const [providerId, accountId] = String(viewKey).split('::');
+      this.handleDirectAgentResponse({
+        viewKey,
+        providerId,
+        accountId,
+        rateLimited: true,
+        reason: reason || 'Rate limit reached'
+      }).catch(() => {});
     }
   }
 
@@ -629,7 +680,9 @@ class AgentController {
     }
     this._refreshSummaryOnly();
     this._directRoundByView.set(viewKey, 0);
+    this._directRoundByView.set(viewKey, 0);
     this._directRefusalRetriedByView.delete(viewKey);
+    this._activeDirectTurnViewKey = viewKey;
     this._directLastUserPrompt = clean;
     this.detectedDirectDraft = null;
     this.lastCommandOutput = null;
@@ -675,6 +728,7 @@ class AgentController {
   markDirectUserSent({ viewKey, userPrompt }) {
     if (!this.isDirectAgentArmed()) return;
     this._directRoundByView.set(viewKey, 0);
+    this._activeDirectTurnViewKey = viewKey;
     if (userPrompt) {
       this._directLastUserPrompt = String(userPrompt).trim();
       this._addThreadBytes(viewKey, userPrompt);
@@ -708,6 +762,8 @@ class AgentController {
     if (this._directProcessing) return { handled: false };
 
     this._directProcessing = true;
+    this._directProcessingViewKey = viewKey || null;
+    this._activeDirectTurnViewKey = null;
     this.busy = true;
     this._abortController = new AbortController();
     const signal = this._abortController.signal;
@@ -719,22 +775,54 @@ class AgentController {
         if (this.rotateActiveWebViewOnLimit && this.injectDirectFollowUp) {
           this.activity = 'Limit reached — rotating to next ready account...';
           this._emitState();
-          const rotated = await this.rotateActiveWebViewOnLimit(reason || 'Rate limit reached');
+          const rotated = await this.rotateActiveWebViewOnLimit(reason || 'Rate limit reached', {
+            failedProviderId: providerId || null,
+            failedAccountId: accountId || null
+          });
           if (rotated && rotated.switched) {
             this._refreshSummaryOnly();
+            const fileList = this._getFileListPreview();
+            const useTokenSaver = this.config.tokenSaver !== false;
+            const userGoal = this._directLastUserPrompt || 'Continue the task from where the previous account stopped.';
+            const prepacked = useTokenSaver && this.config.workspaceDir
+              ? prepackWorkspaceContextForPrompt(this.config.workspaceDir, userGoal, fileList)
+              : { promptSection: '' };
             const header = buildWebToolProtocolPrompt({
               workspaceSummary: this.workspaceSummary,
               roster: this.getRoster(),
-              fileList: this._getFileListPreview()
+              fileList,
+              prepackedContext: prepacked.promptSection,
+              tokenSaver: useTokenSaver
             });
-            const resumePrompt = `${header}\n\n---\nPrevious AI hit its message limit mid-task. Continue and finish this request:\n${this._directLastUserPrompt || 'Continue the task in this project folder.'}`;
+            const compiled = this.compileContextHandoff
+              ? this.compileContextHandoff({
+                  providerId: rotated.providerId,
+                  accountId: rotated.accountId,
+                  userPrompt: userGoal,
+                  resumeInterrupted: true
+                })
+              : null;
+            const bodyPart = compiled && compiled.combinedPrompt
+              ? compiled.combinedPrompt
+              : `Previous AI hit its message limit mid-task. Continue and finish this request without redoing completed files:\n${userGoal}`;
+            const resumePrompt = `${header}\n\n---\n${bodyPart}`;
             const sent = await this.injectDirectFollowUp({
+              providerId: rotated.providerId,
+              accountId: rotated.accountId,
               prompt: resumePrompt,
+              attachments: (compiled && compiled.attachments) || [],
               markSeeded: true,
               badgeLabel: 'AI Hub Agent: continuing on next account'
             });
             if (sent && sent.ok) {
-              if (sent.viewKey) this._seededDirectViews.add(sent.viewKey);
+              if (sent.viewKey) {
+                this._seededDirectViews.add(sent.viewKey);
+                this._activeDirectTurnViewKey = sent.viewKey;
+              }
+              if (this.markContextSynced && rotated.providerId && rotated.accountId) {
+                this.markContextSynced({ providerId: rotated.providerId, accountId: rotated.accountId });
+              }
+              if (this.onDirectConfigChanged) this.onDirectConfigChanged();
               keepBusy = true;
               this.activity = `Continuing on ${sent.providerName || 'next AI'}...`;
               return { handled: true, rotated: true };
@@ -853,6 +941,7 @@ class AgentController {
           badgeLabel: 'AI Hub Agent: confirming live local tool bridge'
         });
         if (sent && sent.ok) {
+          this._activeDirectTurnViewKey = sent.viewKey || viewKey;
           keepBusy = true;
           this.activity = `Waiting for ${providerName}...`;
           return { handled: true, refusalRetried: true };
@@ -887,6 +976,7 @@ class AgentController {
       return { handled: true, error: err.message };
     } finally {
       this._directProcessing = false;
+      this._directProcessingViewKey = null;
       this._abortController = null;
       this.busy = keepBusy;
       this._emitState();
