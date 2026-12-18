@@ -496,7 +496,7 @@ ipcRenderer.on('ai-view:agent-send', async (_event, payload) => {
   try {
     const ok = await applyHandoffToComposerAndSubmit({
       combinedPrompt: payload.prompt,
-      attachments: payload.attachments || [],
+      attachments: Array.isArray(payload.attachments) ? payload.attachments : [],
       badgeLabel: payload.badgeLabel || 'AI Hub Agent: sending step'
     });
     if (ok && requestId) {
@@ -1992,6 +1992,21 @@ async function attachFilesToComposer(editor, attachments = []) {
   return { attachedCount: 0, verified: false, attachedFilenames: new Set() };
 }
 
+async function waitForSendReadyAfterUpload(timeoutMs = 10_000) {
+  // Give the provider UI ~950ms to start async upload/chip rendering, then poll until Send is enabled
+  await new Promise((r) => setTimeout(r, 950));
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const sendBtn = findSendButton();
+    const uploadingIndicator = document.querySelector('[aria-label*="uploading" i], [data-testid*="upload-progress" i], .animate-spin');
+    if (sendBtn && !sendBtn.disabled && !uploadingIndicator) {
+      return sendBtn;
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return findSendButton();
+}
+
 async function applyHandoffToComposerAndSubmit({ combinedPrompt, attachments = [], badgeLabel = '' }) {
   const editor = await waitForComposerElement(6500);
   if (!editor) return false;
@@ -2024,19 +2039,21 @@ async function applyHandoffToComposerAndSubmit({ combinedPrompt, attachments = [
       showSubtleBadge(`${badgeLabel}${attachNote}`, 3400);
     }
 
-    handoffBypassUntil = Date.now() + 4500;
-    const waitMs = attachResult.verified ? 320 : 140;
-    await new Promise((r) => setTimeout(r, waitMs));
-
-    // Give the Send button a brief chance to become enabled after pasting/attaching
-    let sendBtn = findSendButton();
-    if (!sendBtn) {
-      const btnDeadline = Date.now() + (attachResult.verified ? 2400 : 1500);
-      while (Date.now() < btnDeadline && !sendBtn) {
-        await new Promise((r) => setTimeout(r, 150));
-        sendBtn = findSendButton();
-      }
-    }
+    handoffBypassUntil = Date.now() + (attachResult.verified ? 12_000 : 4500);
+    const sendBtn = attachResult.verified
+      ? await waitForSendReadyAfterUpload(10_000)
+      : await (async () => {
+          await new Promise((r) => setTimeout(r, 140));
+          let btn = findSendButton();
+          if (!btn) {
+            const btnDeadline = Date.now() + 1500;
+            while (Date.now() < btnDeadline && !btn) {
+              await new Promise((r) => setTimeout(r, 150));
+              btn = findSendButton();
+            }
+          }
+          return btn;
+        })();
 
     if (sendBtn && !sendBtn.disabled) {
       sendBtn.click();

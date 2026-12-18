@@ -24,6 +24,7 @@ You can drag the vertical edge of the left sidebar (and the divider in **Split p
 When multiple providers are signed in, the Agent can combine them in one task:
 
 - **Image generation:** Ask for an image (for example, *"use Gemini for image creation or ChatGPT, and let Claude do the coding"*). The Agent switches to a ready Gemini or ChatGPT account, captures the generated image, saves it inside your project folder (such as `assets/hero.png`), and hands the exact path back to the coding AI.
+- **Office & PDF documents:** Ask the AI to review `.docx`, `.xlsx`, `.pptx`, `.odt`, or `.pdf` files directly in your folder. Pure-Node parsers extract structured text (`read_document`) and can export formatted `.docx` reports (`export_docx`) with backups and Undo, or attach files straight into the chat (`attach_files`, up to 25 MB) when native OCR/reading is needed.
 - **Sub-task delegation:** The lead AI can call another signed-in provider for copywriting, research, or code review.
 - **Automatic failover:** If your chosen AI runs out of messages, the Agent rotates to the next ready account — or fails over to another ready provider — without losing your project state.
 

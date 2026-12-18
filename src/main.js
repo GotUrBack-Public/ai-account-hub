@@ -2953,7 +2953,7 @@ function initAgentController() {
         accountLabel: targetAcct.label
       };
     },
-    sendTurnToWebView: async ({ requestId, providerId = null, startNewChat = false, expectImage = false, buildPrompt }) => {
+    sendTurnToWebView: async ({ requestId, providerId = null, startNewChat = false, expectImage = false, attachments = [], buildPrompt }) => {
       const pid = providerId && PROVIDER_IDS.includes(providerId) ? providerId : store.getActiveProvider();
       const acct = pickReadyAccountForProvider(pid) || store.getActiveAccount(pid);
       if (!acct) return { ok: false, error: 'No account available.' };
@@ -3014,6 +3014,7 @@ function initAgentController() {
         entry.view.webContents.send('ai-view:agent-send', {
           requestId,
           prompt,
+          attachments,
           expectImage,
           badgeLabel: expectImage ? `AI Hub Agent: generating image in ${PROVIDERS[pid].name}` : `AI Hub Agent: step in ${PROVIDERS[pid].name}`
         });
@@ -3073,6 +3074,7 @@ function initAgentController() {
         targetEntry.view.webContents.send('ai-view:agent-send', {
           requestId,
           prompt,
+          attachments,
           attachments,
           markSeeded,
           isDirectAgent: true,

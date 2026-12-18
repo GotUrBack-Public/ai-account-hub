@@ -118,12 +118,13 @@ ai-account-hub/
 │   ├── preload-ai.js         # Preload observer inside Claude, ChatGPT, and Gemini views
 │   ├── agent/                # Local Project Agent (Beta)
 │   │   ├── agent-controller.js  # Config, Direct-Chat & Split-Panel orchestration, image/command hooks
-│   │   ├── agent-session.js     # Tool-call loop, history budget compaction, shell execution
-│   │   ├── chat-client.js       # WebView SSE/DOM tool client + OpenAI-compatible BYOK SSE client
+│   │   ├── agent-session.js     # Tool-call loop, refusal retry, history compaction, shell execution
+│   │   ├── chat-client.js       # WebView SSE/DOM tool + attachment client, BYOK OpenAI SSE client
+│   │   ├── document-tools.js    # Zero-dependency .docx/.xlsx/.pptx/.odt/.pdf extractor & .docx exporter
 │   │   ├── multi-ai-router.js   # Clause-aware provider preference parser, failover & code recovery
 │   │   ├── plan-engine.js       # Dry-run VirtualFsOverlay simulation, backup journals, one-click Undo
-│   │   ├── token-saver.js       # Turn-1 file pre-packing, done-on-apply short-circuit, output trimming
-│   │   ├── tool-schemas.js      # Local tool definitions & web protocol prompt builder
+│   │   ├── token-saver.js       # Turn-1 file pre-packing, done-on-apply short-circuit, refusal detector
+│   │   ├── tool-schemas.js      # Local tool definitions & live bridge protocol prompt builder
 │   │   └── workspace-tools.js   # Path-jailed read/search/inspect workspace utilities
 │   └── ui/
 │       ├── index.html        # App layout, modals, slim Agent dock, and Split panel

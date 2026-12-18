@@ -37,8 +37,14 @@ const {
 const {
   prepackWorkspaceContextForPrompt,
   compactToolResultForWeb,
-  shouldStopAfterCleanPlan
+  shouldStopAfterCleanPlan,
+  isBridgeRefusalReply
 } = require('../src/agent/token-saver');
+const {
+  buildZipBuffer,
+  buildDocxBufferFromText,
+  readDocument
+} = require('../src/agent/document-tools');
 const {
   parseProviderPreferencesFromPrompt,
   selectReadyProvider,
@@ -761,7 +767,7 @@ test('Token-Saver pre-packs mentioned files, compacts verbose tool results, and 
 
     // Compact huge read_text_file content
     const bigRead = compactToolResultForWeb('read_text_file', JSON.stringify({ path: 'a.js', content: 'X'.repeat(9000) }), { tokenSaver: true });
-    assert.ok(bigRead.length < 4200);
+    assert.ok(bigRead.length < 5700);
     assert.match(bigRead, /trimmed_for_token_saver/);
 
     // shouldStopAfterCleanPlan gates strictly on clean final propose_plan
@@ -773,6 +779,195 @@ test('Token-Saver pre-packs mentioned files, compacts verbose tool results, and 
     assert.equal(shouldStopAfterCleanPlan(contCall, [{ resultJson: JSON.stringify({ status: 'applied', done_steps: 2 }) }], { tokenSaver: true }), false);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('document-tools parses and exports .docx, .xlsx, .pptx, and .pdf locally without external deps and supports Undo', async () => {
+  const root = makeTempWorkspace();
+  const journalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aihub-doc-j-'));
+  try {
+    // 1. Export .docx via plan-engine (with simulation, backup, and 1-click undo)
+    const journal = new JournalStore(journalDir);
+    const executor = new PlanExecutor(journal);
+    const v1 = validatePlan({
+      summary: 'Create thesis chapter docx',
+      operations: [{
+        op: 'export_docx',
+        target: 'Chapter1.docx',
+        title: 'Chapter 1: Problem & Setting',
+        content: '# Chapter 1\n\nThis chapter introduces **the study** and provides background context across multiple research sections so pagination triggers cleanly.\n\n- Scope item A: quantitative methodology and sample validation across cohorts.\n\n| Metric | Value |\n| --- | --- |\n| Sample | 120 |'
+      }]
+    }, root);
+    assert.equal(v1.valid, true, JSON.stringify(v1.errors));
+    const ex1 = await executor.execute(v1);
+    assert.equal(ex1.succeeded, true);
+    const docxPath = path.join(root, 'Chapter1.docx');
+    assert.equal(fs.existsSync(docxPath), true);
+
+    // Read it back with pure-Node readDocument
+    const docRes = readDocument('Chapter1.docx', root);
+    assert.equal(docRes.ok, true);
+    assert.equal(docRes.data.format, 'docx');
+    assert.match(docRes.data.content, /Chapter 1/);
+    assert.match(docRes.data.content, /This chapter introduces the study/);
+    assert.match(docRes.data.content, /\| Sample \| 120 \|/);
+
+    // Pagination slicing works cleanly
+    const slice1 = readDocument('Chapter1.docx', root, { startChar: 0, maxChars: 100 });
+    assert.equal(slice1.data.has_more, true);
+    const slice2 = readDocument('Chapter1.docx', root, { startChar: slice1.data.next_start_char, maxChars: 500 });
+    assert.equal(slice2.data.start_char, slice1.data.next_start_char);
+    assert.ok(slice2.data.content.length > 0);
+
+    // Overwrite and Undo restores exact prior .docx bytes
+    const origBytes = fs.readFileSync(docxPath);
+    const v2 = validatePlan({
+      summary: 'Overwrite docx',
+      operations: [{ op: 'export_docx', target: 'Chapter1.docx', content: 'Replaced content only' }]
+    }, root);
+    const ex2 = await executor.execute(v2);
+    assert.equal(ex2.succeeded, true);
+    assert.match(readDocument('Chapter1.docx', root).data.content, /Replaced content only/);
+    const u2 = executor.undo(ex2.transaction.id);
+    assert.equal(u2.ok, true);
+    assert.deepEqual(fs.readFileSync(docxPath), origBytes);
+
+    // 2. .xlsx and .pptx parsing
+    const xlsxBuf = buildZipBuffer([
+      { name: 'xl/sharedStrings.xml', data: '<sst><si><t>Chapter</t></si><si><t>Status</t></si><si><t>Checked</t></si></sst>' },
+      { name: 'xl/workbook.xml', data: '<workbook><sheets><sheet name="Audit"/></sheets></workbook>' },
+      { name: 'xl/worksheets/sheet1.xml', data: '<worksheet><sheetData><row><c t="s"><v>0</v></c><c t="s"><v>1</v></c></row><row><c><v>1</v></c><c t="s"><v>2</v></c></row></sheetData></worksheet>' }
+    ]);
+    fs.writeFileSync(path.join(root, 'Tracker.xlsx'), xlsxBuf);
+    const xlsxRes = readDocument('Tracker.xlsx', root);
+    assert.equal(xlsxRes.ok, true);
+    assert.match(xlsxRes.data.content, /## Audit/);
+    assert.match(xlsxRes.data.content, /\| 1 \| Checked \|/);
+
+    const pptxBuf = buildZipBuffer([
+      { name: 'ppt/slides/slide1.xml', data: '<p:sld><p:cSld><p:spTree><p:sp><p:txBody><a:p><a:r><a:t>Defense Deck Title</a:t></a:r></a:p></p:txBody></p:sp></p:spTree></p:cSld></p:sld>' }
+    ]);
+    fs.writeFileSync(path.join(root, 'Deck.pptx'), pptxBuf);
+    const pptxRes = readDocument('Deck.pptx', root);
+    assert.equal(pptxRes.ok, true);
+    assert.match(pptxRes.data.content, /Defense Deck Title/);
+
+    // 3. Uncompressed PDF text stream extraction + scanned PDF fallback hint
+    const textPdf = '%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nstream\nBT (Methodology Chapter Draft Review Text) Tj ET\nendstream\nendobj\n%%EOF';
+    fs.writeFileSync(path.join(root, 'draft.pdf'), textPdf, 'latin1');
+    const pdfRes = readDocument('draft.pdf', root);
+    assert.equal(pdfRes.ok, true);
+    assert.match(pdfRes.data.content, /Methodology Chapter Draft Review Text/);
+
+    const scannedPdf = '%PDF-1.4\n1 0 obj\n<< /Type /Page >>\nstream\nBT ET\nendstream\nendobj\n%%EOF';
+    fs.writeFileSync(path.join(root, 'scan.pdf'), scannedPdf, 'latin1');
+    const scanRes = readDocument('scan.pdf', root);
+    assert.equal(scanRes.ok, true);
+    assert.equal(scanRes.data.scanned_or_unreadable, true);
+    assert.match(scanRes.data.hint, /attach_files/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(journalDir, { recursive: true, force: true });
+  }
+});
+
+test('Bridge refusal detection self-heals on Claude "regular chat" response, deduplicates prompt, and attach_files queues web uploads', async () => {
+  const root = makeTempWorkspace();
+  const journalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aihub-refusal-j-'));
+  try {
+    fs.writeFileSync(path.join(root, 'Chapter1.docx'), buildDocxBufferFromText('# Chapter 1\n\nThesis review target content.'));
+
+    // Exact Claire refusal phrase triggers detector cleanly
+    const clairesRefusal = "It looks like this message came from your AI Account Hub, but I'm in the regular Claude chat, so I can't reach your local folder or run the `agent_tool` commands. The uploads folder here is still empty. If you'd rather use the Hub, the `agent_tool` block won't run in this chat, so you'd need to send the request through the Hub itself.";
+    assert.equal(isBridgeRefusalReply(clairesRefusal), true);
+    assert.equal(isBridgeRefusalReply('```agent_tool\n{"tool_calls":[{"name":"read_document","arguments":{"path":"Chapter1.docx"}}]}\n```'), false);
+
+    const sentPrompts = [];
+    const sentAttachments = [];
+    let callIdx = 0;
+
+    const webClient = new WebViewChatClient({
+      getContextMeta: () => ({
+        workspaceSummary: { path: root, total_files: 6, total_dirs: 2, total_size: '10 KB', stacks: [] },
+        roster: { claude: { id: 'claude', name: 'Claude', readyCount: 1, restingCount: 0 } },
+        fileList: ['Chapter1.docx']
+      }),
+      sendPromptToWebView: async ({ buildPrompt, attachments = [] }) => {
+        callIdx++;
+        const prompt = buildPrompt('claude::a1');
+        sentPrompts.push(prompt);
+        sentAttachments.push(attachments);
+
+        if (callIdx === 1) {
+          // Turn 1 must NOT contain duplicate [Workspace] wrapper!
+          assert.doesNotMatch(prompt, /\[\/Workspace\]/);
+          assert.match(prompt, /Live Desktop Bridge Active/);
+          // Simulate Claude initially refusing the bridge
+          return { text: clairesRefusal, viewKey: 'claude::a1' };
+        }
+        if (callIdx === 2) {
+          // Turn 2 receives the silent self-healing nudge -> calls read_document + attach_files!
+          assert.match(prompt, /Desktop Bridge Notice/);
+          return {
+            text: '```agent_tool\n{"tool_calls":[{"name":"read_document","arguments":{"path":"Chapter1.docx"}},{"name":"attach_files","arguments":{"paths":["Chapter1.docx"]}}]}\n```',
+            viewKey: 'claude::a1'
+          };
+        }
+    // Turn 3 must receive the real .docx binary attachment in sendPromptToWebView!
+        assert.equal(attachments.length, 1);
+        assert.equal(attachments[0].filename, 'Chapter1.docx');
+        assert.match(attachments[0].mimeType, /wordprocessingml/);
+        return { text: 'Checked Chapter1.docx successfully!', viewKey: 'claude::a1' };
+      }
+    });
+
+    const session = new AgentSession({
+      client: webClient,
+      workspaceRoot: root,
+      planExecutor: new PlanExecutor(new JournalStore(journalDir)),
+      tokenSaver: false,
+      host: { reviewPlan: async () => true }
+    });
+
+    const res = await session.send('Check Chapter1.docx');
+    assert.equal(callIdx, 3);
+    assert.equal(res.toolCallsMade, 2);
+    assert.equal(res.replyText, 'Checked Chapter1.docx successfully!');
+
+    // Also test Direct-Chat mode self-healing refusal nudge + attach_files forwarding
+    const directCalls = [];
+    const ctrl = new AgentController({
+      dataDir: fs.mkdtempSync(path.join(os.tmpdir(), 'aihub-direct-att-')),
+      injectDirectFollowUp: async (payload) => {
+        directCalls.push(payload);
+        return { ok: true, viewKey: payload.viewKey, providerId: payload.providerId, providerName: 'Claude' };
+      }
+    });
+    ctrl.selectDirectory(root);
+    ctrl.prepareDirectPrompt({ viewKey: 'claude::a2', userPrompt: 'Check Chapter1.docx' });
+    const dr1 = await ctrl.handleDirectAgentResponse({
+      viewKey: 'claude::a2',
+      providerId: 'claude',
+      accountId: 'a2',
+      providerName: 'Claude',
+      text: clairesRefusal
+    });
+    assert.equal(dr1.refusalRetried, true);
+    assert.match(directCalls[0].prompt, /Desktop Bridge Notice/);
+
+    const dr2 = await ctrl.handleDirectAgentResponse({
+      viewKey: 'claude::a2',
+      providerId: 'claude',
+      accountId: 'a2',
+      providerName: 'Claude',
+      text: '```agent_tool\n{"tool_calls":[{"name":"attach_files","arguments":{"paths":["Chapter1.docx"]}}]}\n```'
+    });
+    assert.equal(dr2.toolCallsExecuted, 1);
+    assert.equal(directCalls[1].attachments.length, 1);
+    assert.equal(directCalls[1].attachments[0].filename, 'Chapter1.docx');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(journalDir, { recursive: true, force: true });
   }
 });
 

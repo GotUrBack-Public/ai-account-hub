@@ -8,6 +8,7 @@ const {
   wildcardToRegex,
   IGNORED_DIRS
 } = require('./workspace-tools');
+const { buildDocxBufferFromText } = require('./document-tools');
 
 const MAX_OPERATIONS = 500;
 const MAX_WRITE_BYTES = 1024 * 1024; // 1 MB per file write
@@ -204,7 +205,10 @@ const OP_ALIASES = {
   delete_file: 'delete_file',
   remove_file: 'delete_file',
   delete: 'delete_file',
-  rm: 'delete_file'
+  rm: 'delete_file',
+  export_docx: 'export_docx',
+  write_docx: 'export_docx',
+  create_docx: 'export_docx'
 };
 
 function normalizeRawOperation(rawOp) {
@@ -213,7 +217,8 @@ function normalizeRawOperation(rawOp) {
   const target = rawOp.target ?? rawOp.path ?? rawOp.file ?? rawOp.file_path ?? rawOp.filepath ?? rawOp.filename;
   const destination = rawOp.destination ?? rawOp.dest ?? rawOp.to ?? rawOp.new_path ?? rawOp.newPath;
   const newName = rawOp.new_name ?? rawOp.newName ?? rawOp.rename_to;
-  const content = rawOp.content ?? rawOp.text ?? rawOp.contents ?? rawOp.code;
+  const content = rawOp.content ?? rawOp.text ?? rawOp.contents ?? rawOp.code ?? rawOp.markdown;
+  const title = rawOp.title ?? rawOp.heading ?? '';
   const find = rawOp.find ?? rawOp.old_text ?? rawOp.oldText ?? rawOp.search;
   const replace = rawOp.replace ?? rawOp.new_text ?? rawOp.newText;
 
@@ -224,6 +229,7 @@ function normalizeRawOperation(rawOp) {
     destination,
     new_name: newName,
     content,
+    title,
     find,
     replace
   };
@@ -389,6 +395,39 @@ function validatePlan({ summary = 'Workspace changes', operations = [] }, worksp
           ? buildCompactDiff(oldContent, content)
           : content.split(/\r?\n/).slice(0, 25).map((l) => `+ ${l}`).join('\n'),
         label: existed ? `OVERWRITE ${targetNorm.relativePath} (${byteLen} B)` : `CREATE ${targetNorm.relativePath} (${byteLen} B)`
+      });
+      continue;
+    }
+
+    if (op === 'export_docx') {
+      const content = typeof step.content === 'string' ? step.content : null;
+      if (content === null || !content.trim()) {
+        errors.push({ index: i, message: 'export_docx requires non-empty markdown/text content.' });
+        continue;
+      }
+      if (!/\.docx$/i.test(targetNorm.relativePath)) {
+        errors.push({ index: i, message: `export_docx target must end with .docx (${targetNorm.relativePath}).` });
+        continue;
+      }
+      const kind = sim.getKind(targetNorm.path);
+      if (kind === 'dir') {
+        errors.push({ index: i, message: `Cannot overwrite directory with file: ${targetNorm.relativePath}.` });
+        continue;
+      }
+      const docxBuf = buildDocxBufferFromText(content, { title: String(step.title || '') });
+      const existed = kind === 'file';
+      if (existed) isDestructive = true;
+      sim.setFile(targetNorm.path, '[DOCX binary]');
+      resolvedOps.push({
+        index: i,
+        op,
+        target: targetNorm.path,
+        relativeTarget: targetNorm.relativePath,
+        binaryContent: docxBuf,
+        existed,
+        destructive: existed,
+        diffPreview: content.split(/\r?\n/).slice(0, 25).map((l) => `+ ${l}`).join('\n'),
+        label: existed ? `OVERWRITE DOCX ${targetNorm.relativePath} (${docxBuf.length} B)` : `EXPORT DOCX ${targetNorm.relativePath} (${docxBuf.length} B)`
       });
       continue;
     }
@@ -664,7 +703,7 @@ class PlanExecutor {
             fs.mkdirSync(spec.target, { recursive: true });
             rec.status = 'done';
           }
-        } else if (spec.op === 'write_text_file' || spec.op === 'patch_text_file') {
+        } else if (spec.op === 'write_text_file' || spec.op === 'patch_text_file' || spec.op === 'export_docx') {
           fs.mkdirSync(path.dirname(spec.target), { recursive: true });
           const existed = fs.existsSync(spec.target);
           if (existed) {
@@ -674,7 +713,11 @@ class PlanExecutor {
             rec.createdNewFile = true;
           }
           const tmp = `${spec.target}.aihub.tmp`;
-          fs.writeFileSync(tmp, spec.content, 'utf8');
+          if (spec.op === 'export_docx') {
+            fs.writeFileSync(tmp, spec.binaryContent);
+          } else {
+            fs.writeFileSync(tmp, spec.content, 'utf8');
+          }
           fs.renameSync(tmp, spec.target);
           const st = fs.statSync(spec.target);
           rec.resultSize = st.size;
@@ -749,7 +792,7 @@ class PlanExecutor {
               warnings.push(`Kept non-empty folder ${step.relativeTarget}`);
             }
           }
-        } else if (step.op === 'write_text_file' || step.op === 'patch_text_file') {
+        } else if (step.op === 'write_text_file' || step.op === 'patch_text_file' || step.op === 'export_docx') {
           if (fs.existsSync(step.target) && step.resultSize != null) {
             const st = fs.statSync(step.target);
             if (st.size !== step.resultSize || Math.abs(Math.floor(st.mtimeMs) - step.resultMtimeMs) > 2000) {
