@@ -168,7 +168,16 @@ const PAGE_AUTH = {
   qwen: { signedOutPaths: /^\/auth/ },
   grok: { signedOutPaths: /^\/(sign-in|sign-up|login)/ }
 };
-const SIGN_IN_BUTTON_TEXT = /^(log\s?in|sign\s?in|sign\s?up|create\s+account|get\s+started)$/i;
+/*
+ * Gemini rides on the Google login, so a Google cookie alone cannot prove the account is signed
+ * in to Gemini (it can be a half-finished or different Google sign-in). The page has the final
+ * say: a visible "Sign in" button means signed out even when Google cookies exist.
+ */
+const PAGE_VERDICT_RULES = {
+  ...PAGE_AUTH,
+  gemini: { signedOutPaths: /^\/(signin|welcome)/ }
+};
+const SIGN_IN_BUTTON_TEXT =/^(log\s?in|sign\s?in|sign\s?up|create\s+account|get\s+started)$/i;
 
 /*
  * On-page text that means "this account is out of messages". Matched against the page text, so
@@ -224,12 +233,17 @@ function usesPageAuth(providerId) {
   return Boolean(PAGE_AUTH[providerId]);
 }
 
+/** True when the page itself is read to decide signed-in vs signed-out (page-auth AIs and Gemini). */
+function hasPageVerdict(providerId) {
+  return Boolean(PAGE_VERDICT_RULES[providerId]);
+}
+
 /**
- * Signed-in state of a page-auth provider from what is on screen.
+ * Signed-in state of a provider from what is on screen.
  * @returns {'signed-in' | 'signed-out' | 'unknown'}
  */
 function decidePageAuthState({ providerId, pathname = '', hasComposer = false, hasSignInButton = false }) {
-  const rules = PAGE_AUTH[providerId];
+  const rules = PAGE_VERDICT_RULES[providerId];
   if (!rules) return 'unknown';
   if (rules.signedOutPaths.test(String(pathname))) return 'signed-out';
   if (hasSignInButton) return 'signed-out';
@@ -289,6 +303,7 @@ module.exports = {
   isFeatureVerified,
   getLimitTextPattern,
   usesPageAuth,
+  hasPageVerdict,
   decidePageAuthState,
   providerForHostname,
   getSelectors,
