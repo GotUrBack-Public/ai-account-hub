@@ -114,7 +114,7 @@ const SEVEN_DAYS_MS = 7 * 24 * 3600 * 1000;
  */
 function isSignedIn(account, providerId) {
   const auth = (account && account.authStatus) || {};
-  if (providerId === 'gemini') return Boolean(auth.gemini || auth.google);
+  if (providerId === 'gemini') return Boolean(auth.gemini);
   return Boolean(auth[providerId]);
 }
 
@@ -258,6 +258,9 @@ class AccountStore {
     this.filePath = filePath;
     this.contextEngine = contextEngine;
     this.state = this._loadOrInitialize();
+    // The account each AI was on before its current one (for the "go back" shortcut). Kept in
+    // memory only: it is about this session's navigation.
+    this.previousAccountByProvider = {};
   }
 
   setContextEngine(contextEngine) {
@@ -419,6 +422,14 @@ class AccountStore {
     return this.getAccountById(id) || this.state.accounts[0] || null;
   }
 
+  /** The account this AI was on before the current one, if it still exists and is enabled. */
+  getPreviousAccount(providerId = this.state.activeProvider) {
+    const acct = this.getAccountById(this.previousAccountByProvider[providerId]);
+    const current = this.state.activeAccountByProvider[providerId];
+    if (!acct || acct.id === current || acct.enabledProviders[providerId] === false) return null;
+    return acct;
+  }
+
   setActiveProvider(providerId) {
     if (!PROVIDER_IDS.includes(providerId)) return false;
     this.state.activeProvider = providerId;
@@ -430,12 +441,11 @@ class AccountStore {
   setActiveAccount(accountId, providerId = this.state.activeProvider) {
     const acct = this.getAccountById(accountId);
     if (!acct) return null;
-    if (this.state.preferences.syncAccountSwitchAcrossProviders) {
-      for (const pid of PROVIDER_IDS) {
-        this.state.activeAccountByProvider[pid] = acct.id;
-      }
-    } else {
-      this.state.activeAccountByProvider[providerId] = acct.id;
+    const pids = this.state.preferences.syncAccountSwitchAcrossProviders ? PROVIDER_IDS : [providerId];
+    for (const pid of pids) {
+      const before = this.state.activeAccountByProvider[pid];
+      if (before && before !== acct.id) this.previousAccountByProvider[pid] = before;
+      this.state.activeAccountByProvider[pid] = acct.id;
     }
     this.save();
     return acct;

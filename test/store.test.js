@@ -672,8 +672,10 @@ test('Signed-out accounts never show as out of messages and are skipped when swi
   assert.equal(res.account.id, a3.id);
   assert.notEqual(res.account.id, a2.id);
 
-  // Gemini counts as signed in through Google
+  // A Google cookie alone is not a Gemini sign-in; Gemini needs its own confirmed status
   store.updateAccount(a2.id, { authStatus: { google: true } });
+  assert.equal(store.getSnapshot(now).providerSummaries.gemini.signedInCount, 0);
+  store.updateAccount(a2.id, { authStatus: { gemini: true } });
   const snap = store.getSnapshot(now);
   assert.equal(snap.providerSummaries.gemini.signedInCount, 1);
   assert.equal(snap.providerSummaries.claude.readyCount, 2);
@@ -2311,4 +2313,34 @@ test('Handoff keeps unmodified generated or uploaded main file alongside newly g
   assert.ok(c2Files.includes('brochure.html'), 'unmodified generated artifact must be attached alongside generated images');
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('A leftover Claude lastActiveOrg cookie is not a Claude login', () => {
+  const { hasAuthenticatedProviderCookies } = require('../src/firefox-importer');
+  assert.equal(hasAuthenticatedProviderCookies([{ host: '.claude.ai', name: 'lastActiveOrg' }]).claude, false);
+  assert.equal(hasAuthenticatedProviderCookies([{ host: '.claude.ai', name: 'sessionKey' }]).claude, true);
+});
+
+test('getPreviousAccount remembers the last account so the shortcut can toggle back and forth', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-prev-'));
+  const store = new AccountStore(path.join(dir, 'state.json'));
+  const a1 = store.state.accounts[0];
+  const { account: a2 } = store.addAccount({ label: 'Second', activate: false });
+  const { account: a4 } = store.addAccount({ label: 'Fourth', activate: false });
+
+  store.setActiveAccount(a4.id, 'claude');
+  store.setActiveAccount(a1.id, 'claude');
+  assert.equal(store.getPreviousAccount('claude').id, a4.id);
+
+  // Going back, then back again, alternates between the same two accounts
+  store.setActiveAccount(store.getPreviousAccount('claude').id, 'claude');
+  assert.equal(store.getActiveAccount('claude').id, a4.id);
+  assert.equal(store.getPreviousAccount('claude').id, a1.id);
+  store.setActiveAccount(store.getPreviousAccount('claude').id, 'claude');
+  assert.equal(store.getActiveAccount('claude').id, a1.id);
+
+  // Each AI keeps its own history
+  assert.equal(store.getPreviousAccount('gpt'), null);
+  assert.notEqual(a2.id, store.getPreviousAccount('claude').id);
+  fs.rmSync(dir, { recursive: true, force: true });
 });

@@ -21,7 +21,7 @@ const {
   createSelectorHealthTracker,
   isFeatureVerified,
   getLimitTextPattern,
-  usesPageAuth,
+  hasPageVerdict,
   decidePageAuthState,
   SIGN_IN_BUTTON_TEXT
 } = require('./providers/selectors');
@@ -3466,6 +3466,44 @@ function checkPageSelectorHealth() {
   }
 }
 
+/* Claude / ChatGPT: the app can think an account is signed in (a leftover or expired cookie)
+   while the page is on its login screen. Tell the app, so it stops showing "Ready" and the
+   Google sign-in automation runs again. Two matching checks in a row are needed. */
+let staleLoginChecks = 0;
+let staleLoginReportedHref = null;
+
+function isOnLoginScreen(hostname, pathname) {
+  if (PROVIDER_ID === 'claude') {
+    return hostname.endsWith('claude.ai') && /^\/(login|signup)(\/|$)/.test(pathname);
+  }
+  if (PROVIDER_ID === 'gpt') {
+    return hostname === 'auth.openai.com' || (hostname.endsWith('chatgpt.com') && /^\/auth\/login/.test(pathname));
+  }
+  return false;
+}
+
+function checkStaleLoginScreen() {
+  if (PROVIDER_ID !== 'claude' && PROVIDER_ID !== 'gpt') return;
+  if (!document || document.readyState !== 'complete') return;
+  const { hostname, pathname, href } = window.location;
+  if (!isOnLoginScreen(hostname, pathname) || hasHumanVerificationGate()) {
+    staleLoginChecks = 0;
+    return;
+  }
+  if (!accountConfig.isProviderAuthed && !liveAuthConfirmed) return;
+  staleLoginChecks += 1;
+  if (staleLoginChecks < 2 || staleLoginReportedHref === href) return;
+  staleLoginReportedHref = href;
+  liveAuthConfirmed = false;
+  accountConfig.isProviderAuthed = false;
+  if (PROVIDER_ID === 'gpt') gptConfirmedLoggedOut = true;
+  ipcRenderer.send('ai-view:provider-auth-state', {
+    accountId: ACCOUNT_ID,
+    providerId: PROVIDER_ID,
+    signedIn: false
+  });
+}
+
 /* Sign-in state for AIs whose session cookie we don't know yet (DeepSeek, Qwen, Grok): read it
    from the page. Two matching checks in a row are needed before reporting a change. */
 let pageAuthCandidate = null;
@@ -3473,7 +3511,7 @@ let pageAuthCandidateCount = 0;
 let pageAuthReported = null;
 
 function checkPageAuthState() {
-  if (!usesPageAuth(PROVIDER_ID) || !document || !document.body) return;
+  if (!hasPageVerdict(PROVIDER_ID) || !document || !document.body) return;
   const { hostname, pathname } = window.location;
   if (providerForHostname(hostname) !== PROVIDER_ID || document.readyState !== 'complete') return;
   if (hasHumanVerificationGate()) return;
@@ -3534,6 +3572,9 @@ function runPeriodicChecks() {
   captureDomConversationProgress({ forceFlushPartial: false });
   try {
     checkPageAuthState();
+  } catch (_) {}
+  try {
+    checkStaleLoginScreen();
   } catch (_) {}
   try {
     checkPageSelectorHealth();

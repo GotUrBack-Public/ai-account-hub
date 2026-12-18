@@ -65,7 +65,7 @@ const {
 const { isSameOrInside } = require('./agent/workspace-tools');
 const { inferMimeTypeFromFilename } = require('./stream-parsing');
 const { matchProviderMessageRequest } = require('./providers/requests');
-const { usesPageAuth } = require('./providers/selectors');
+const { usesPageAuth, hasPageVerdict } = require('./providers/selectors');
 const {
   resolvePreloadPath,
   applyProviderPermissionPolicy,
@@ -472,7 +472,8 @@ async function refreshAccountAuthStatus(accountId) {
       if (domain.endsWith('google.com') && (c.name === 'SID' || c.name === '__Secure-1PSID' || c.name === '__Secure-3PSID')) {
         google = true;
       }
-      if (domain.endsWith('claude.ai') && (c.name === 'sessionKey' || c.name === 'lastActiveOrg')) {
+      // Only sessionKey is a login; lastActiveOrg outlives sign-out and failed sign-ins
+      if (domain.endsWith('claude.ai') && c.name === 'sessionKey') {
         claude = true;
       }
       if ((domain.endsWith('chatgpt.com') || domain.endsWith('openai.com')) && isGptAuthCookieName(c.name)) {
@@ -482,11 +483,18 @@ async function refreshAccountAuthStatus(accountId) {
 
     const liveVerified = liveVerifiedAuthByAccount.get(accountId) || {};
     const prev = acct.authStatus || {};
+    // A fresh Google sign-in makes an earlier "Gemini page is signed out" verdict stale
+    if (google && !prev.google && liveVerified.gemini === false) {
+      delete liveVerified.gemini;
+    }
     const next = {
       google,
-      gemini: google || Boolean(liveVerified.gemini),
-      claude: claude || Boolean(liveVerified.claude),
-      gpt: gpt || Boolean(liveVerified.gpt)
+      // The Gemini page's verdict wins over the Google cookie; the cookie only counts until the
+      // page has been checked
+      gemini: liveVerified.gemini === undefined ? google : Boolean(google && liveVerified.gemini),
+      // A page that shows its login screen wins over a leftover or expired cookie
+      claude: liveVerified.claude === false ? false : claude || Boolean(liveVerified.claude),
+      gpt: liveVerified.gpt === false ? false : gpt || Boolean(liveVerified.gpt)
     };
 
     const changed =
@@ -741,6 +749,19 @@ function ensurePartitionConfigured(account) {
     }
     // A login cookie really deleted (signed out, expired), not just refreshed: forget that the
     // page once confirmed the login, or the account would stay "signed in" until the app restarts
+    // A new login cookie written: an earlier "the page showed its login screen" verdict is stale
+    if (!removed) {
+      const name = (cookie && cookie.name) || '';
+      const gained =
+        d.includes('claude.ai') && name === 'sessionKey' ? 'claude'
+          : (d.includes('chatgpt.com') || d.includes('openai.com')) && isGptAuthCookieName(name) ? 'gpt'
+            : null;
+      const live = gained ? liveVerifiedAuthByAccount.get(account.id) : null;
+      if (live && live[gained] === false && cause !== 'overwrite') {
+        const { [gained]: _stale, ...rest } = live;
+        liveVerifiedAuthByAccount.set(account.id, rest);
+      }
+    }
     if (removed && cause !== 'overwrite') {
       const name = (cookie && cookie.name) || '';
       const lost =
@@ -773,7 +794,7 @@ function attachShortcutHandler(webContents) {
     } else if (action === 'previous-account') {
       switchToPreviousAccount();
     } else if (action === 'next-account') {
-      performSmartSwitch({ markCurrentLimitHit: false });
+      switchToNextAccount();
     } else if (action === 'limit-switch') {
       performSmartSwitch({ markCurrentLimitHit: true, reason: 'Marked via Alt+L shortcut' });
     } else if (action.startsWith('provider-') && PROVIDER_IDS.includes(action.slice('provider-'.length))) {
@@ -1443,7 +1464,19 @@ function prewarmNextAccount() {
 }
 
 function switchProviderAndShow(providerId) {
+  // Keep the account you were on when switching AIs, so you don't have to re-pick it each time.
+  // Only when it is signed in and enabled there; otherwise the AI keeps its own account.
+  const prevPid = store.getActiveProvider();
+  const prevAcct = prevPid !== providerId ? store.getActiveAccount(prevPid) : null;
   if (!store.setActiveProvider(providerId)) return;
+  if (
+    prevAcct &&
+    prevAcct.enabledProviders[providerId] !== false &&
+    isSignedIn(prevAcct, providerId) &&
+    store.getActiveAccount(providerId).id !== prevAcct.id
+  ) {
+    store.setActiveAccount(prevAcct.id, providerId);
+  }
   showActiveProviderAccount();
   broadcastSnapshot();
 }
@@ -1502,8 +1535,12 @@ function performSmartSwitch({ providerId = null, markCurrentLimitHit = false, re
   };
 }
 
-/** Step back to the previous signed-in account in the list (wraps around) */
-function switchToPreviousAccount() {
+/**
+ * Ctrl+Tab / Ctrl+Shift+Tab: step through the signed-in accounts in list order (wraps around).
+ * Plain order on purpose, so the two shortcuts always undo each other. The smart "least used /
+ * not resting" pick is for the Switch button and Alt+L, not for walking the list.
+ */
+function stepAccount(direction) {
   const pid = store.getActiveProvider();
   const accounts = store.getAccounts().filter((a) => a.enabledProviders[pid] !== false);
   const signedIn = accounts.filter((a) => isSignedIn(a, pid));
@@ -1514,11 +1551,32 @@ function switchToPreviousAccount() {
   }
   const current = store.getActiveAccount(pid);
   const idx = pool.findIndex((a) => current && a.id === current.id);
-  const prev = pool[(idx <= 0 ? pool.length : idx) - 1];
-  store.setActiveAccount(prev.id, pid);
+  // An active account that is not in the pool (e.g. signed out) starts from the first/last entry
+  const target = idx < 0
+    ? pool[direction > 0 ? 0 : pool.length - 1]
+    : pool[(idx + direction + pool.length) % pool.length];
+  store.setActiveAccount(target.id, pid);
   showActiveProviderAccount();
   broadcastSnapshot();
-  sendToast(`Now using ${prev.label} on ${PROVIDERS[pid].name}`, 'success');
+  sendToast(`Now using ${target.label} on ${PROVIDERS[pid].name}`, 'success');
+}
+
+/** Ctrl+Shift+Tab: jump back to the account this AI was on before, and back again on a second press. */
+function switchToPreviousAccount() {
+  const pid = store.getActiveProvider();
+  const back = store.getPreviousAccount(pid);
+  if (!back) {
+    stepAccount(-1);
+    return;
+  }
+  store.setActiveAccount(back.id, pid);
+  showActiveProviderAccount();
+  broadcastSnapshot();
+  sendToast(`Now using ${back.label} on ${PROVIDERS[pid].name}`, 'success');
+}
+
+function switchToNextAccount() {
+  stepAccount(1);
 }
 
 async function waitForViewReady(entry, timeoutMs = 15_000) {
@@ -2433,11 +2491,23 @@ function registerIpcHandlers() {
     resolve(payload);
   });
 
-  // DeepSeek, Qwen and Grok: the page itself tells us whether the account is signed in
+  // DeepSeek, Qwen, Grok and Gemini: the page itself tells us whether the account is signed in.
+  // Claude and ChatGPT: the page can overrule a stale login cookie by showing its login screen.
   ipc.on('ai-view:provider-auth-state', (_e, { accountId, providerId, signedIn } = {}) => {
-    if (!accountId || !usesPageAuth(providerId) || typeof signedIn !== 'boolean') return;
+    // Claude and ChatGPT only ever report "signed out" here (their login screen is showing)
+    const cookieProvider = providerId === 'claude' || providerId === 'gpt';
+    if (!accountId || typeof signedIn !== 'boolean') return;
+    if (!hasPageVerdict(providerId) && !(cookieProvider && signedIn === false)) return;
     const acct = store.getAccountById(accountId);
     if (!acct) return;
+    if (providerId === 'gemini' || cookieProvider) {
+      // Gemini's login is a Google cookie, and Claude/ChatGPT cookies can be leftover or expired:
+      // what the page shows decides
+      const prevLive = liveVerifiedAuthByAccount.get(accountId) || {};
+      liveVerifiedAuthByAccount.set(accountId, { ...prevLive, [providerId]: signedIn });
+      refreshAccountAuthStatus(accountId);
+      return;
+    }
     const prev = acct.authStatus || {};
     if (Boolean(prev[providerId]) === signedIn) return;
     const current = { ...prev, [providerId]: signedIn };

@@ -412,7 +412,8 @@ function hasAuthenticatedProviderCookies(cookies) {
     if (host.endsWith('google.com') && (name === 'SID' || name === '__Secure-1PSID' || name === '__Secure-3PSID')) {
       google = true;
     }
-    if (host.endsWith('claude.ai') && (name === 'sessionKey' || name === 'lastActiveOrg')) {
+    // Only sessionKey is a login; lastActiveOrg outlives sign-out and failed sign-ins
+    if (host.endsWith('claude.ai') && name === 'sessionKey') {
       claude = true;
     }
     if ((host.endsWith('chatgpt.com') || host.endsWith('openai.com')) && isGptAuthCookieName(name)) {
