@@ -43,10 +43,64 @@ function isAiCookieDomain(domain) {
   return AI_COOKIE_DOMAINS.some((root) => d === root || d.endsWith(`.${root}`));
 }
 
+/*
+ * Chromium can bind a Google sign-in to this computer's security chip (device-bound session
+ * credentials, on Windows). Google then signs out any copy of the cookies, so the session we
+ * import into the app dies within minutes. The sign-in window runs with this turned off.
+ */
+const DEVICE_BOUND_SESSION_FEATURES = ['EnableBoundSessionCredentials', 'DeviceBoundSessions'];
+
 /** Extra launch flags so the key is predictable where the OS allows it */
 function chromiumPlatformFlags(platform = process.platform) {
-  if (platform === 'linux') return ['--password-store=basic'];
-  return [];
+  const flags = [`--disable-features=${DEVICE_BOUND_SESSION_FEATURES.join(',')}`];
+  if (platform === 'linux') flags.push('--password-store=basic');
+  return flags;
+}
+
+function countDeviceBoundSessions(SQL, file) {
+  if (!fs.existsSync(file)) return 0;
+  const db = new SQL.Database(fs.readFileSync(file));
+  try {
+    const res = db.exec("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'dbsc_session_tbl'");
+    if (!res.length || !res[0].values[0][0]) return 0;
+    return Number(db.exec('SELECT count(*) FROM dbsc_session_tbl')[0].values[0][0]) || 0;
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * For a sign-in profile this app created, made before device binding was turned off: a Google
+ * session bound to the device can never work in the app, so forget it (its Google cookies and
+ * the binding) and let the person sign in again, unbound. Call only while the browser is closed.
+ * Returns true when something was cleared.
+ */
+async function clearDeviceBoundGoogleSession(userDataDir) {
+  const networkDir = path.join(userDataDir, 'Default', 'Network');
+  const dbscFile = path.join(networkDir, 'Device Bound Sessions');
+  const SQL = await getSql();
+  let bound = 0;
+  try {
+    bound = countDeviceBoundSessions(SQL, dbscFile);
+  } catch (_) {
+    bound = 0;
+  }
+  if (bound === 0) return false;
+
+  const cookiesFile = findCookiesFile(userDataDir);
+  if (cookiesFile) {
+    const db = new SQL.Database(fs.readFileSync(cookiesFile));
+    try {
+      db.run("DELETE FROM cookies WHERE host_key = 'google.com' OR host_key LIKE '%.google.com' OR host_key LIKE 'google.%' OR host_key LIKE '%.google.%'");
+      fs.writeFileSync(cookiesFile, Buffer.from(db.export()));
+    } finally {
+      db.close();
+    }
+    fs.rmSync(`${cookiesFile}-journal`, { force: true });
+  }
+  fs.rmSync(dbscFile, { force: true });
+  fs.rmSync(`${dbscFile}-journal`, { force: true });
+  return true;
 }
 
 const keyCache = new Map();
@@ -203,5 +257,6 @@ async function readChromiumCookies(userDataDir, { browserId = 'chrome' } = {}) {
 module.exports = {
   readChromiumCookies,
   chromiumPlatformFlags,
+  clearDeviceBoundGoogleSession,
   isAiCookieDomain
 };

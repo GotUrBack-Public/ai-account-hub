@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/images/showcase.png" width="900" alt="AI Account Hub with four accounts: Work, School, Personal and Small business">
+  <img src="site/images/app-window.png" width="900" alt="AI Account Hub with Claude, ChatGPT and Gemini on the left, the Switch account button, and four accounts: Work with 12 messages sent, School ready, Personal back in 2h 14m, Small business ready">
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
   &nbsp;·&nbsp;
   <a href="docs/HOW-TO-USE.md">How to use it</a>
   &nbsp;·&nbsp;
-  <a href="docs/AGENT-MODE.md">Agent Mode (Beta)</a>
+  <a href="docs/AGENT-MODE.md">Agent Mode</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/hubforge-labs/ai-account-hub/issues/new?template=bug_report.yml">Report a problem</a>
   &nbsp;·&nbsp;
@@ -34,41 +34,26 @@
 When one AI runs out of messages in the middle of your work, open another account or another AI and click **Continue here**. It gets your goal, your files and the unfinished answer, and carries on.
 
 <p>
-  <img src="docs/images/handoff-banner.png" width="900" alt="ChatGPT is open and says: Claude's last answer was cut off. The Continue here button is in a red box">
+  <img src="site/images/app-handoff.png" width="900" alt="ChatGPT is open and says: Claude's last answer was cut off. We saved what was written so far. Buttons: Continue here and Dismiss">
 </p>
 
 Save your work as a **Project** to come back to it any day, on any account. [See how it works](docs/CONTINUE-YOUR-WORK.md).
 
 ## What else it does
 
-- **Local Project Agent (Beta).** Pick a folder on your computer and let Claude, ChatGPT or Gemini edit code, generate images into your folder, and run approved commands — with diff previews, one-click Undo, Token-Saver, and interchangeable Direct chat / Split panel layouts. [See how Agent Mode works](docs/AGENT-MODE.md).
 - **Keeps your accounts together.** Work, school, personal. Each one stays signed in.
-- **DeepSeek, Qwen and Grok (Beta).** Sign in on their page inside the app, the same way you do in your browser. Switching accounts works like it does for the others; a few automatic features, like reading the answer for the agent, may not work yet. DeepSeek says it stores your chats on servers in China.
 - **Switches in one click.** Or press `Ctrl` + `Tab` ([all keyboard shortcuts](docs/HOW-TO-USE.md#keys-you-can-press)).
 - **Shows which accounts are ready.** If one is out of messages, you see how long to wait.
-- **Resizable workspace.** Drag the sidebar edge (or split divider) to adjust panel widths; double-click to reset.
+- **Works on files in a folder.** Open the **Agent** tab, choose a folder on your computer, and Claude, ChatGPT or Gemini can read and change the files in it. You see each change first, and you can undo any of them. [See how the agent works](docs/AGENT-MODE.md).
+- **DeepSeek, Qwen and Grok (beta).** Sign in and switch accounts like you do for the others. A few automatic features, like the agent reading their answers, may not work yet. DeepSeek says it stores your chats on servers in China.
 
-## How to install
+## Get started
 
-**Windows**
+1. [Download the app](https://hubforge-labs.github.io/ai-account-hub/) for Windows or Linux. New to installing apps? [Follow every step with pictures](docs/INSTALL-ON-WINDOWS.md).
+2. Click **Add account**, sign in, and pick an AI. [See where to click](docs/HOW-TO-USE.md).
+3. Out of messages? Click **Switch account**.
 
-1. Go to the [download page](https://hubforge-labs.github.io/ai-account-hub/) and click **Download for Windows**.
-2. Open the file you downloaded.
-3. If Windows says "Windows protected your PC", click **More info**, then **Run anyway**.
-4. Click **I Agree**, **Next**, then **Install**.
-
-Never installed an app like this? [Follow every step with pictures](docs/INSTALL-ON-WINDOWS.md).
-
-Linux, or a developer? Read the [advanced setup](docs/ADVANCED-SETUP.md).
-
-## How to use it
-
-1. Click **Add account** and sign in.
-2. Pick **Claude**, **ChatGPT**, **Gemini**, **DeepSeek**, **Qwen** or **Grok**.
-3. Chat like you always do.
-4. Out of messages? Click **Switch account**.
-
-Want to see where to click? [Follow the guide with pictures](docs/HOW-TO-USE.md).
+On Linux, or want to run it from the source code? Read the [advanced setup](docs/ADVANCED-SETUP.md).
 
 ## Problems and ideas
 

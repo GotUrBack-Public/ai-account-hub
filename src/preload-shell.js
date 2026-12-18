@@ -57,6 +57,7 @@ contextBridge.exposeInMainWorld('aiHub', {
   agentGetState: () => ipcRenderer.invoke('agent:get-state'),
   agentPickDirectory: () => ipcRenderer.invoke('agent:pick-directory'),
   agentSelectDirectory: (dirPath) => ipcRenderer.invoke('agent:select-directory', dirPath),
+  agentCloseDirectory: () => ipcRenderer.invoke('agent:close-directory'),
   agentRemoveRecentDir: (dirPath) => ipcRenderer.invoke('agent:remove-recent-dir', dirPath),
   agentRefreshWorkspace: () => ipcRenderer.invoke('agent:refresh-workspace'),
   agentOpenInExplorer: (targetPath) => ipcRenderer.invoke('agent:open-in-explorer', targetPath),

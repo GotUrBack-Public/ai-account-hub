@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>AI Account Hub: all your Claude, ChatGPT and Gemini accounts in one app</title>
-  <meta name="description" content="A free desktop app for Windows and Linux that keeps your Claude, ChatGPT and Gemini accounts signed in side by side. Out of messages? Switch accounts, or switch AI, and keep working.">
+  <meta name="description" content="A free desktop app for Windows and Linux that keeps your Claude, ChatGPT and Gemini accounts signed in side by side, with DeepSeek, Qwen and Grok in beta. Out of messages? Switch accounts, or switch AI, and keep working.">
   <meta property="og:title" content="AI Account Hub">
   <meta property="og:description" content="All your Claude, ChatGPT and Gemini accounts in one app. Out of messages? Switch accounts, or switch AI, and keep working.">
   <meta property="og:image" content="images/app-window.png">
@@ -41,7 +41,7 @@
       <div class="wrap hero-grid">
         <div class="hero-copy">
           <h1>All your Claude, ChatGPT and Gemini accounts in one app</h1>
-          <p class="lede">Out of messages? Switch accounts, or switch AI, and keep working. Your work comes with you.</p>
+          <p class="lede">Out of messages? Switch accounts, or switch AI, and keep working. Your work comes with you, and the AI can even work on files in a folder on your computer.</p>
           <div class="hero-actions">
             <a class="button button-large" id="hero-download" href="{{hero_url}}">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
@@ -53,7 +53,7 @@
           <a class="hero-other" href="#download">Other platforms and formats</a>
         </div>
         <figure class="hero-visual">
-          <img src="images/app-window.png" width="2080" height="1280" alt="AI Account Hub with Claude, ChatGPT and Gemini on the left, the Switch account button, and four accounts: Work with 12 messages sent, School ready, Personal back in 2h 14m, Small business ready">
+          <img src="images/app-window.png" width="2080" height="1280" alt="AI Account Hub with Claude, ChatGPT and Gemini on the left, the Switch account button, the Accounts, Projects and Agent tabs, and four accounts: Work with 12 messages sent, School ready, Personal back in 2h 14m, Small business ready">
         </figure>
       </div>
     </section>
@@ -83,7 +83,7 @@
         <div class="wrap split split-accounts">
           <div class="split-copy">
             <h2>Every account stays signed in</h2>
-            <p>Work, school, personal. Add each account once, pick Claude, ChatGPT or Gemini, then move between accounts in one click.</p>
+            <p>Work, school, personal. Add each account once, pick Claude, ChatGPT or Gemini, then move between accounts in one click. DeepSeek, Qwen and Grok are there too, in beta.</p>
 
             <h3 class="rows-title">See which ones you can use</h3>
             <dl class="rows legend">
@@ -101,7 +101,7 @@
             <a class="more" href="{{docs_url}}/HOW-TO-USE.md#keys-you-can-press">All keyboard shortcuts</a>
           </div>
           <figure class="split-visual visual-tall">
-            <img src="images/app-accounts.png" width="624" height="1304" alt="The left panel of the app: Claude, ChatGPT and Gemini with ready counts, Switch account, and four accounts with their status" loading="lazy">
+            <img src="images/app-accounts.png" width="624" height="1282" alt="The left panel of the app: Claude, ChatGPT and Gemini with ready counts, Switch account, and four accounts with their status" loading="lazy">
           </figure>
         </div>
       </section>
@@ -117,8 +117,8 @@
           </div>
           <figure class="feature-wide">
             <picture>
-              <source media="(max-width: 767px)" srcset="images/app-handoff-narrow.png" width="936" height="194">
-              <img src="images/app-handoff.png" width="1616" height="210" alt="ChatGPT open on the School account, with the message: Claude's last answer was cut off. We saved what was written so far. Click Continue here to finish it on this account. Buttons: Continue here and Dismiss" loading="lazy">
+              <source media="(max-width: 767px)" srcset="images/app-handoff-narrow.png" width="1166" height="156">
+              <img src="images/app-handoff.png" width="1846" height="90" alt="ChatGPT open on the School account, with the message: Claude's last answer was cut off. We saved what was written so far. Click Continue here to finish it on this account. Buttons: Continue here and Dismiss" loading="lazy">
             </picture>
           </figure>
           <ol class="sequence">
@@ -138,7 +138,7 @@
             <a class="more" href="{{docs_url}}/CONTINUE-YOUR-WORK.md">Read about Projects</a>
           </div>
           <figure class="split-visual">
-            <img src="images/app-saved-work.png" width="1824" height="1376" alt="The saved work of the Bakery website project: its name, what it is about, rules for the AI, and two files. index.html is complete. menu.html is marked Cut off" loading="lazy">
+            <img src="images/app-saved-work.png" width="2160" height="1340" alt="The saved work of the Bakery website project: its name, what it is about, two rules for the AI, and its files. menu.html is marked Cut off" loading="lazy">
           </figure>
         </div>
       </section>
@@ -146,16 +146,19 @@
       <section class="feature feature-tinted">
         <div class="wrap">
           <div class="feature-head">
-            <h2>Edit files in a local folder (Agent Beta)</h2>
+            <h2>Let the AI work on files in a folder</h2>
             <div>
-              <p>Link any project folder on your computer and chat directly inside Claude, ChatGPT or Gemini — or switch to a resizable Split panel. Generate images with Gemini or ChatGPT, apply validated diffs with one-click Undo, and stretch free limits with Token-Saver.</p>
-              <a class="more" href="{{docs_url}}/AGENT-MODE.md">How Agent Mode works</a>
+              <p>Open the <strong>Agent</strong> tab, choose a folder on your computer, and chat in Claude, ChatGPT or Gemini like you always do. The AI can read your files, change them, and save pictures that Gemini or ChatGPT makes. You see each change first, and any edit can be undone.</p>
+              <a class="more" href="{{docs_url}}/AGENT-MODE.md">How the agent works</a>
             </div>
           </div>
+          <figure class="feature-wide">
+            <img src="images/app-agent.png" width="2080" height="1280" alt="The Agent tab with the bakery-website folder open. A bar above the chat shows 3 files, Ready, Token-Saver, Auto-apply, Agent ON and Split panel" loading="lazy">
+          </figure>
           <ol class="sequence">
-            <li><h3>Link a local folder</h3><p>Everything stays jailed strictly inside the folder you choose.</p></li>
-            <li><h3>Chat across your AIs</h3><p>Use Direct chat or Split panel with automatic failover and image delegation.</p></li>
-            <li><h3>Preview, apply &amp; Undo</h3><p>Diff previews, approval-gated commands, backup journals, and Token-Saver.</p></li>
+            <li><h3>Choose a folder</h3><p>The agent can only touch files inside the folder you pick.</p></li>
+            <li><h3>Chat like you always do</h3><p>In the full window, or side by side with the agent in Split panel.</p></li>
+            <li><h3>Check, apply, undo</h3><p>See each change before it is saved. Commands always ask first. Undo any edit in one click.</p></li>
           </ol>
         </div>
       </section>
@@ -209,7 +212,7 @@
             <li><a href="{{docs_url}}/INSTALL-ON-WINDOWS.md">Install on Windows</a></li>
             <li><a href="{{docs_url}}/HOW-TO-USE.md">How to use the app</a></li>
             <li><a href="{{docs_url}}/CONTINUE-YOUR-WORK.md">Continue your work</a></li>
-            <li><a href="{{docs_url}}/AGENT-MODE.md">Agent Mode (Beta)</a></li>
+            <li><a href="{{docs_url}}/AGENT-MODE.md">Agent Mode</a></li>
             <li><a href="{{docs_url}}/ADVANCED-SETUP.md">Advanced setup</a></li>
           </ul>
         </nav>

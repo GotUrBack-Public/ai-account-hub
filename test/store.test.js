@@ -157,6 +157,62 @@ test('bulk email parser extracts emails, labels, and deduplicates', () => {
   assert.deepEqual(parsed[3], { label: 'Custom Slot Without Email', email: '' });
 });
 
+test('an account named with an email address signs in with that address', () => {
+  const { store } = createTempStore();
+  const { account: named } = store.addAccount({ label: 'Me@Example.org' });
+  assert.equal(named.email, 'me@example.org');
+
+  const { account: plain } = store.addAccount({ label: 'Work' });
+  assert.equal(plain.email, '');
+  store.updateAccount(plain.id, { label: 'work@example.org' });
+  assert.equal(store.getAccountById(plain.id).email, 'work@example.org');
+
+  // A known email is never replaced by a rename
+  store.updateAccount(named.id, { label: 'other@example.org' });
+  assert.equal(store.getAccountById(named.id).email, 'me@example.org');
+});
+
+test('the Chromium sign-in window runs with device-bound Google sessions turned off', () => {
+  const { chromiumPlatformFlags } = require('../src/chromium-cookies');
+  for (const platform of ['win32', 'darwin', 'linux']) {
+    const flags = chromiumPlatformFlags(platform);
+    assert.ok(flags.includes('--disable-features=EnableBoundSessionCredentials,DeviceBoundSessions'), platform);
+  }
+  assert.ok(chromiumPlatformFlags('linux').includes('--password-store=basic'));
+});
+
+test('a device-bound Google session in an app sign-in profile is cleared, other cookies kept', async () => {
+  const { clearDeviceBoundGoogleSession } = require('../src/chromium-cookies');
+  const SQL = await initSqlJs();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aihub-dbsc-'));
+  const net = path.join(dir, 'Default', 'Network');
+  fs.mkdirSync(net, { recursive: true });
+
+  const cookies = new SQL.Database();
+  cookies.run('CREATE TABLE cookies (host_key TEXT, name TEXT)');
+  for (const [h, n] of [['.google.com', 'SID'], ['accounts.google.com', 'LSID'], ['.google.com.ph', 'NID'], ['.claude.ai', 'sessionKey']]) {
+    cookies.run('INSERT INTO cookies VALUES (?, ?)', [h, n]);
+  }
+  fs.writeFileSync(path.join(net, 'Cookies'), Buffer.from(cookies.export()));
+  cookies.close();
+
+  // Nothing bound yet: nothing changes
+  assert.equal(await clearDeviceBoundGoogleSession(dir), false);
+
+  const dbsc = new SQL.Database();
+  dbsc.run('CREATE TABLE dbsc_session_tbl (key TEXT, proto BLOB)');
+  dbsc.run("INSERT INTO dbsc_session_tbl VALUES ('google.com', x'00')");
+  fs.writeFileSync(path.join(net, 'Device Bound Sessions'), Buffer.from(dbsc.export()));
+  dbsc.close();
+
+  assert.equal(await clearDeviceBoundGoogleSession(dir), true);
+  assert.equal(fs.existsSync(path.join(net, 'Device Bound Sessions')), false);
+  const after = new SQL.Database(fs.readFileSync(path.join(net, 'Cookies')));
+  assert.deepEqual(after.exec('SELECT host_key FROM cookies')[0].values.flat(), ['.claude.ai']);
+  after.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('smart next-available rotation skips used and cooldown accounts within AI limit window', () => {
   const { store } = createTempStore();
   const baseNow = 1_700_000_000_000;
@@ -1830,4 +1886,99 @@ test('Partial files interrupted mid-creation are saved to disk, preserve prior c
   assert.equal(fs.existsSync(path.join(engine.partialsDir, stalePartialFile)), false);
 
   fs.rmSync(tmpDir, { recursive: true, force: true });
+});
+
+test('An old "out of messages" notice still on the page does not restart the timer after "Ready now"', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-notice-'));
+  const store = new AccountStore(path.join(dir, 'state.json'));
+  const a1 = store.state.accounts[0];
+  store.updateAccount(a1.id, { authStatus: { claude: true } });
+  const t0 = 1_700_000_000_000;
+  const notice = "You've reached your usage limit";
+
+  // First sighting is news; the same text read again a minute later is not
+  assert.equal(store.isRepeatLimitNotice(a1.id, 'claude', notice), false);
+  store.noteLimitNotice(a1.id, 'claude', notice, t0);
+  assert.equal(store.isRepeatLimitNotice(a1.id, 'claude', notice), true);
+  assert.equal(store.isRepeatLimitNotice(a1.id, 'claude', 'Some other notice'), false);
+
+  // "Ready now" keeps it a repeat: nothing new has been sent
+  store.markCooldown(a1.id, 'claude', { now: t0 });
+  store.clearCooldown(a1.id, 'claude', { byUser: true, now: t0 + 60_000 });
+  assert.equal(store.isRepeatLimitNotice(a1.id, 'claude', notice), true);
+  assert.equal(store.state.accounts[0].usage.claude.markedReadyAt, t0 + 60_000);
+
+  // After a new message is sent, the same notice means the limit was hit again
+  store.recordMessageSent(a1.id, 'claude', t0 + 120_000);
+  assert.equal(store.isRepeatLimitNotice(a1.id, 'claude', notice), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('A vague limit signal never moves a timer that is already running', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-keep-timer-'));
+  const store = new AccountStore(path.join(dir, 'state.json'));
+  const a1 = store.state.accounts[0];
+  const t0 = 1_700_000_000_000;
+  const hour = 3600 * 1000;
+
+  store.markCooldown(a1.id, 'claude', { until: t0 + hour, now: t0 });
+  // An estimate (no reset time in the text) keeps the AI's own time
+  store.markCooldown(a1.id, 'claude', { resetText: 'HTTP 429 rate limit response received', now: t0 + 10 * 60_000 });
+  assert.equal(store.state.accounts[0].usage.claude.cooldownUntil, t0 + hour);
+  assert.equal(store.state.accounts[0].usage.claude.cooldownSource, 'provider');
+
+  // A duration the user typed still wins
+  store.markCooldown(a1.id, 'claude', { durationHours: 2, now: t0 + 10 * 60_000 });
+  assert.equal(store.state.accounts[0].usage.claude.cooldownUntil, t0 + 10 * 60_000 + 2 * hour);
+  assert.equal(store.state.accounts[0].usage.claude.cooldownSource, 'user');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('A damaged save file is kept aside instead of being replaced by an empty one', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-corrupt-'));
+  const file = path.join(dir, 'state.json');
+  fs.writeFileSync(file, '{"accounts": [ {"id": "abc", "label": "Wor', 'utf8');
+  const store = new AccountStore(file);
+  assert.equal(store.getAccounts().length, 1);
+  const kept = fs.readdirSync(dir).filter((f) => f.startsWith('state.json.corrupt-'));
+  assert.equal(kept.length, 1);
+  assert.match(fs.readFileSync(path.join(dir, kept[0]), 'utf8'), /"Wor$/);
+
+  // A readable leftover from an interrupted save is used instead of starting over
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  saved.accounts[0].label = 'Recovered';
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(saved), 'utf8');
+  fs.writeFileSync(file, 'not json', 'utf8');
+  const store2 = new AccountStore(file);
+  assert.equal(store2.getAccounts()[0].label, 'Recovered');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('Settings only keep known options, and two accounts cannot share one email', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-prefs-'));
+  const store = new AccountStore(path.join(dir, 'state.json'));
+  store.updatePreferences({ autoSwitchOnLimitDetected: 'false', madeUp: 1, autoFillLoginEmail: false });
+  assert.equal(store.state.preferences.autoSwitchOnLimitDetected, false);
+  assert.equal('madeUp' in store.state.preferences, false);
+  assert.equal(store.state.preferences.autoFillLoginEmail, false);
+
+  const a1 = store.state.accounts[0];
+  store.updateAccount(a1.id, { email: 'one@example.org' });
+  const { account: a2 } = store.addAccount({ label: 'Two', email: 'two@example.org', activate: false });
+  store.updateAccount(a2.id, { email: 'ONE@example.org' });
+  assert.equal(store.getAccountById(a2.id).email, 'two@example.org');
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('Deleting the open project goes back to the scratch session, not into another project', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-delproj-'));
+  const engine = new ContextEngine(dir);
+  const keep = engine.createProject({ name: 'Keep me' });
+  const open = engine.createProject({ name: '   ' });
+  assert.equal(open.name, 'Project 2');
+  assert.equal(engine.getActiveContext().id, open.id);
+  engine.deleteProject(open.id);
+  assert.equal(engine.state.activeMode, 'ephemeral');
+  assert.notEqual(engine.getActiveContext().id, keep.id);
+  fs.rmSync(dir, { recursive: true, force: true });
 });

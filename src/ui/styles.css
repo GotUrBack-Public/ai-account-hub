@@ -221,12 +221,9 @@ body.is-resizing * {
 }
 
 .count-chip {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
-  padding: 1px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface);
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 
 #sidebar.collapsed .brand,
@@ -353,17 +350,10 @@ body.is-resizing * {
 }
 
 .provider-beta {
-  display: inline-block;
   margin-left: 4px;
-  padding: 0 4px;
-  border-radius: 3px;
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  font-size: 9.5px;
-  font-weight: 500;
-  line-height: 14px;
-  letter-spacing: 0.02em;
-  color: var(--text-secondary);
-  vertical-align: 1px;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
 }
 
 .provider-card.active .provider-name {
@@ -378,24 +368,17 @@ body.is-resizing * {
 }
 
 .provider-badge {
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 10.5px;
-  font-weight: 500;
-  padding: 2px 6px;
-  border-radius: var(--radius-sm);
-  background: var(--status-ready-bg);
-  color: var(--status-ready-text);
+  font-size: 11px;
+  color: var(--text-secondary);
   white-space: nowrap;
 }
 
 .provider-badge.warn {
-  background: var(--bg-surface);
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 
 .provider-badge.none {
-  background: var(--status-cooldown-bg);
   color: var(--status-cooldown-text);
 }
 
@@ -646,15 +629,11 @@ body.is-resizing * {
 }
 
 .acct-dot {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   flex-shrink: 0;
-  background: var(--status-ready-dot);
-}
-
-.acct-dot.used {
-  background: var(--status-used-dot);
+  background: transparent;
 }
 
 .acct-dot.cooldown {
@@ -717,19 +696,13 @@ body.is-resizing * {
 }
 
 .sso-pill {
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  font-weight: 500;
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-secondary);
+  font-size: 11px;
+  color: var(--text-muted);
   flex-shrink: 0;
 }
 
 .sso-pill.provider-ok {
-  background: var(--status-ready-bg);
-  color: var(--status-ready-text);
+  color: var(--text-secondary);
 }
 
 .acct-usage-line {
@@ -743,26 +716,12 @@ body.is-resizing * {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-size: 10.5px;
-  font-weight: 500;
-  padding: 1px 6px;
-  border-radius: 4px;
-}
-
-.status-tag.fresh {
-  background: var(--status-ready-bg);
-  color: var(--status-ready-text);
-}
-
-.status-tag.used {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-secondary);
+  font-size: 11px;
+  color: var(--text-muted);
 }
 
 .status-tag.cooldown {
-  background: var(--status-cooldown-bg);
   color: var(--status-cooldown-text);
 }
 
@@ -1037,26 +996,25 @@ body.is-resizing * {
 }
 
 .top-usage-badge {
-  font-size: 10.5px;
-  font-weight: 500;
-  padding: 1px 6px;
-  border-radius: 4px;
+  font-size: 12px;
+  color: var(--text-muted);
   white-space: nowrap;
 }
 
-.top-usage-badge.fresh {
-  background: var(--status-ready-bg);
-  color: var(--status-ready-text);
-}
-
-.top-usage-badge.used {
-  background: rgba(255, 255, 255, 0.07);
-  color: var(--text-secondary);
+.top-usage-badge::before {
+  content: '·';
+  margin-right: 8px;
+  color: var(--text-muted);
 }
 
 .top-usage-badge.cooldown {
-  background: var(--status-cooldown-bg);
   color: var(--status-cooldown-text);
+}
+
+/* The provider name already says which AI; a colored dot repeats it */
+#top-provider-dot,
+#agent-top-dot {
+  display: none;
 }
 
 .window-controls {
@@ -1080,23 +1038,6 @@ body.is-resizing * {
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.context-banner.rapid {
-  background: #1b2230;
-}
-
-.context-banner.limit {
-  background: #28191b;
-}
-
-.context-banner.auth-sync {
-  background: #16241f;
-}
-
-.context-banner.connectivity {
-  background: #281d14;
-  border-bottom-color: rgba(245, 158, 11, 0.25);
-}
-
 .context-banner.connectivity .banner-icon-warn {
   color: #fbbf24;
 }
@@ -1104,7 +1045,7 @@ body.is-resizing * {
 .auth-sync-pills {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 12px;
   margin-right: 4px;
 }
 
@@ -1891,7 +1832,7 @@ kbd {
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   font-size: 11.5px;
-  color: var(--status-ready-text);
+  color: var(--text-secondary);
 }
 
 /* ===================================================================
@@ -1935,33 +1876,13 @@ kbd {
   flex: 1;
 }
 
-.banner-step {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: rgba(96, 165, 250, 0.18);
-  color: #93c5fd;
-  font-size: 11.5px;
-  font-weight: 700;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
 /* Provider list */
 .provider-window {
   font-family: var(--font-sans);
   font-size: 11px;
 }
 
-.provider-badge {
-  font-family: var(--font-sans);
-  font-size: 11px;
-}
-
 .provider-badge.muted {
-  background: rgba(255, 255, 255, 0.05);
   color: var(--text-muted);
 }
 
@@ -2026,20 +1947,6 @@ kbd {
 
 .acct-main .status-tag {
   align-self: flex-start;
-}
-
-.status-tag {
-  font-family: var(--font-sans);
-  font-size: 11px;
-}
-
-.status-tag.signedout {
-  background: rgba(255, 255, 255, 0.05);
-  color: var(--text-muted);
-}
-
-.acct-dot.fresh {
-  background: var(--status-ready-dot);
 }
 
 .acct-dot.signedout {
@@ -2166,26 +2073,18 @@ kbd {
   color: #ffffff;
 }
 
-.top-usage-badge.signedout {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-muted);
-}
-
 .topbar-left {
   min-width: 0;
 }
 
-/* Status pills with a check mark */
+/* Status text, sometimes with a check mark */
 .sso-pill {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-family: var(--font-sans);
-  font-size: 10.5px;
 }
 
 .sso-pill.warn {
-  background: rgba(245, 158, 11, 0.14);
   color: #fcd34d;
 }
 
@@ -2229,8 +2128,8 @@ kbd {
 }
 
 .browser-choice-tag {
-  font-size: 10.5px;
-  color: var(--status-ready-text);
+  font-size: 11px;
+  color: var(--text-muted);
 }
 
 .add-account-extras {
@@ -2438,12 +2337,9 @@ label.ff-item {
 }
 
 .method-tag {
-  font-size: 10.5px;
-  font-weight: 600;
-  padding: 1px 6px;
-  border-radius: 4px;
-  background: var(--status-ready-bg);
-  color: var(--status-ready-text);
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text-muted);
 }
 
 .method-desc {
@@ -2485,17 +2381,6 @@ body:not(.is-fullscreen) #win-close {
 /* ===================================================================
    Agent (Beta) Tab & Local Project Workspace
    =================================================================== */
-
-.beta-chip {
-  background: rgba(245, 158, 11, 0.16);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.28);
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  padding: 0 5px;
-  line-height: 15px;
-}
 
 .sidebar-mode-tab {
   padding: 0 5px;
@@ -2562,9 +2447,16 @@ input[type="password"] {
 
 .agent-roster-pills {
   display: flex;
-  align-items: center;
-  gap: 6px;
+  align-items: baseline;
+  gap: 16px;
   flex-wrap: wrap;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.agent-roster-pills .roster-label {
+  color: var(--text-muted);
+  margin-right: 4px;
 }
 
 .agent-roster-toggles {
@@ -2583,8 +2475,8 @@ input[type="password"] {
   margin: 0 14px 8px;
   padding: 8px 12px;
   border-radius: var(--radius-md);
-  background: rgba(59, 130, 246, 0.12);
-  border: 1px solid rgba(59, 130, 246, 0.32);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-default);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2612,7 +2504,7 @@ input[type="password"] {
 .agent-msg.image_result {
   align-self: flex-start;
   background: var(--bg-surface);
-  border: 1px solid rgba(16, 185, 129, 0.28);
+  border: 1px solid var(--border-subtle);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2680,17 +2572,13 @@ input[type="password"] {
 }
 
 .agent-activity-badge {
-  font-size: 11px;
-  padding: 2px 8px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-secondary);
+  font-size: 11.5px;
+  color: var(--text-muted);
   white-space: nowrap;
 }
 
 .agent-activity-badge.busy {
-  background: rgba(59, 130, 246, 0.16);
-  color: #93c5fd;
+  color: var(--text-primary);
 }
 
 .agent-outgoing-drawer {
@@ -2747,50 +2635,36 @@ input[type="password"] {
 
 .agent-empty-state {
   margin: auto;
-  max-width: 520px;
-  text-align: center;
   display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
+  justify-content: center;
   padding: 24px 16px;
 }
 
-.agent-empty-state h3 {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.agent-empty-state p {
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  line-height: 1.55;
-}
-
-.agent-starter-grid {
+/* Quiet prompts at the bottom of an empty chat, next to where you type */
+.agent-suggestions {
+  margin-top: auto;
   display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 8px;
-  margin-top: 4px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
 }
 
-.agent-starter-btn {
-  padding: 7px 12px;
-  border-radius: var(--radius-md);
-  border: 1px solid var(--border-default);
+.agent-suggestion {
+  padding: 4px 8px;
+  margin-left: -8px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.agent-suggestion:hover {
   background: var(--bg-surface);
   color: var(--text-primary);
-  font-family: var(--font-sans);
-  font-size: 12px;
-  cursor: pointer;
-  transition: background 0.12s ease-out, border-color 0.12s ease-out;
-}
-
-.agent-starter-btn:hover {
-  background: var(--bg-surface-hover);
-  border-color: var(--border-strong);
 }
 
 .agent-msg {
@@ -2835,8 +2709,8 @@ input[type="password"] {
 
 .agent-msg.plan_result {
   align-self: stretch;
-  background: rgba(16, 185, 129, 0.1);
-  border: 1px solid rgba(16, 185, 129, 0.28);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2942,40 +2816,73 @@ input[type="password"] {
 }
 
 .agent-composer-wrap {
-  padding: 8px 14px 12px;
-  border-top: 1px solid var(--border-subtle);
-  background: var(--bg-base);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  padding: 10px 14px 14px;
+  background: var(--bg-viewport);
   flex-shrink: 0;
 }
 
-.agent-composer-wrap textarea {
+.agent-composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 6px 6px 6px 12px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border-default);
+  background: var(--bg-recessed);
+  transition: border-color 0.12s ease-out;
+}
+
+.agent-composer:focus-within {
+  border-color: var(--border-strong);
+}
+
+.agent-composer textarea {
+  flex: 1;
+  min-height: 28px;
+  max-height: 160px;
+  padding: 5px 0;
+  border: none;
+  background: transparent;
   resize: none;
-  min-height: 46px;
-  max-height: 120px;
+  font-size: 13px;
   line-height: 1.45;
 }
 
-.agent-composer-actions {
+/* The box itself shows focus, so the textarea doesn't need its own ring */
+.agent-composer textarea:focus-visible {
+  outline: none;
+}
+
+.agent-composer textarea:disabled {
+  cursor: not-allowed;
+}
+
+.agent-composer-btn {
+  width: 28px;
+  height: 28px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: #e4e6eb;
+  color: #111214;
+  cursor: pointer;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 10px;
+  justify-content: center;
+  transition: background 0.12s ease-out;
 }
 
-.agent-composer-hint {
-  font-size: 11.5px;
-  color: var(--text-muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.agent-composer-btn:hover {
+  background: #ffffff;
 }
 
-.agent-composer-btns {
-  display: flex;
-  gap: 8px;
+.agent-composer-btn.stop {
+  background: var(--bg-surface-active);
+  color: var(--text-primary);
+}
+
+.agent-composer-btn.stop:hover {
+  background: var(--bg-surface-hover);
 }
 
 .agent-dir-path {
@@ -3013,11 +2920,9 @@ input[type="password"] {
 }
 
 .agent-sidebar-section-title {
-  padding: 6px 2px 2px;
-  font-size: 10.5px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  padding: 10px 2px 2px;
+  font-size: 11px;
+  font-weight: 500;
   color: var(--text-muted);
 }
 

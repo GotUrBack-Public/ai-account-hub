@@ -4,6 +4,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const { readJsonFileSafely, keepDamagedFile } = require('./safe-json');
 
 const PROVIDERS = {
   claude: {
@@ -126,8 +127,19 @@ function createEmptyProviderUsage() {
     // Where cooldownUntil came from: 'provider' (the AI said when), 'user' (typed a duration),
     // 'estimate' (worked out from the configured window), or null for older saved data
     cooldownSource: null,
+    // The last "out of messages" notice read off the page: { text, at }. While it stays on screen
+    // it must not restart the timer or nag again, until the account sends another message.
+    lastLimitNotice: null,
+    // When the user last said "Ready now": later automatic steps must not mark it out of messages again
+    markedReadyAt: null,
     remoteUsage: null // { percent: number|null, label: string|null, resetText: string|null, updatedAt: number }
   };
+}
+
+// An account whose name is an email address signs in with that address
+function emailFromLabel(label) {
+  const clean = String(label || '').trim().toLowerCase();
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(clean) ? clean : '';
 }
 
 /**
@@ -139,7 +151,7 @@ function createAccountObject({ id, label, email = '', color, source = 'manual', 
     id: acctId,
     partition: `persist:acct_${acctId}`,
     label: (label || email || 'Account').trim(),
-    email: (email || '').trim(),
+    email: (email || '').trim() || emailFromLabel(label),
     color: color || AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)],
     source,
     firefoxProfile: firefoxProfile || null, // { name: string, dir: string } | null
@@ -285,12 +297,12 @@ class AccountStore {
 
   _loadOrInitialize() {
     try {
-      if (fs.existsSync(this.filePath)) {
-        const raw = JSON.parse(fs.readFileSync(this.filePath, 'utf8'));
-        return this._normalizeState(raw);
-      }
+      // A damaged file is kept aside (never overwritten), so accounts can still be recovered
+      const { data } = readJsonFileSafely(this.filePath);
+      if (data) return this._normalizeState(data);
     } catch (err) {
       console.error('Failed to read state file, initializing fresh state:', err);
+      keepDamagedFile(this.filePath);
     }
     const initial = this._defaultState();
     this._saveToDisk(initial);
@@ -539,9 +551,15 @@ class AccountStore {
     if (!acct) return null;
     if (typeof patch.label === 'string' && patch.label.trim()) {
       acct.label = patch.label.trim();
+      if (!acct.email && typeof patch.email !== 'string') acct.email = emailFromLabel(acct.label);
     }
-    if (typeof patch.email === 'string') {
-      acct.email = patch.email.trim().toLowerCase();
+    const nextEmail = typeof patch.email === 'string' ? patch.email.trim().toLowerCase() : null;
+    const emailTaken = Boolean(nextEmail) && this.state.accounts.some(
+      (a) => a.id !== acct.id && (a.email || '').toLowerCase() === nextEmail
+    );
+    // Two accounts with one email would be impossible to tell apart: keep the old email
+    if (nextEmail !== null && !emailTaken) {
+      acct.email = nextEmail;
       // Auto-upgrade generic "Account N" label when email is discovered!
       if (acct.email && /^Account\s+\d+$/i.test(acct.label)) {
         acct.label = acct.email;
@@ -605,7 +623,15 @@ class AccountStore {
   }
 
   updatePreferences(patch = {}) {
-    this.state.preferences = { ...this.state.preferences, ...patch };
+    // Only known settings, with the right type: a stray key or a string "false" must not stick
+    const clean = {};
+    const defaults = this._defaultState().preferences;
+    for (const [key, value] of Object.entries(patch || {})) {
+      if (!(key in defaults)) continue;
+      if (typeof value !== typeof defaults[key]) continue;
+      clean[key] = value;
+    }
+    this.state.preferences = { ...this.state.preferences, ...clean };
     this.save();
     return this.state.preferences;
   }
@@ -697,6 +723,13 @@ class AccountStore {
       source = null;
     }
 
+    // Already resting: a guess must not move the time we already have (only the AI's own
+    // reset time, or a duration the user typed, may change it)
+    const alreadyResting = Boolean(u.cooldownUntil && u.cooldownUntil > now);
+    if (alreadyResting && source !== 'provider' && durationHours == null) {
+      return u;
+    }
+
     u.cooldownUntil = targetUntil;
     u.cooldownReason = reason;
     u.cooldownSource = source || (durationHours != null ? 'user' : 'estimate');
@@ -705,13 +738,37 @@ class AccountStore {
     return u;
   }
 
-  clearCooldown(accountId, providerId, { resetWindowUsage = false } = {}) {
+  /**
+   * True when this "out of messages" text is the same notice already handled and the account
+   * has not sent a message since: it is just still on screen (an old chat, or after "Ready now").
+   */
+  isRepeatLimitNotice(accountId, providerId, text) {
+    const acct = this.getAccountById(accountId);
+    if (!acct || !PROVIDER_IDS.includes(providerId)) return false;
+    const u = acct.usage[providerId];
+    const seen = u.lastLimitNotice;
+    if (!seen || !seen.text || seen.text !== String(text || '').trim()) return false;
+    const lastSent = u.timestamps && u.timestamps.length > 0 ? u.timestamps[u.timestamps.length - 1] : 0;
+    return lastSent <= seen.at;
+  }
+
+  noteLimitNotice(accountId, providerId, text, now = Date.now()) {
+    const acct = this.getAccountById(accountId);
+    if (!acct || !PROVIDER_IDS.includes(providerId)) return;
+    const clean = String(text || '').trim().slice(0, 300);
+    if (!clean) return;
+    acct.usage[providerId].lastLimitNotice = { text: clean, at: now };
+    this.save();
+  }
+
+  clearCooldown(accountId, providerId, { resetWindowUsage = false, byUser = false, now = Date.now() } = {}) {
     const acct = this.getAccountById(accountId);
     if (!acct || !PROVIDER_IDS.includes(providerId)) return null;
     const u = acct.usage[providerId];
     u.cooldownUntil = null;
     u.cooldownReason = null;
     u.cooldownSource = null;
+    if (byUser) u.markedReadyAt = now;
     if (resetWindowUsage) {
       u.timestamps = [];
       u.lastUsedAt = null;

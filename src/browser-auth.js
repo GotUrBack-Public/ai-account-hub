@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFileSync } = require('child_process');
-const { readChromiumCookies, chromiumPlatformFlags } = require('./chromium-cookies');
+const { readChromiumCookies, chromiumPlatformFlags, clearDeviceBoundGoogleSession } = require('./chromium-cookies');
 const {
   sandboxProfileRoot,
   sandboxAccountDirs,
@@ -493,6 +493,13 @@ class BrowserAuthManager {
 
     fs.mkdirSync(userDataDir, { recursive: true });
     disableBackgroundMode(userDataDir);
+    if (!isChromiumProfileInUse(userDataDir)) {
+      try {
+        await clearDeviceBoundGoogleSession(userDataDir);
+      } catch (err) {
+        console.warn('Could not clear a device-bound Google session:', err.message);
+      }
+    }
 
     // Launched completely normally (no remote control), so Google and Cloudflare accept it
     const urls = buildSignInUrls({ account, targetProvider, mode });

@@ -82,6 +82,9 @@ let sseActiveUntil = 0;
 ipcRenderer.on('ai-view:config', (_event, cfg) => {
   if (cfg && typeof cfg === 'object') {
     accountConfig = { ...accountConfig, ...cfg };
+    // The app now counts this account as signed out (e.g. its login cookie was deleted):
+    // check the page again instead of trusting an old confirmation
+    if (cfg.isProviderAuthed === false) liveAuthConfirmed = false;
     tryAutoFillLoginEmail();
     tryAutoConnectGoogleSso();
   }
@@ -414,6 +417,7 @@ function startActiveAgentTurnWatcher({ requestId, expectImage = false, isDirectA
 
   activeAgentWatch = {
     requestId,
+    staleLimitText: findLimitNoticeOnPage(),
     onSseStart: () => {
       sseInFlight = true;
       sawActivity = true;
@@ -613,7 +617,11 @@ function tryAutoFillLoginEmail() {
   if (!document || !document.body) return;
 
   const { hostname, pathname, href } = window.location;
-  if (!isLoginHost(hostname, pathname)) return;
+  if (!isLoginHost(hostname, pathname)) {
+    // Some AIs (ChatGPT) sign in through a pop-up on the chat page itself, not a login page
+    if (!accountConfig.isProviderAuthed) tryAutoFillLoginDialog();
+    return;
+  }
 
   if (hostname === 'accounts.google.com') {
     highlightMatchingGoogleChooserAccount(accountConfig.email);
@@ -632,6 +640,22 @@ function tryAutoFillLoginEmail() {
     }
     setNativeInputValue(input, accountConfig.email);
     autoFilledOnThisUrl = href;
+    showSubtleBadge(`AI Hub: pre-filled ${accountConfig.email}`);
+    return;
+  }
+}
+
+// Fill the email box of a sign-in pop-up, once per box, so a cleared box stays cleared
+function tryAutoFillLoginDialog() {
+  const dialogs = document.querySelectorAll('[role="dialog"], [aria-modal="true"], dialog[open]');
+  for (const dialog of dialogs) {
+    const input = dialog.querySelector('input[type="email"]:not([disabled]):not([readonly])');
+    if (!input || input.dataset.aiHubFilled) continue;
+    const rect = input.getBoundingClientRect();
+    if (rect.width === 0 || rect.height === 0) continue;
+    input.dataset.aiHubFilled = '1';
+    if (input.value && input.value.trim().length > 0) continue;
+    setNativeInputValue(input, accountConfig.email);
     showSubtleBadge(`AI Hub: pre-filled ${accountConfig.email}`);
     return;
   }
@@ -673,10 +697,24 @@ function reportEmail(email) {
   });
 }
 
-function reportDetectedRateLimit(snippet) {
+/** The "out of messages" notice visible on the page right now, or '' */
+function findLimitNoticeOnPage() {
+  if (!document || !document.body) return '';
+  const limitPattern = getLimitTextPattern(window.location.hostname);
+  if (!limitPattern) return '';
+  const m = (document.body.innerText || '').slice(0, 25000).match(limitPattern);
+  return m ? m[0].trim() : '';
+}
+
+/**
+ * source: 'page-text' (a notice read off the page, which may be an old one still on screen)
+ * or 'stream' (the reply in progress was cut off just now)
+ */
+function reportDetectedRateLimit(snippet, source = 'stream') {
   const cleanSnippet = String(snippet || 'Rate limit reached').trim();
   const now = Date.now();
-  if (activeAgentWatch) {
+  // A notice that was already on the page before the agent sent its turn is not this turn's limit
+  if (activeAgentWatch && !(source === 'page-text' && cleanSnippet === activeAgentWatch.staleLimitText)) {
     activeAgentWatch.onRateLimit(cleanSnippet);
   }
   if (cleanSnippet !== lastLimitReportKey || now - lastLimitReportAt > 60_000) {
@@ -690,7 +728,8 @@ function reportDetectedRateLimit(snippet) {
       accountId: ACCOUNT_ID,
       providerId: PROVIDER_ID,
       bannerText: cleanSnippet,
-      pendingComposerText: rawComposerText
+      pendingComposerText: rawComposerText,
+      source
     });
   }
 }
@@ -723,7 +762,7 @@ function scanForUsageAndRateLimits() {
   const limitMatches = limitPattern ? textSample.match(limitPattern) : null;
 
   if (limitMatches) {
-    reportDetectedRateLimit(limitMatches[0].trim());
+    reportDetectedRateLimit(limitMatches[0].trim(), 'page-text');
   }
 }
 
@@ -1211,7 +1250,9 @@ window.addEventListener('__ai_hub_stream_event', (event) => {
       text: finalText,
       toolCalls,
       artifacts: domArtifacts,
-      status: 'complete'
+      status: 'complete',
+      // A full streamed reply just arrived, so this account can send messages right now
+      fromLiveStream: true
     });
   } else if (detail.type === 'sse-interrupted') {
     const domArtifacts = scrapeRenderedArtifactsFromDom();
@@ -1233,7 +1274,7 @@ window.addEventListener('__ai_hub_stream_event', (event) => {
       interruptReason: detail.reason || 'Rate limit cutoff mid-stream'
     });
     if (isRateLimit) {
-      reportDetectedRateLimit(detail.reason || 'Rate limit cutoff mid-stream');
+      reportDetectedRateLimit(detail.reason || 'Rate limit cutoff mid-stream', 'stream');
     }
   }
 });

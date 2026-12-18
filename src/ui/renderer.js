@@ -1,13 +1,15 @@
 'use strict';
 
 (() => {
+  // Real brand marks, one colour (currentColor), from @lobehub/icons-static-svg 1.107.0
+  // (MIT, Copyright (c) 2023 LobeHub). The logos belong to their companies.
   const PROVIDER_SVGS = {
-    claude: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18"/><path d="M3 12h18"/><path d="m5.6 5.6 12.8 12.8"/><path d="m18.4 5.6-12.8 12.8"/></svg>`,
-    gpt: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a4.5 4.5 0 0 0-3.89 6.75L12 15l3.89-6.25A4.5 4.5 0 0 0 12 2Z"/><path d="M4.21 9.5a4.5 4.5 0 0 0 1.9 6.08L13.3 12 7.5 8.21a4.5 4.5 0 0 0-3.29 1.29Z"/><path d="M19.79 9.5a4.5 4.5 0 0 1-1.9 6.08L10.7 12l5.8-3.79a4.5 4.5 0 0 1 3.29 1.29Z"/><circle cx="12" cy="12" r="9"/></svg>`,
-    gemini: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c.5 4.5 4.5 8.5 9 9-4.5.5-8.5 4.5-9 9-.5-4.5-4.5-8.5-9-9 4.5-.5 8.5-4.5 9-9Z"/></svg>`,
-    deepseek: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13c2.5-4.5 7-6 11-5 3 .8 5 3 7 2-1 3.5-4 6-8 6-3 0-5-1.2-6.5-2.8"/><path d="M6.5 13.2 4 17"/><circle cx="15.5" cy="11" r=".6" fill="currentColor"/></svg>`,
-    qwen: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11.5" cy="11.5" r="7.5"/><path d="m15.5 15.5 5 5"/></svg>`,
-    grok: `<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.5"/><path d="m6 18 12-12"/></svg>`
+    claude: `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z"/></svg>`,
+    gpt: `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z"/></svg>`,
+    gemini: `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"/></svg>`,
+    deepseek: `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M23.748 4.482c-.254-.124-.364.113-.512.234-.051.039-.094.09-.137.136-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.156-.708-.311-.955-.65-.172-.241-.219-.51-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.093.172.187.129.323-.082.28-.18.552-.266.833-.055.179-.137.217-.329.14a5.526 5.526 0 01-1.736-1.18c-.857-.828-1.631-1.742-2.597-2.458a11.365 11.365 0 00-.689-.471c-.985-.957.13-1.743.388-1.836.27-.098.093-.432-.779-.428-.872.004-1.67.295-2.687.684a3.055 3.055 0 01-.465.137 9.597 9.597 0 00-2.883-.102c-1.885.21-3.39 1.102-4.497 2.623C.082 8.606-.231 10.684.152 12.85c.403 2.284 1.569 4.175 3.36 5.653 1.858 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.133-.284 4.994-1.86.47.234.962.327 1.78.397.63.059 1.236-.03 1.705-.128.735-.156.684-.837.419-.961-2.155-1.004-1.682-.595-2.113-.926 1.096-1.296 2.746-2.642 3.392-7.003.05-.347.007-.565 0-.845-.004-.17.035-.237.23-.256a4.173 4.173 0 001.545-.475c1.396-.763 1.96-2.015 2.093-3.517.02-.23-.004-.467-.247-.588zM11.581 18c-2.089-1.642-3.102-2.183-3.52-2.16-.392.024-.321.471-.235.763.09.288.207.486.371.739.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.167-1.361-.802-2.5-1.86-3.301-3.307-.774-1.393-1.224-2.887-1.298-4.482-.02-.386.093-.522.477-.592a4.696 4.696 0 011.529-.039c2.132.312 3.946 1.265 5.468 2.774.868.86 1.525 1.887 2.202 2.891.72 1.066 1.494 2.082 2.48 2.914.348.292.625.514.891.677-.802.09-2.14.11-3.054-.614zm1-6.44a.306.306 0 01.415-.287.302.302 0 01.2.288.306.306 0 01-.31.307.303.303 0 01-.304-.308zm3.11 1.596c-.2.081-.399.151-.59.16a1.245 1.245 0 01-.798-.254c-.274-.23-.47-.358-.552-.758a1.73 1.73 0 01.016-.588c.07-.327-.008-.537-.239-.727-.187-.156-.426-.199-.688-.199a.559.559 0 01-.254-.078c-.11-.054-.2-.19-.114-.358.028-.054.16-.186.192-.21.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.391.451.462.576.685.914.176.265.336.537.445.848.067.195-.019.354-.25.452z"/></svg>`,
+    qwen: `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z"/></svg>`,
+    grok: `<svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" fill-rule="evenodd" aria-hidden="true"><path d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815"/></svg>`
   };
 
   // Same order as PROVIDERS in src/store.js (and Alt+1..6)
@@ -18,6 +20,7 @@
     pencil: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>`,
     trash: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`,
     open: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg>`,
+    refresh: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>`,
     check: `<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`
   };
 
@@ -108,7 +111,6 @@
   const agentDirectDraftTitleEl = $('agent-direct-draft-title');
   const agentDirectDraftFilesEl = $('agent-direct-draft-files');
   const agentPromptInputEl = $('agent-prompt-input');
-  const agentComposerHintEl = $('agent-composer-hint');
   const agentSendBtn = $('btn-agent-send');
   const agentStopBtn = $('btn-agent-stop');
 
@@ -392,7 +394,7 @@
           <div class="provider-left">
             <div class="provider-icon">${PROVIDER_SVGS[pid]}</div>
             <div class="provider-meta">
-              <span class="provider-name">${escapeHtml(p.name)}${p.beta ? ' <span class="provider-beta" title="New in AI Account Hub: some automatic features may not work yet">Beta</span>' : ''}</span>
+              <span class="provider-name">${escapeHtml(p.name)}${p.beta ? ' <span class="provider-beta" title="New in AI Account Hub: some automatic features may not work yet">beta</span>' : ''}</span>
               <span class="provider-window">${escapeHtml(p.maker || '')}</span>
             </div>
           </div>
@@ -709,10 +711,10 @@
     setHtml(activeContextCardEl, `
       <div class="active-ctx-top">
         <div class="active-ctx-title">
-          <span class="provider-dot" style="background:${isProject ? escapeHtml(activeCtx.color || '#475569') : '#71768a'}"></span>
+          ${isProject ? `<span class="provider-dot" style="background:${escapeHtml(activeCtx.color || '#475569')}"></span>` : ''}
           <span>${escapeHtml(isProject ? activeCtx.name : 'Current chat')}</span>
         </div>
-        <span class="sso-pill ${isProject ? 'provider-ok' : ''}">${isProject ? 'Open now' : 'Not saved'}</span>
+        ${isProject ? '' : '<span class="sso-pill">Not saved</span>'}
       </div>
       <div class="active-ctx-metrics">${escapeHtml(metrics)}</div>
       <div class="active-ctx-actions">
@@ -888,6 +890,12 @@
         await startSignIn(acct.id);
       } else if (action === 'clear-cooldown') {
         await window.aiHub.clearCooldown({ accountId, providerId: snapshot.activeProvider });
+        // An "out of messages" banner for this same account would now be out of date
+        if (pendingLimitAlert && pendingLimitAlert.accountId === accountId && pendingLimitAlert.providerId === snapshot.activeProvider) {
+          limitBannerEl.classList.add('hidden');
+          pendingLimitAlert = null;
+          requestAnimationFrame(syncStageBounds);
+        }
         showToast(`${acct.label} is ready again`, 'success');
       } else if (action === 'edit') {
         $('edit-account-id').value = acct.id;
@@ -1328,6 +1336,19 @@
     const label = $('edit-account-label').value.trim();
     const email = $('edit-account-email').value.trim();
     if (accountId) {
+      if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        showToast('That email address doesn\'t look right. Check it, or leave it empty.', 'warning');
+        $('edit-account-email').focus();
+        return;
+      }
+      const owner = email && snapshot
+        ? snapshot.accounts.find((a) => a.id !== accountId && (a.email || '').toLowerCase() === email.toLowerCase())
+        : null;
+      if (owner) {
+        showToast(`${owner.label} already uses ${email}. Each account needs its own email.`, 'warning');
+        $('edit-account-email').focus();
+        return;
+      }
       await window.aiHub.updateAccount(accountId, { label, email });
       closeModal();
       showToast('Saved', 'success');
@@ -1341,13 +1362,28 @@
   /* ---------- limit / interrupted banners ---------- */
 
   $('btn-limit-banner-switch').addEventListener('click', () => {
-    const resetText = pendingLimitAlert ? pendingLimitAlert.bannerText : null;
+    const alert = pendingLimitAlert;
+    const resetText = alert ? alert.bannerText : null;
     limitBannerEl.classList.add('hidden');
-    window.aiHub.switchNextAvailable({
-      markCurrentLimitHit: true,
-      resetText,
-      reason: resetText || 'Out of messages'
-    });
+    const activeId = snapshot && alert ? snapshot.activeAccountByProvider[alert.providerId] : null;
+    const alertIsForOpenAccount = !alert || (alert.providerId === snapshot.activeProvider && alert.accountId === activeId);
+    if (alertIsForOpenAccount) {
+      window.aiHub.switchNextAvailable({
+        providerId: alert ? alert.providerId : undefined,
+        markCurrentLimitHit: true,
+        resetText,
+        reason: resetText || 'Out of messages'
+      });
+    } else {
+      // The alert came from an account that isn't open now: rest that one, and stay where you are
+      window.aiHub.markCooldown({
+        accountId: alert.accountId,
+        providerId: alert.providerId,
+        resetText,
+        reason: resetText || 'Out of messages'
+      });
+      showToast(`${alert.accountLabel} will rest until its ${alert.providerName} messages come back`, 'info');
+    }
     pendingLimitAlert = null;
     requestAnimationFrame(syncStageBounds);
   });
@@ -1504,7 +1540,7 @@
   tabBtnAgent.addEventListener('click', () => setSidebarTab('agent'));
   $('btn-sidebar-new-project').addEventListener('click', () => openNewProjectModal());
 
-  /* ---------- Agent (Beta) Workspace ---------- */
+  /* ---------- Agent Workspace ---------- */
 
   function formatBytesShort(bytes) {
     const n = Number(bytes) || 0;
@@ -1634,11 +1670,10 @@
       setHtml(agentFolderCardEl, `
         <div class="active-ctx-top">
           <div class="active-ctx-title">
-            <span class="provider-dot" style="background:#717682"></span>
-            <span>No folder selected</span>
+            <span>No project folder</span>
           </div>
         </div>
-        <div class="active-ctx-metrics">Pick a project folder, then chat directly inside Claude, ChatGPT, or Gemini — local edits, images &amp; Undo work automatically.</div>
+        <div class="active-ctx-metrics">The agent reads and edits files in the folder you choose. You approve each change, and any edit can be undone.</div>
         <div class="active-ctx-actions">
           <button class="banner-btn primary" data-agent-action="pick-dir" type="button">Choose folder</button>
         </div>
@@ -1654,17 +1689,16 @@
       setHtml(agentFolderCardEl, `
         <div class="active-ctx-top">
           <div class="active-ctx-title" title="${escapeHtml(st.workspaceDir)}">
-            <span class="provider-dot" style="background:#10b981"></span>
             <span>${escapeHtml(st.workspaceName || st.workspaceDir)}</span>
           </div>
-          <span class="sso-pill provider-ok">Linked</span>
+          <button class="mini-action-btn" data-agent-action="refresh" type="button" title="Rescan folder" aria-label="Rescan folder">${ICONS.refresh}</button>
         </div>
         <div class="agent-dir-path" title="${escapeHtml(st.workspaceDir)}">${escapeHtml(st.workspaceDir)}</div>
         <div class="active-ctx-metrics">${escapeHtml(statsText)}</div>
         <div class="active-ctx-actions">
+          <button class="banner-btn" data-agent-action="open-explorer" type="button" title="Show in File Explorer">Open</button>
           <button class="banner-btn" data-agent-action="pick-dir" type="button">Change</button>
-          <button class="banner-btn" data-agent-action="open-explorer" type="button">Open</button>
-          <button class="banner-btn" data-agent-action="refresh" type="button">Refresh</button>
+          <button class="banner-btn" data-agent-action="close-dir" type="button" title="Stop working in this folder. It stays under Recent folders.">Close</button>
         </div>
       `);
     }
@@ -1688,13 +1722,7 @@
     const presetInfo = (st.presets && st.presets[st.api.preset]) || null;
     const engineSummary = st.transport === 'api'
       ? `${presetInfo ? presetInfo.name : 'API'} · ${st.api.model || 'no model'}${presetInfo && presetInfo.requiresKey && !st.api.hasApiKey ? ' (key needed)' : ''}`
-      : (st.layoutMode === 'split'
-        ? (readyProviders.length > 0
-          ? `Split panel · Multi-AI ready: ${readyProviders.join(', ')}`
-          : `Split panel · Sign in to Claude, ChatGPT, or Gemini`)
-        : (readyProviders.length > 0
-          ? `Direct chat in ${readyProviders.join(', ')} — tools & Undo run automatically.`
-          : `Sign in to Claude, ChatGPT, or Gemini (currently ${liveWebLabel})`));
+      : (readyProviders.length > 0 ? '' : `Sign in to Claude, ChatGPT or Gemini first (now on ${liveWebLabel}).`);
 
     setHtml(agentEngineCardEl, `
       <div class="agent-transport-row">
@@ -1707,7 +1735,7 @@
             <button class="agent-transport-btn ${st.layoutMode === 'split' ? 'active' : ''}" data-agent-layout="split" type="button">Split panel</button>
           </div>`
         : ''}
-      <div class="active-ctx-metrics">${escapeHtml(engineSummary)}</div>
+      ${engineSummary ? `<div class="active-ctx-metrics">${escapeHtml(engineSummary)}</div>` : ''}
       ${st.transport === 'api'
         ? '<div class="active-ctx-actions"><button class="banner-btn" data-agent-action="open-api-modal" type="button">Configure API</button></div>'
         : (st.layoutMode !== 'split'
@@ -1738,7 +1766,7 @@
 
     const recentTx = st.recentTransactions || [];
     if (recentTx.length > 0) {
-      sideHtml += '<div class="agent-sidebar-section-title">Recent edits (Undo)</div>';
+      sideHtml += '<div class="agent-sidebar-section-title">Recent edits</div>';
       sideHtml += recentTx.slice(0, 6).map((tx) => `
         <div class="account-card" title="${escapeHtml(tx.summary)}">
           <span class="acct-dot ${tx.undone ? 'signedout' : 'used'}" aria-hidden="true"></span>
@@ -1749,9 +1777,6 @@
           ${!tx.undone ? `<button class="inline-action-btn" data-agent-undo-tx="${escapeHtml(tx.id)}" type="button">Undo</button>` : ''}
         </div>
       `).join('');
-    }
-    if (!sideHtml) {
-      sideHtml = '<div class="empty-note">Recent folders and applied edits will appear here with one-click Undo.</div>';
     }
     setHtml(agentSidebarListEl, sideHtml);
 
@@ -1781,16 +1806,24 @@
     chkAgentTokenSaver.checked = st.tokenSaver !== false;
     chkAgentAutoApply.checked = Boolean(st.autoApplySafeEdits);
     chkAgentWatchDirect.checked = st.watchDirectChat !== false;
-    setHtml(agentRosterPillsEl, PROVIDER_IDS.map((pid) => {
+    // One line of plain text, grouped by state, instead of a chip per AI
+    const rosterReady = [];
+    const rosterResting = [];
+    const rosterSignedOut = [];
+    for (const pid of PROVIDER_IDS) {
       const r = liveRoster[pid];
-      if (r.readyCount > 0) {
-        return `<span class="sso-pill provider-ok">${escapeHtml(r.name)}: ${r.readyCount} ready</span>`;
-      }
-      if (r.restingCount > 0) {
-        return `<span class="sso-pill warn">${escapeHtml(r.name)}: resting</span>`;
-      }
-      return `<span class="sso-pill">${escapeHtml(r.name)}: signed out</span>`;
-    }).join(''));
+      if (r.readyCount > 0) rosterReady.push(`${escapeHtml(r.name)} (${r.readyCount})`);
+      else if (r.restingCount > 0) rosterResting.push(escapeHtml(r.name));
+      else rosterSignedOut.push(escapeHtml(r.name));
+    }
+    const rosterGroup = (label, names) => (names.length
+      ? `<span><span class="roster-label">${label}</span>${names.join(', ')}</span>`
+      : '');
+    setHtml(agentRosterPillsEl, [
+      rosterGroup('Ready:', rosterReady),
+      rosterGroup('Resting:', rosterResting),
+      rosterGroup('Signed out:', rosterSignedOut)
+    ].join(''));
 
     if (agentOutgoingOpen) {
       const logHtml = (st.outgoingLog && st.outgoingLog.length > 0)
@@ -1808,20 +1841,13 @@
       const emptyHtml = !hasDir
         ? `
           <div class="agent-empty-state">
-            <h3>Project Agent (Beta)</h3>
-            <p>Select a local folder on your computer. The agent can summarize code, search files, and propose validated diffs and folder cleanups that you review before anything touches disk.</p>
-            <button class="banner-btn primary" data-agent-action="pick-dir" type="button">Select project folder</button>
+            <button class="banner-btn primary" data-agent-action="pick-dir" type="button">Choose a project folder</button>
           </div>`
         : `
-          <div class="agent-empty-state">
-            <h3>Ready in ${escapeHtml(st.workspaceName)}</h3>
-            <p>Ask anything about this folder, or request file edits. Every edit is simulated first, shown in a preview card, and saved to an Undo journal.</p>
-            <div class="agent-starter-grid">
-              <button class="agent-starter-btn" data-agent-starter="Create a simple landing page for a random local business. Use Gemini for image creation (or ChatGPT if Gemini is busy) and let Claude (or the best ready AI) do the HTML/CSS/JS coding." type="button">Landing page (Multi-AI)</button>
-              <button class="agent-starter-btn" data-agent-starter="Summarize this project structure and main files." type="button">Summarize project</button>
-              <button class="agent-starter-btn" data-agent-starter="Find the largest files in this folder." type="button">Find largest files</button>
-              <button class="agent-starter-btn" data-agent-starter="Check for dead code or obvious bugs in the main source files." type="button">Quick code audit</button>
-            </div>
+          <div class="agent-suggestions">
+            <button class="agent-suggestion" data-agent-starter="Summarize this project structure and main files." type="button">Summarize this project</button>
+            <button class="agent-suggestion" data-agent-starter="Find the largest files in this folder." type="button">Find the largest files</button>
+            <button class="agent-suggestion" data-agent-starter="Check for dead code or obvious bugs in the main source files." type="button">Look for obvious bugs</button>
           </div>`;
       setHtml(agentChatFeedEl, emptyHtml);
     } else {
@@ -1907,11 +1933,11 @@
 
     // 7. Composer controls
     agentPromptInputEl.disabled = !hasDir || Boolean(st.busy);
-    agentSendBtn.disabled = !hasDir || Boolean(st.busy);
+    agentPromptInputEl.placeholder = hasDir
+      ? `Ask about or change files in ${st.workspaceName || 'this folder'}`
+      : 'Choose a project folder to start';
     agentStopBtn.classList.toggle('hidden', !st.busy);
-    agentComposerHintEl.textContent = !hasDir
-      ? 'Select a project folder on the left to start.'
-      : (st.busy ? (st.activity || 'Running...') : `Enter to send · Shift+Enter for newline · ${engineSummary}`);
+    syncAgentSendButton();
   }
 
   async function pickAgentDirectory() {
@@ -1928,10 +1954,26 @@
     }
   }
 
+  // Send shows only when there is something to send
+  function syncAgentSendButton() {
+    const st = agentState || {};
+    const canSend = Boolean(st.workspaceDir) && !st.busy && agentPromptInputEl.value.trim().length > 0;
+    agentSendBtn.classList.toggle('hidden', !canSend);
+  }
+
+  function fitAgentPromptHeight() {
+    agentPromptInputEl.style.height = 'auto';
+    agentPromptInputEl.style.height = `${Math.min(agentPromptInputEl.scrollHeight, 160)}px`;
+  }
+
   async function sendAgentPrompt(overrideText = null) {
     const text = (overrideText != null ? overrideText : agentPromptInputEl.value).trim();
     if (!text) return;
-    if (overrideText == null) agentPromptInputEl.value = '';
+    if (overrideText == null) {
+      agentPromptInputEl.value = '';
+      fitAgentPromptHeight();
+      syncAgentSendButton();
+    }
     agentStreamingText = '';
     const res = await window.aiHub.agentSendPrompt(text);
     if (res && res.state) agentState = res.state;
@@ -2167,6 +2209,10 @@
     agentState = await window.aiHub.agentDismissActivityCards();
     renderAgentUi();
   });
+  agentPromptInputEl.addEventListener('input', () => {
+    fitAgentPromptHeight();
+    syncAgentSendButton();
+  });
   agentPromptInputEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -2180,7 +2226,11 @@
       const act = actionEl.dataset.agentAction;
       if (act === 'pick-dir') await pickAgentDirectory();
       else if (act === 'open-explorer') await window.aiHub.agentOpenInExplorer();
-      else if (act === 'refresh') {
+      else if (act === 'close-dir') {
+        agentState = await window.aiHub.agentCloseDirectory();
+        agentStreamingText = '';
+        renderAgentUi();
+      } else if (act === 'refresh') {
         agentState = await window.aiHub.agentRefreshWorkspace();
         renderAgentUi();
       } else if (act === 'open-api-modal') openAgentApiModal();

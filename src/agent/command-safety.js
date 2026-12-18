@@ -21,11 +21,18 @@ const LONG_COMMAND_CHARS = 400;
 /** @type {Array<[string, RegExp, string]>} [id, pattern, reason shown to the user] */
 const HIGH_RISK_RULES = [
   ['recursive-delete', /\brm\s+(-[a-z]*r[a-z]*f?|-[a-z]*f[a-z]*r|--recursive)\b/i, 'Deletes files recursively'],
-  ['recursive-delete', /\bremove-item\b[^|;&\n]*-recurse\b/i, 'Deletes files recursively'],
+  ['recursive-delete', /\brm\b[^|;&\n]*\s(-[a-z]*r[a-z]*|--recursive)\b/i, 'Deletes files recursively'],
+  // PowerShell lets -Recurse be shortened to -r, -rec, ... and has several aliases for Remove-Item
+  ['recursive-delete', /\b(remove-item|ri|rm|del|erase|rmdir|rd)\b[^|;&\n]*\s-r(e(c(u(r(s(e)?)?)?)?)?)?\b/i, 'Deletes files recursively'],
+  ['recursive-delete', /\bfind\b[^|;&\n]*\s(-delete\b|-exec\s+rm\b)/i, 'Deletes every file it finds'],
+  ['recursive-delete', /\b(rimraf|del-cli|trash)\s+\S/i, 'Deletes files recursively'],
   ['recursive-delete', /\b(rd|rmdir)\s+\/s\b/i, 'Deletes folders recursively'],
   ['recursive-delete', /\bdel\s+(\/[a-z]\s+)*\/s\b/i, 'Deletes files recursively'],
   ['disk', /\bformat(\.com)?\s+[a-z]:(?!\w)|\b(diskpart|mkfs(\.\w+)?|fdisk|wipefs)\b/i, 'Formats or partitions a disk'],
   ['disk', /\bdd\b[^\n]*\bof=/i, 'Writes raw data to a device or file'],
+  ['disk', /\b(format-volume|clear-disk|initialize-disk|remove-partition)\b/i, 'Formats or wipes a disk'],
+  ['disk', /\b(vssadmin\s+delete|wbadmin\s+delete|cipher\s+\/w)\b/i, 'Deletes backups or wipes free space'],
+  ['system-config', /\bbcdedit\b/i, 'Changes how Windows starts'],
   ['remote-exec', /\b(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod)\b[^\n]*\|\s*(sh|bash|zsh|pwsh|powershell|iex|invoke-expression|python3?|node)\b/i, 'Downloads a script and runs it immediately'],
   ['remote-exec', /\b(iex|invoke-expression)\b/i, 'Runs dynamically built PowerShell code'],
   ['obfuscated', /\s-(e|ec|enc|encodedcommand)\s+[a-z0-9+/=]{16,}/i, 'Runs an encoded (hidden) PowerShell command'],
@@ -42,6 +49,7 @@ const HIGH_RISK_RULES = [
   ['permissions', /\bchmod\s+(-r\s+)?[0-7]*7{2}\b/i, 'Makes files writable by everyone'],
   ['permissions', /\b(icacls|takeown|chown\s+-r)\b/i, 'Changes file ownership or permissions'],
   ['git-history', /\bgit\s+(push\s+[^\n]*(--force|-f\b)|reset\s+--hard|clean\s+-[a-z]*f)/i, 'Rewrites or discards git history or files'],
+  ['git-history', /\bgit\s+(checkout\s+(--\s+)?\.(\s|$)|checkout\s+--\s|restore\s|branch\s+[^\n]*-D\b|stash\s+(drop|clear)\b|filter-branch\b|update-ref\s+-d\b)/, 'Throws away uncommitted work or branches'],
   ['credentials', /(\.ssh[\\/]|id_rsa|id_ed25519|\.aws[\\/]credentials|\.npmrc|\.git-credentials|\.netrc|login data|cookies\.sqlite|key4\.db|\bcmdkey\b|security\s+find-generic-password)/i, 'Touches saved passwords, keys or browser data'],
   ['exfiltration', /\b(curl|wget|invoke-webrequest|iwr|invoke-restmethod|irm)\b[^\n]*(\s-(d|f|t|-data|-upload-file|-form)\b|-infile\b|-method\s+(post|put))/i, 'Uploads data to the internet']
 ];
