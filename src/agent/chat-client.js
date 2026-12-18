@@ -487,6 +487,7 @@ class WebViewChatClient {
     this.rotateOnRateLimit = rotateOnRateLimit;
     this.getActiveLabel = getActiveLabel || (() => 'Active Web AI');
     this.getContextMeta = getContextMeta || (() => ({}));
+    this.isWebViewClient = true;
     this.seededViewKey = null;
   }
 
@@ -494,7 +495,11 @@ class WebViewChatClient {
     return this.getActiveLabel();
   }
 
-  _buildWebPrompt(messages, needsSeed) {
+  _stripWorkspaceEnvelope(text = '') {
+    return String(text || '').replace(/^\[Workspace\][\s\S]*?\[\/Workspace\]\s*/i, '').trim();
+  }
+
+  _buildWebPrompt(messages, needsSeed, { hasAttachments = false } = {}) {
     if (!needsSeed) {
       const trailingTools = [];
       for (let i = messages.length - 1; i >= 0; i--) {
@@ -503,14 +508,16 @@ class WebViewChatClient {
       }
       if (trailingTools.length > 0) {
         const blocks = trailingTools.map((m) => `${m.content}`).join('\n');
-        return `[Local Tool Result]\n${blocks}\n\nContinue with the next \`\`\`agent_tool JSON block if needed, or reply briefly if done.`;
+        return hasAttachments
+          ? `[Local Tool Result]\n${blocks}\n\nThe requested files are attached to this message. Read them and continue with \`\`\`agent_tool JSON or your answer.`
+          : `[Local Tool Result]\n${blocks}\n\nContinue with the next \`\`\`agent_tool JSON block if needed, or reply briefly if done.`;
       }
       const lastUser = [...messages].reverse().find((m) => m.role === 'user');
-      return lastUser ? String(lastUser.content || '') : '';
+      return lastUser ? this._stripWorkspaceEnvelope(lastUser.content || '') : '';
     }
 
     const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
-    const lastUserText = lastUserMsg ? String(lastUserMsg.content || '') : '';
+    const lastUserText = lastUserMsg ? this._stripWorkspaceEnvelope(lastUserMsg.content || '') : '';
     const meta = this.getContextMeta(lastUserText) || {};
     const header = buildWebToolProtocolPrompt({
       workspaceSummary: meta.workspaceSummary || null,
@@ -523,7 +530,7 @@ class WebViewChatClient {
       .filter((m) => m.role !== 'system')
       .slice(-10)
       .map((m) => {
-        if (m.role === 'user') return `User:\n${m.content}`;
+        if (m.role === 'user') return `User:\n${this._stripWorkspaceEnvelope(m.content || '')}`;
         if (m.role === 'assistant') {
           if (m.tool_calls?.length) {
             return `Assistant called tools: ${m.tool_calls.map((c) => `${c.function.name}(${c.function.arguments})`).join('; ')}`;
@@ -539,7 +546,7 @@ class WebViewChatClient {
     return `${header}\n\n---\nMission & conversation state:\n${transcript}`;
   }
 
-  async completeStreaming(messages, _tools, { onTextDelta = null, onStatus = null, signal = null } = {}) {
+  async completeStreaming(messages, _tools, { attachments = [], onTextDelta = null, onStatus = null, signal = null } = {}) {
     for (let rotateAttempt = 0; rotateAttempt < 4; rotateAttempt++) {
       let prevTextLen = 0;
       let suppressedToolStream = false;
@@ -568,7 +575,10 @@ class WebViewChatClient {
       };
 
       const res = await this.sendPromptToWebView({
-        buildPrompt: (viewKey) => this._buildWebPrompt(messages, this.seededViewKey !== viewKey),
+        buildPrompt: (viewKey) => this._buildWebPrompt(messages, this.seededViewKey !== viewKey, {
+          hasAttachments: Array.isArray(attachments) && attachments.length > 0
+        }),
+        attachments,
         onStreamText,
         onStatus,
         signal

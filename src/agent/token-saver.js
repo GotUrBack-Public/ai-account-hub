@@ -56,13 +56,13 @@ function prepackWorkspaceContextForPrompt(
     }
   }
 
-  // 2. Small projects (<= 6 files): pre-pack small text/source files so the AI can edit in 1 shot
-  if (fileList.length <= 6) {
+  // 2. Small projects (<= 12 files): pre-pack small text/markdown/source files (e.g. audit notes, index.html, package.json)
+  if (fileList.length <= 12) {
     for (const rel of fileList) {
       const base = path.basename(String(rel || '')).toLowerCase();
-      const prio = /^(?:index\.html|styles?\.css|app\.(?:js|ts|jsx|tsx)|main\.(?:js|ts|py)|script\.js|package\.json)$/.test(base)
+      const prio = /^(?:index\.html|styles?\.css|app\.(?:js|ts|jsx|tsx)|main\.(?:js|ts|py)|script\.js|package\.json|readme\.md)$/.test(base)
         ? 60
-        : 40;
+        : (/\.md$/i.test(base) ? 50 : 40);
       addCandidate(rel, prio);
     }
   } else if (candidates.length === 0) {
@@ -166,10 +166,10 @@ function compactToolResultForWeb(toolName, rawResultJson, { tokenSaver = true } 
       });
     }
 
-    if (toolName === 'read_text_file' && typeof obj.content === 'string' && obj.content.length > 3600) {
+    if ((toolName === 'read_text_file' || toolName === 'read_document') && typeof obj.content === 'string' && obj.content.length > 5200) {
       return JSON.stringify({
         ...obj,
-        content: `${obj.content.slice(0, 3600)}\n... [trimmed ${obj.content.length - 3600} chars; request specific start_line/end_line if needed]`,
+        content: `${obj.content.slice(0, 5200)}\n... [trimmed ${obj.content.length - 5200} chars; call with updated offset/line range if needed]`,
         trimmed_for_token_saver: true
       });
     }
@@ -226,9 +226,29 @@ function shouldStopAfterCleanPlan(toolCalls = [], toolResults = [], { tokenSaver
   return sawAppliedPlan;
 }
 
+/**
+ * Detect false refusals where Claude/ChatGPT/Gemini mistakenly thinks the user pasted
+ * `[AI Account Hub]` into a regular standalone web chat instead of recognizing the live desktop bridge.
+ */
+function isBridgeRefusalReply(text = '') {
+  const s = String(text || '');
+  if (!s || /```agent_tool\b/i.test(s) || /"tool_calls"\s*:/.test(s)) return false;
+
+  const patterns = [
+    /i['’]?m\s+in\s+(?:the\s+)?regular\s+(?:claude|chatgpt|gemini)\s+chat/i,
+    /agent_tool\b[^.\n]{0,80}\b(?:won['’]?t|will\s+not|can['’]?t|cannot|don['’]?t)\s+run\s+(?:in\s+this\s+chat|here)/i,
+    /(?:can['’]?t|cannot|unable\s+to)\s+(?:reach|access|run)[^.\n]{0,60}\b(?:local\s+folder|agent_tool)/i,
+    /uploads?\s+folder\s+here\s+is\s+(?:still\s+)?empty/i,
+    /send\s+(?:the\s+)?request\s+through\s+(?:the\s+)?hub\s+itself/i,
+    /pasted\s+(?:this\s+)?from\s+(?:your\s+)?ai\s+account\s+hub/i
+  ];
+  return patterns.some((re) => re.test(s));
+}
+
 module.exports = {
   HEAVY_THREAD_BYTES,
   prepackWorkspaceContextForPrompt,
   compactToolResultForWeb,
-  shouldStopAfterCleanPlan
+  shouldStopAfterCleanPlan,
+  isBridgeRefusalReply
 };

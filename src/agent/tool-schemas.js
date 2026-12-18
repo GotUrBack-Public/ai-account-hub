@@ -8,6 +8,9 @@ const TOOLS = {
   GET_INFO: 'get_info',
   FIND_FILES: 'find_files',
   READ_TEXT_FILE: 'read_text_file',
+  READ_DOCUMENT: 'read_document',
+  ATTACH_FILES: 'attach_files',
+  EXPORT_DOCX: 'export_docx',
   SEARCH_TEXT: 'search_text',
   PROPOSE_PLAN: 'propose_plan',
   GENERATE_IMAGE: 'generate_image',
@@ -92,7 +95,7 @@ const TOOL_DEFINITIONS = [
   ),
   defineTool(
     TOOLS.READ_TEXT_FILE,
-    'Read a text file inside the project. Supports optional line range (start_line, end_line) and byte cap.',
+    'Read a plain-text or code file inside the project. Supports optional line range (start_line, end_line) and byte cap. For .docx/.xlsx/.pptx/.pdf files, use read_document or attach_files instead.',
     {
       type: 'object',
       properties: {
@@ -102,6 +105,47 @@ const TOOL_DEFINITIONS = [
         max_bytes: { type: 'integer', description: 'Optional byte cap (default 16000, max 64000).' }
       },
       required: ['path']
+    }
+  ),
+  defineTool(
+    TOOLS.READ_DOCUMENT,
+    'Extract structured text locally from Office & PDF documents (.docx, .xlsx, .pptx, .odt, .pdf) inside the project, with pagination (start_char, max_chars). Use this first for Word/Excel/PowerPoint/PDF files!',
+    {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Project-relative or absolute document path (e.g. "Chapter1.docx").' },
+        start_char: { type: 'integer', description: 'Character offset for paging long documents (default 0).' },
+        max_chars: { type: 'integer', description: 'Max characters to return per call (default 12000, max 28000).' }
+      },
+      required: ['path']
+    }
+  ),
+  defineTool(
+    TOOLS.ATTACH_FILES,
+    'Upload local workspace files (.docx, .pdf, .xlsx, images, etc., up to 25 MB total) directly into this AI web chat input so you can read them natively (ideal for scanned PDFs, complex tables, or visual diagrams).',
+    {
+      type: 'object',
+      properties: {
+        paths: {
+          type: 'array',
+          items: { type: 'string' },
+          description: 'Array of project-relative file paths to attach into the next message.'
+        }
+      },
+      required: ['paths']
+    }
+  ),
+  defineTool(
+    TOOLS.EXPORT_DOCX,
+    'Create or update a formatted Word (.docx) file from Markdown/plain text (headings, lists, bold/italic, tables), routed through backup/Undo preview.',
+    {
+      type: 'object',
+      properties: {
+        path: { type: 'string', description: 'Project-relative destination path ending in .docx (e.g. "output/Review.docx").' },
+        title: { type: 'string', description: 'Optional document title heading.' },
+        content: { type: 'string', description: 'Markdown or plain-text content to render into the .docx file.' }
+      },
+      required: ['path', 'content']
     }
   ),
   defineTool(
@@ -158,7 +202,7 @@ const TOOL_DEFINITIONS = [
             properties: {
               op: {
                 type: 'string',
-                enum: ['create_folder', 'write_text_file', 'patch_text_file', 'move', 'copy', 'rename', 'delete_file', 'move_matching']
+                enum: ['create_folder', 'write_text_file', 'patch_text_file', 'export_docx', 'move', 'copy', 'rename', 'delete_file', 'move_matching']
               },
               target: { type: 'string', description: 'Project-relative or absolute target path.' },
               destination: { type: 'string', description: 'For move/copy/move_matching: destination path or folder.' },
@@ -195,7 +239,11 @@ function buildWebToolProtocolPrompt({
   }).join('\n');
 
   const lines = [
-    '[AI Account Hub — Local Multi-AI Coding Agent]',
+    '[AI Account Hub — Local Multi-AI Coding Agent (Live Desktop Bridge Active)]',
+    'IMPORTANT PROTOCOL NOTICE: This web chat tab IS running inside the AI Account Hub desktop app right now.',
+    'An Electron desktop bridge watches EVERY reply you send in this tab, executes any ```agent_tool JSON block locally on the user\'s machine, and automatically feeds the result back into your next turn.',
+    'NEVER tell the user "I am in regular chat", "agent_tool won\'t run here", "send via the Hub", or "attach/upload the files manually" — YOU already have live local access through ```agent_tool!',
+    '',
     `Project folder: ${workspaceSummary?.path || '(unknown)'}`,
     `OS Shell: ${process.platform === 'win32' ? 'Windows PowerShell' : 'POSIX sh'}`,
     workspaceSummary?.stacks?.length ? `Detected stack: ${workspaceSummary.stacks.join(', ')}` : null,
@@ -206,22 +254,23 @@ function buildWebToolProtocolPrompt({
     roster ? formatRosterForPrompt(roster) : null,
     '',
     'CRITICAL RULES:',
-    '1. Do NOT use built-in browser sandboxes or Artifacts to pretend files were saved. Always call local tools via a SINGLE fenced ```agent_tool JSON block so the desktop bridge writes real files to the user\'s project folder.',
-    '2. Batch multiple read/image/edit calls in one tool_calls array to minimize turns. Prefer patch_text_file over rewriting whole existing files.',
-    '3. If the user asks for generated images (e.g. via Gemini or ChatGPT), call generate_image FIRST, wait for the saved relative_path (like "assets/hero.png"), and then write HTML/CSS referencing that exact relative_path via propose_plan.',
-    '4. Never claim files were written or commands ran unless the tool returned status "applied" / "saved" / exit_code 0.',
+    '1. Do NOT use built-in browser sandboxes (/mnt/user-data/uploads) or Artifacts to claim files were saved. Emit a SINGLE fenced ```agent_tool JSON block and the desktop bridge executes it immediately on the user\'s local folder.',
+    '2. Batch multiple read/image calls in one tool_calls array to minimize turns. Prefer patch_text_file over rewriting whole existing files.',
+    '3. For .docx, .xlsx, .pptx, or .pdf files: call read_document(path) to extract text locally — or call attach_files(paths) if you want the desktop bridge to upload those files straight into this chat UI natively!',
+    '4. If the user asks for generated images (e.g. via Gemini or ChatGPT), call generate_image FIRST, wait for the saved relative_path, then reference it via propose_plan.',
+    '5. Never claim files were written or commands ran unless the tool returned status "applied" / "saved" / exit_code 0.',
     tokenSaver
-      ? '5. TOKEN-SAVER MODE: Files pre-loaded above are already read — skip redundant reads. After a clean propose_plan apply, the task ends automatically unless you set "continue_after": true (only set true if you need to run a command next).'
+      ? '6. TOKEN-SAVER MODE: Files pre-loaded above are already read — skip redundant reads. After a clean propose_plan/export_docx apply, the task ends automatically unless you set "continue_after": true.'
       : null,
-    `${tokenSaver ? '6' : '5'}. Format for calling tools (reply with ONLY this fenced block when invoking tools):`,
+    `${tokenSaver ? '7' : '6'}. Format for invoking tools (reply with ONLY this fenced block when calling tools):`,
     '```agent_tool',
-    '{"tool_calls":[{"name":"generate_image","arguments":{"provider":"gemini","prompt":"...","save_as":"assets/hero.png"}}]}',
+    '{"tool_calls":[{"name":"read_document","arguments":{"path":"Chapter1.docx"}}]}',
     '```',
-    'Example for writing/patching files with propose_plan (keys: "op", "target", "content" or "find"/"replace"; ops: create_folder, write_text_file, patch_text_file, rename, move, move_matching, delete_file):',
+    'Example for writing/patching/exporting files with propose_plan:',
     '```agent_tool',
-    '{"tool_calls":[{"name":"propose_plan","arguments":{"summary":"Create landing page","operations":[{"op":"write_text_file","target":"index.html","content":"<!doctype html>..."},{"op":"write_text_file","target":"styles.css","content":"body{...}"}]}}]}',
+    '{"tool_calls":[{"name":"propose_plan","arguments":{"summary":"Update files","operations":[{"op":"write_text_file","target":"notes.md","content":"# Review..."},{"op":"export_docx","target":"Review.docx","content":"# Review..."}]}}]}',
     '```',
-    'When finished (no more tools needed), reply in concise plain text with NO ```agent_tool block.',
+    'When completely finished (no more tools needed), reply in concise plain text with NO ```agent_tool block.',
     '',
     'Available local tools:',
     toolBrief

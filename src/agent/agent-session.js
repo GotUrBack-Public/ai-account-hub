@@ -1,19 +1,27 @@
 'use strict';
 
+const fs = require('fs');
+const path = require('path');
 const { spawn } = require('child_process');
 const {
+  normalizeWorkspacePath,
   summarizeFolder,
   listDirectory,
   getInfo,
   findFiles,
   readTextFile,
   searchText,
-  toolError
+  toolError,
+  formatBytes
 } = require('./workspace-tools');
+const { readDocument, guessMimeType } = require('./document-tools');
 const { validatePlan } = require('./plan-engine');
 const { TOOLS, TOOL_DEFINITIONS } = require('./tool-schemas');
 const { formatRosterForPrompt, extractFileOperationsFromReply } = require('./multi-ai-router');
-const { compactToolResultForWeb, shouldStopAfterCleanPlan } = require('./token-saver');
+const { compactToolResultForWeb, shouldStopAfterCleanPlan, isBridgeRefusalReply } = require('./token-saver');
+
+const MAX_ATTACH_TOTAL_BYTES = 25 * 1024 * 1024; // 25 MB total upload cap per turn
+const MAX_ATTACH_FILES = 8;
 
 const MAX_TOOL_ROUNDS = 10;
 const MAX_HISTORY_BYTES = 20_000;
@@ -166,14 +174,25 @@ class AgentSession {
     this.tokenSaver = Boolean(tokenSaver);
     this.runCommandImpl = runCommandImpl;
     this.messages = [];
+    this._queuedWebAttachments = [];
     this.reset();
   }
 
   reset() {
     this.messages = [{ role: 'system', content: SYSTEM_PROMPT }];
+    this._queuedWebAttachments = [];
+  }
+
+  consumeQueuedAttachments() {
+    const out = [...this._queuedWebAttachments];
+    this._queuedWebAttachments = [];
+    return out;
   }
 
   _buildUserMessage(userText, { workspaceSummary = null, roster = null, fileList = [] } = {}) {
+    if (this.client && this.client.isWebViewClient) {
+      return userText.trim();
+    }
     const lines = ['[Workspace]'];
     lines.push(`Project root: ${this.workspaceRoot}`);
     if (workspaceSummary) {
@@ -214,6 +233,7 @@ class AgentSession {
 
     let totalToolCalls = 0;
     let lastUsage = null;
+    let refusalRetried = false;
     const startedAt = Date.now();
 
     try {
@@ -224,6 +244,7 @@ class AgentSession {
         turnStartIndex -= removed;
         checkpoint -= removed;
 
+        const roundAttachments = this.consumeQueuedAttachments();
         const approxBytes = estimateConversationBytes(this.messages);
         if (this.host.onOutgoing) {
           this.host.onOutgoing({
@@ -235,11 +256,16 @@ class AgentSession {
         pendingOutgoing.length = 0;
 
         if (this.host.onActivity) {
-          this.host.onActivity(round === 0 ? 'Thinking...' : `Thinking (step ${round + 1})...`);
+          this.host.onActivity(
+            roundAttachments.length > 0
+              ? `Attaching ${roundAttachments.length} file${roundAttachments.length === 1 ? '' : 's'}...`
+              : (round === 0 ? 'Thinking...' : `Thinking (step ${round + 1})...`)
+          );
         }
 
         let streamedAny = false;
         const completion = await this.client.completeStreaming(this.messages, TOOL_DEFINITIONS, {
+          attachments: roundAttachments,
           onTextDelta: (delta) => {
             streamedAny = true;
             if (this.host.onAssistantDelta) this.host.onAssistantDelta(delta);
@@ -254,6 +280,20 @@ class AgentSession {
         const assistant = completion.message;
 
         if (!assistant.tool_calls || assistant.tool_calls.length === 0) {
+          // Self-healing retry: if Web AI falsely says "I'm in regular chat / agent_tool won't run here",
+          // send one crisp nudge reminding it the desktop bridge is live right now.
+          if (this.client?.isWebViewClient && !refusalRetried && isBridgeRefusalReply(assistant.content || '')) {
+            refusalRetried = true;
+            this.messages.push(assistant);
+            this.messages.push({
+              role: 'user',
+              content: '[AI Account Hub Desktop Bridge Notice] You ARE connected live inside the AI Account Hub desktop app right now — every ```agent_tool JSON block in your reply executes automatically on the user\'s local folder. Do NOT ask the user to upload files or switch apps; emit the ```agent_tool JSON block now (for .docx/.pdf/.xlsx/.pptx use read_document or attach_files).'
+            });
+            checkpoint = this.messages.length;
+            if (this.host.onActivity) this.host.onActivity('Re-connecting tool bridge...');
+            continue;
+          }
+
           // Smart recovery: if the AI replied with plain code blocks (e.g. index.html / styles.css)
           // instead of calling propose_plan, validate and offer/apply them automatically!
           const recoveredOps = extractFileOperationsFromReply(assistant.content || '', completion.domArtifacts || []);
@@ -448,6 +488,112 @@ class AgentSession {
         },
         rejected: false
       };
+    }
+
+    if (name === TOOLS.READ_DOCUMENT) {
+      const target = args.path || '';
+      if (this.host.onActivity) this.host.onActivity(`Extracting document ${target}...`);
+      const res = readDocument(target, this.workspaceRoot, {
+        startChar: args.start_char,
+        maxChars: args.max_chars
+      });
+      return {
+        resultJson: res.json,
+        outgoingItem: {
+          kind: 'document_content',
+          description: `Read document: ${target}`,
+          bytes: res.contentBytes > 0 ? res.contentBytes : Buffer.byteLength(res.json, 'utf8')
+        },
+        rejected: false
+      };
+    }
+
+    if (name === TOOLS.ATTACH_FILES) {
+      const rawPaths = Array.isArray(args.paths) ? args.paths : (args.path ? [args.path] : []);
+      if (rawPaths.length === 0) {
+        return { resultJson: toolError('attach_files requires a non-empty paths array.'), outgoingItem: null, rejected: false };
+      }
+      if (this.client && !this.client.isWebViewClient) {
+        return {
+          resultJson: JSON.stringify({
+            status: 'unsupported_in_api_mode',
+            message: 'Web chat file uploads are only available in Web AI mode; call read_document to extract text instead.'
+          }),
+          outgoingItem: null,
+          rejected: false
+        };
+      }
+      if (this.host.onActivity) this.host.onActivity(`Preparing ${rawPaths.length} attachment(s)...`);
+
+      const attached = [];
+      const errors = [];
+      let totalBytes = this._queuedWebAttachments.reduce((acc, a) => acc + (Number(a.bytes) || 0), 0);
+
+      for (const rawPath of rawPaths.slice(0, MAX_ATTACH_FILES)) {
+        const norm = normalizeWorkspacePath(rawPath, this.workspaceRoot, { allowRoot: false, protectedRoots: this.protectedRoots });
+        if (!norm.path) {
+          errors.push({ path: String(rawPath), error: norm.error });
+          continue;
+        }
+        let stat;
+        try {
+          stat = fs.statSync(norm.path);
+          if (!stat.isFile()) {
+            errors.push({ path: norm.relativePath, error: 'Target is not a file.' });
+            continue;
+          }
+        } catch (err) {
+          errors.push({ path: norm.relativePath, error: err.message });
+          continue;
+        }
+        if (totalBytes + stat.size > MAX_ATTACH_TOTAL_BYTES) {
+          errors.push({
+            path: norm.relativePath,
+            error: `Skipped: total attachment size would exceed 25 MB (${formatBytes(totalBytes + stat.size)}). Call read_document for sliced text instead.`
+          });
+          continue;
+        }
+        const buf = fs.readFileSync(norm.path);
+        const filename = path.basename(norm.path);
+        const mimeType = guessMimeType(norm.path);
+        this._queuedWebAttachments.push({
+          filename,
+          relativePath: norm.relativePath,
+          mimeType,
+          base64Data: buf.toString('base64'),
+          bytes: buf.length
+        });
+        totalBytes += buf.length;
+        attached.push({ relative_path: norm.relativePath, filename, mime_type: mimeType, size: formatBytes(buf.length) });
+      }
+
+      const payload = JSON.stringify({
+        status: attached.length > 0 ? 'attached_to_this_message' : 'failed',
+        attached,
+        ...(errors.length > 0 ? { errors } : {})
+      });
+      return {
+        resultJson: payload,
+        outgoingItem: {
+          kind: 'attachment',
+          description: `Attached ${attached.length} file(s)`,
+          bytes: totalBytes
+        },
+        rejected: false
+      };
+    }
+
+    if (name === TOOLS.EXPORT_DOCX) {
+      const target = String(args.path || '').trim();
+      const content = typeof args.content === 'string' ? args.content : '';
+      const title = String(args.title || '').trim();
+      if (!target || !content.trim()) {
+        return { resultJson: toolError('export_docx requires non-empty path and content.'), outgoingItem: null, rejected: false };
+      }
+      return this._handleProposePlan({
+        summary: `Export Word document ${target}`,
+        operations: [{ op: 'export_docx', target, title, content }]
+      }, signal);
     }
 
     if (name === TOOLS.GENERATE_IMAGE) {

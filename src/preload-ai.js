@@ -465,7 +465,7 @@ ipcRenderer.on('ai-view:agent-send', async (_event, payload) => {
   try {
     const ok = await applyHandoffToComposerAndSubmit({
       combinedPrompt: payload.prompt,
-      attachments: [],
+      attachments: Array.isArray(payload.attachments) ? payload.attachments : [],
       badgeLabel: payload.badgeLabel || 'AI Hub Agent: sending step'
     });
     if (ok && requestId) {
@@ -1516,9 +1516,24 @@ function writeComposerText(el, newText) {
   return true;
 }
 
+function findUploadInputElement() {
+  const inputs = [...document.querySelectorAll('input[type="file"]')];
+  if (inputs.length === 0) return null;
+  const scoreInput = (el) => {
+    let score = 0;
+    const acc = String(el.getAttribute('accept') || '').toLowerCase();
+    if (!acc || acc.includes('*') || acc.includes('.docx') || acc.includes('.pdf')) score += 10;
+    if (el.multiple) score += 3;
+    if (!el.disabled) score += 2;
+    return score;
+  };
+  inputs.sort((a, b) => scoreInput(b) - scoreInput(a));
+  return inputs[0];
+}
+
 function tryAttachFilesToPageInput(attachments = []) {
   if (!Array.isArray(attachments) || attachments.length === 0) return 0;
-  const fileInput = document.querySelector('input[type="file"]');
+  const fileInput = findUploadInputElement();
   if (!fileInput) return 0;
 
   try {
@@ -1545,11 +1560,27 @@ function tryAttachFilesToPageInput(attachments = []) {
 
     if (added > 0) {
       fileInput.files = dt.files;
+      fileInput.dispatchEvent(new Event('input', { bubbles: true }));
       fileInput.dispatchEvent(new Event('change', { bubbles: true }));
       return added;
     }
   } catch (_) {}
   return 0;
+}
+
+async function waitForSendReadyAfterUpload(timeoutMs = 10_000) {
+  // Give the provider UI ~950ms to start async upload/chip rendering, then poll until Send is enabled
+  await new Promise((r) => setTimeout(r, 950));
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const sendBtn = findSendButton();
+    const uploadingIndicator = document.querySelector('[aria-label*="uploading" i], [data-testid*="upload-progress" i], .animate-spin');
+    if (sendBtn && !sendBtn.disabled && !uploadingIndicator) {
+      return sendBtn;
+    }
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  return findSendButton();
 }
 
 async function applyHandoffToComposerAndSubmit({ combinedPrompt, attachments = [], badgeLabel = '' }) {
@@ -1575,12 +1606,14 @@ async function applyHandoffToComposerAndSubmit({ combinedPrompt, attachments = [
     writeComposerText(editor, finalText);
     if (badgeLabel) showSubtleBadge(badgeLabel, 3400);
 
-    handoffBypassUntil = Date.now() + 4500;
-    const waitMs = attachedCount > 0 ? 380 : 95;
+    handoffBypassUntil = Date.now() + (attachedCount > 0 ? 12_000 : 4500);
+    const sendBtn = attachedCount > 0
+      ? await waitForSendReadyAfterUpload(10_000)
+      : await (async () => {
+          await new Promise((r) => setTimeout(r, 95));
+          return findSendButton();
+        })();
 
-    await new Promise((r) => setTimeout(r, waitMs));
-
-    const sendBtn = findSendButton();
     if (sendBtn && !sendBtn.disabled) {
       sendBtn.click();
     } else {

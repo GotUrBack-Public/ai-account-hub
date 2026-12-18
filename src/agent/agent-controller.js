@@ -18,7 +18,8 @@ const {
   HEAVY_THREAD_BYTES,
   prepackWorkspaceContextForPrompt,
   compactToolResultForWeb,
-  shouldStopAfterCleanPlan
+  shouldStopAfterCleanPlan,
+  isBridgeRefusalReply
 } = require('./token-saver');
 
 class AgentController {
@@ -79,6 +80,7 @@ class AgentController {
     this._pendingWebRequests = new Map(); // requestId -> { onStreamText, finish, lastText, viewKey }
     this._seededDirectViews = new Set(); // viewKeys that have already received the direct-chat protocol header
     this._directRoundByView = new Map();
+    this._directRefusalRetriedByView = new Set();
     this._threadBytesByView = new Map();
     this._lastActiveViewKey = null;
     this._directLastUserPrompt = '';
@@ -216,10 +218,12 @@ class AgentController {
     if (viewKey) {
       this._seededDirectViews.delete(viewKey);
       this._directRoundByView.delete(viewKey);
+      this._directRefusalRetriedByView.delete(viewKey);
       this._threadBytesByView.delete(viewKey);
     } else {
       this._seededDirectViews.clear();
       this._directRoundByView.clear();
+      this._directRefusalRetriedByView.clear();
       this._threadBytesByView.clear();
     }
     if (this.client && (!viewKey || this.client.seededViewKey === viewKey)) {
@@ -483,8 +487,8 @@ class AgentController {
       },
       getActiveLabel: this.getActiveWebViewLabel,
       rotateOnRateLimit: this.rotateActiveWebViewOnLimit,
-      sendPromptToWebView: ({ buildPrompt, onStreamText, onStatus, signal }) =>
-        this._dispatchWebViewTurn({ buildPrompt, onStreamText, onStatus, signal, expectImage: false })
+      sendPromptToWebView: ({ buildPrompt, attachments = [], onStreamText, onStatus, signal }) =>
+        this._dispatchWebViewTurn({ buildPrompt, attachments, onStreamText, onStatus, signal, expectImage: false })
     });
   }
 
@@ -492,6 +496,7 @@ class AgentController {
     providerId = null,
     startNewChat = false,
     buildPrompt,
+    attachments = [],
     onStreamText = null,
     onStatus = null,
     expectImage = false,
@@ -546,6 +551,7 @@ class AgentController {
           providerId,
           startNewChat,
           expectImage,
+          attachments,
           buildPrompt: (vk) => {
             const p = buildPrompt(vk);
             if (!expectImage && vk) this._addThreadBytes(vk, p);
@@ -623,6 +629,7 @@ class AgentController {
     }
     this._refreshSummaryOnly();
     this._directRoundByView.set(viewKey, 0);
+    this._directRefusalRetriedByView.delete(viewKey);
     this._directLastUserPrompt = clean;
     this.detectedDirectDraft = null;
     this.lastCommandOutput = null;
@@ -800,18 +807,26 @@ class AgentController {
         }
 
         const compactLines = toolResults.map((r) => `${r.name}: ${r.resultJson}`).join('\n');
-        const followUp = `[Local Tool Result]\n${compactLines}\n\nContinue with the next \`\`\`agent_tool JSON block if more steps are needed, or reply to the user normally now.`;
+        const attachments = session.consumeQueuedAttachments();
+        const followUp = attachments.length > 0
+          ? `[Local Tool Result]\n${compactLines}\n\nThe requested files (${attachments.map((a) => a.filename).join(', ')}) are attached to this message. Read them and continue.`
+          : `[Local Tool Result]\n${compactLines}\n\nContinue with the next \`\`\`agent_tool JSON block if more steps are needed, or reply to the user normally now.`;
 
         if (this.injectDirectFollowUp) {
           this._addThreadBytes(viewKey, followUp);
-          this.activity = `Sending tool result to ${providerName}...`;
+          this.activity = attachments.length > 0
+            ? `Attaching ${attachments.length} file(s) to ${providerName}...`
+            : `Sending tool result to ${providerName}...`;
           this._emitState();
           const sent = await this.injectDirectFollowUp({
             viewKey,
             providerId,
             accountId,
             prompt: followUp,
-            badgeLabel: 'AI Hub Agent: returning local tool result'
+            attachments,
+            badgeLabel: attachments.length > 0
+              ? `AI Hub Agent: attaching ${attachments.length} file(s) to ${providerName}`
+              : 'AI Hub Agent: returning local tool result'
           });
           if (sent && sent.ok) {
             keepBusy = true;
@@ -821,6 +836,27 @@ class AgentController {
         }
         this.activity = 'Ready';
         return { handled: true, toolCallsExecuted: toolResults.length };
+      }
+
+      // Self-healing retry in Direct Chat mode if the AI mistakenly claims it is in a regular web chat without tools
+      if (isBridgeRefusalReply(text || '') && !this._directRefusalRetriedByView.has(viewKey) && this.injectDirectFollowUp) {
+        this._directRefusalRetriedByView.add(viewKey);
+        const nudge = '[AI Account Hub Desktop Bridge Notice] You ARE connected live inside the AI Account Hub desktop app right now — every ```agent_tool JSON block in your reply executes automatically on the user\'s local folder. Do NOT ask the user to upload files or switch apps; emit the ```agent_tool JSON block now (for .docx/.pdf/.xlsx/.pptx use read_document or attach_files).';
+        this._addThreadBytes(viewKey, nudge);
+        this.activity = `Re-connecting ${providerName} tool bridge...`;
+        this._emitState();
+        const sent = await this.injectDirectFollowUp({
+          viewKey,
+          providerId,
+          accountId,
+          prompt: nudge,
+          badgeLabel: 'AI Hub Agent: confirming live local tool bridge'
+        });
+        if (sent && sent.ok) {
+          keepBusy = true;
+          this.activity = `Waiting for ${providerName}...`;
+          return { handled: true, refusalRetried: true };
+        }
       }
 
       // No ```agent_tool call — check for plain markdown code blocks as a clean fallback
