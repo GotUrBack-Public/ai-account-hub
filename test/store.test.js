@@ -2594,3 +2594,294 @@ test('Projects remember the last active account/provider and conversation URL ac
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('ContextEngine project edits, turn/artifact cleanup, interrupted recovery, and disk cleanup', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-ctx-crud-'));
+  try {
+    const engine = new ContextEngine(dir);
+    const proj = engine.createProject({ name: 'Initial Name', objective: 'Initial objective' });
+
+    // updateProject handles name, objective, color, and customHandoffText
+    const updated = engine.updateProject(proj.id, {
+      name: 'Renamed Project',
+      objective: 'Updated objective',
+      color: '#10B981',
+      customHandoffText: '  Custom brief  '
+    });
+    assert.equal(updated.name, 'Renamed Project');
+    assert.equal(updated.objective, 'Updated objective');
+    assert.equal(updated.color, '#10B981');
+    assert.equal(updated.customHandoffText, 'Custom brief');
+
+    engine.updateProject(proj.id, { customHandoffText: '   ' });
+    assert.equal(updated.customHandoffText, null);
+
+    // Record a user turn with a code block, verify 6s deduplication, and test unanswered 429 recovery
+    const now = 1_700_000_000_000;
+    const t1 = engine.recordUserTurn({
+      providerId: 'claude',
+      accountId: 'a1',
+      text: 'Build helper:\n```js:helper.js\nexport const x = 1;\nexport const y = 2;\nexport const z = 3;\n```',
+      now
+    });
+    const t1Dup = engine.recordUserTurn({
+      providerId: 'claude',
+      accountId: 'a1',
+      text: 'Build helper:\n```js:helper.js\nexport const x = 1;\nexport const y = 2;\nexport const z = 3;\n```',
+      now: now + 1000
+    });
+    assert.equal(t1Dup.id, t1.id);
+    assert.ok(engine.getActiveContext().artifacts['helper.js']);
+
+    // Unanswered user prompt followed by immediate rate limit
+    const rateLimited = engine.markInFlightInterrupted({
+      providerId: 'claude',
+      accountId: 'a1',
+      reason: 'Rate limited before stream',
+      now: now + 2000
+    });
+    assert.ok(rateLimited && rateLimited.status === 'interrupted');
+    assert.ok(engine.getActiveContext().pendingHandoff);
+
+    // Calling markInFlightInterrupted again updates reason on existing lastInterruptedTurn
+    engine.markInFlightInterrupted({
+      providerId: 'claude',
+      accountId: 'a1',
+      reason: 'Updated limit reason',
+      now: now + 3000
+    });
+    assert.equal(engine.getActiveContext().lastInterruptedTurn.reason, 'Updated limit reason');
+
+    engine.clearInterruptedBanner();
+    assert.equal(engine.getActiveContext().lastInterruptedTurn, null);
+    assert.equal(engine.getActiveContext().pendingHandoff, null);
+
+    // Flushed incomplete assistant turn + duplicate interrupted signal merge
+    engine.updateInFlightStream({
+      providerId: 'gpt',
+      accountId: 'a2',
+      partialText: '```python:broken.py\ndef step():\n    return 1',
+      now: now + 4000
+    });
+    const aTurn = engine.recordAssistantTurn({
+      providerId: 'gpt',
+      accountId: 'a2',
+      text: '```python:broken.py\ndef step():\n    return 1',
+      status: 'interrupted',
+      interruptReason: 'SSE cutoff',
+      now: now + 5000
+    });
+    engine.recordAssistantTurn({
+      providerId: 'gpt',
+      accountId: 'a2',
+      text: '```python:broken.py\ndef step():\n    return 1\n    # extra',
+      status: 'interrupted',
+      interruptReason: 'DOM banner',
+      now: now + 6000
+    });
+    const lastTurn = engine.getActiveContext().turns.slice(-1)[0];
+    assert.equal(lastTurn.id, aTurn.id);
+    assert.equal(lastTurn.interruptReason, 'DOM banner');
+
+    // Re-marking interrupted on flushed incomplete assistant turn preserves partial artifact
+    engine.clearInterruptedBanner();
+    const flushedCheck = engine.markInFlightInterrupted({
+      providerId: 'gpt',
+      accountId: 'a2',
+      reason: 'Post-flush limit',
+      now: now + 7000
+    });
+    assert.equal(flushedCheck.id, aTurn.id);
+
+    // Pending attachment failure clears on markViewSynced
+    engine.recordViewAttachmentOutcome({
+      providerId: 'gpt',
+      accountId: 'a2',
+      failedAssetIds: ['asset_missing']
+    });
+    assert.deepEqual(engine.getActiveContext().pendingAttachmentsByView['gpt::a2'], ['asset_missing']);
+    engine.markViewSynced('gpt', 'a2');
+    assert.equal(engine.getActiveContext().pendingAttachmentsByView['gpt::a2'], undefined);
+
+    // Text preview fallback in getAssetBuffer when disk file is absent
+    const asset = engine.recordAsset({
+      contextId: proj.id,
+      filename: 'notes.txt',
+      mimeType: 'text/plain',
+      base64Data: Buffer.from('disk notes').toString('base64'),
+      kind: 'uploaded'
+    });
+    fs.unlinkSync(path.join(engine.assetsDir, asset.diskFile));
+    const fallbackBuf = engine.getAssetBuffer(proj.id, asset.id);
+    assert.equal(fallbackBuf.buffer.toString('utf8'), 'disk notes');
+
+    // removeArtifact, clearTurns, and deleteProject cleanup
+    assert.equal(engine.removeArtifact(proj.id, 'broken.py'), true);
+    assert.equal(engine.removeArtifact(proj.id, 'nonexistent.py'), false);
+    assert.equal(engine.clearTurns(proj.id), true);
+    assert.equal(engine.getActiveContext().turns.length, 0);
+
+    const diskAsset = engine.recordAsset({
+      contextId: proj.id,
+      filename: 'cleanup.bin',
+      mimeType: 'application/octet-stream',
+      base64Data: Buffer.from('cleanup-bytes').toString('base64'),
+      kind: 'uploaded'
+    });
+    const diskPath = path.join(engine.assetsDir, diskAsset.diskFile);
+    assert.equal(fs.existsSync(diskPath), true);
+    assert.equal(engine.deleteProject(proj.id), true);
+    assert.equal(fs.existsSync(diskPath), false);
+    assert.equal(engine.state.activeMode, 'ephemeral');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('AccountStore bulk import, dedup, cooldown cleanup, and failover tiers', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-store-tiers-'));
+  try {
+    const store = new AccountStore(dir);
+    assert.deepEqual(store.addBulkAccounts('   '), { added: [], skippedCount: 0 });
+
+    // Bulk import drops untouched default placeholder; second import skips existing duplicates
+    const bulk = store.addBulkAccounts(
+      'Alice <alice@example.com>\nBob\nCarol <carol@example.com>'
+    );
+    assert.equal(bulk.added.length, 3);
+    assert.equal(bulk.skippedCount, 0);
+    const bulkDup = store.addBulkAccounts('Alice Dup <alice@example.com>\nbob');
+    assert.equal(bulkDup.added.length, 0);
+    assert.equal(bulkDup.skippedCount, 2);
+
+    const [alice, bob, carol] = bulk.added;
+    // addAccount dedups by firefoxProfile.dir and by email
+    const ffRes = store.addAccount({
+      email: 'alice@example.com',
+      firefoxProfile: { dir: '/tmp/ff-alice', name: 'default-release' }
+    });
+    assert.equal(ffRes.created, false);
+    assert.equal(ffRes.account.id, alice.id);
+
+    const ffDup = store.addAccount({
+      firefoxProfile: { dir: '/tmp/ff-alice', name: 'default-release' }
+    });
+    assert.equal(ffDup.created, false);
+    assert.equal(ffDup.account.id, alice.id);
+
+    // updateAccount & updateProviderSettings
+    store.updateAccount(bob.id, {
+      color: '#3B82F6',
+      enabledProviders: { claude: true, gpt: true },
+      authStatus: { claude: true },
+      firefoxProfile: null
+    });
+    store.updateAccount(alice.id, { authStatus: { claude: true } });
+    store.updateAccount(carol.id, { authStatus: { claude: true } });
+    store.updateProviderSettings('claude', { limitHours: 4, messageBudget: 25 });
+    assert.equal(store.state.providerSettings.claude.messageBudget, 25);
+
+    // clearCooldownsForSignedOutAccounts clears stale cooldown on signed-out provider
+    store.markCooldown(bob.id, 'gpt', { reason: 'stale', now: 1_000_000 });
+    assert.equal(store.clearCooldownsForSignedOutAccounts(), true);
+    assert.equal(bob.usage.gpt.cooldownUntil, null);
+
+    // Failover tiers: least_used -> already_on_only_available -> all_cooldown
+    const now = 2_000_000;
+    store.setActiveAccount(alice.id, 'claude');
+    store.recordMessageSent(alice.id, 'claude', now);
+    store.recordMessageSent(bob.id, 'claude', now + 2000);
+    store.recordMessageSent(bob.id, 'claude', now + 4000);
+    store.markCooldown(carol.id, 'claude', { reason: 'limit', now: now + 5000 });
+
+    const tierLeast = store.findNextAvailableAccount('claude', { currentAccountId: alice.id, now: now + 6000 });
+    assert.equal(tierLeast.tier, 'least_used');
+    assert.equal(tierLeast.account.id, bob.id);
+
+    // Switch and mark current hit limit so only bob remains available
+    const switched = store.switchToNextAvailable('claude', {
+      markCurrentLimitHit: true,
+      reason: '429',
+      now: now + 7000
+    });
+    assert.equal(switched.account.id, bob.id);
+
+    const onlySelf = store.findNextAvailableAccount('claude', { currentAccountId: bob.id, now: now + 8000 });
+    assert.equal(onlySelf.tier, 'already_on_only_available');
+    assert.equal(onlySelf.account.id, bob.id);
+
+    // Put bob on cooldown too -> all_cooldown
+    store.markCooldown(bob.id, 'claude', { reason: 'limit', now: now + 9000 });
+    const allCooling = store.findNextAvailableAccount('claude', { currentAccountId: bob.id, now: now + 10_000 });
+    assert.equal(allCooling.tier, 'all_cooldown');
+    assert.equal(allCooling.account, null);
+    assert.ok(allCooling.soonestAccount);
+
+    // Removing all accounts auto-recreates Account 1
+    for (const acct of [...store.getAccounts()]) {
+      store.removeAccount(acct.id);
+    }
+    assert.equal(store.getAccounts().length, 1);
+    assert.equal(store.getAccounts()[0].label, 'Account 1');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('stream-parsing, safe-json, connectivity, and web-security helpers cover edge variants', () => {
+  const { keepDamagedFile } = require('../src/safe-json');
+  const { applyProviderPermissionPolicy, applyShellPermissionPolicy } = require('../src/web-security');
+
+  // Complete tool JSON & language resolution variants
+  const completeJs = extractPartialToolJsonFields(
+    JSON.stringify({ path: 'app.jsx', type: 'application/react', code: 'const a = "hi\\n\\t\\\\";' }),
+    'artifact'
+  );
+  assert.equal(completeJs.isTruncatedJson, false);
+  assert.equal(completeJs.language, 'javascript');
+  assert.equal(completeJs.title, 'app.jsx');
+
+  const partialEscapes = extractPartialToolJsonFields(
+    '{"path":"notes.md","language":"markdown","content":"line1\\nline2\\r\\t\\"quoted\\"\\\\/\\u0041',
+    'bash'
+  );
+  assert.equal(partialEscapes.isTruncatedJson, true);
+  assert.equal(partialEscapes.language, 'markdown');
+  assert.equal(partialEscapes.inputScript, 'line1\nline2\r\t"quoted"\\/A');
+
+  // keepDamagedFile renames unreadable save file
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-safe-json-'));
+  try {
+    const filePath = path.join(dir, 'bad.json');
+    fs.writeFileSync(filePath, '{"broken":', 'utf8');
+    const backup = keepDamagedFile(filePath);
+    assert.ok(backup && fs.existsSync(backup));
+    assert.equal(keepDamagedFile(path.join(dir, 'missing.json')), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Proxy / SSL / connection / fallback network error classification
+  assert.equal(classifyNetworkFailure({ errorCode: -130, errorDescription: 'ERR_PROXY_CONNECTION_FAILED', validatedURL: 'https://claude.ai' }).kind, 'proxy');
+  assert.equal(classifyNetworkFailure({ errorCode: -202, errorDescription: 'ERR_CERT_AUTHORITY_INVALID', validatedURL: 'https://chatgpt.com' }).kind, 'ssl');
+  assert.equal(classifyNetworkFailure({ errorCode: -102, errorDescription: 'ERR_CONNECTION_REFUSED', validatedURL: 'https://gemini.google.com' }).kind, 'connection');
+  assert.equal(classifyNetworkFailure({ errorCode: -999, errorDescription: 'ERR_FAILED', validatedURL: 'https://grok.com' }).kind, 'network');
+
+  // Permission policy wiring on mock Electron session
+  let reqHandler = null;
+  let checkHandler = null;
+  const mockSess = {
+    setPermissionRequestHandler: (fn) => { reqHandler = fn; },
+    setPermissionCheckHandler: (fn) => { checkHandler = fn; }
+  };
+  applyProviderPermissionPolicy(mockSess);
+  let decision = null;
+  reqHandler({ isDestroyed: () => false, getURL: () => 'https://claude.ai/new' }, 'clipboard-sanitized-write', (ok) => { decision = ok; }, {});
+  assert.equal(decision, true);
+  assert.equal(checkHandler(null, 'geolocation', 'https://claude.ai', {}), false);
+
+  applyShellPermissionPolicy(mockSess);
+  reqHandler(null, 'fullscreen', (ok) => { decision = ok; });
+  assert.equal(decision, true);
+  assert.equal(checkHandler(null, 'media'), false);
+});
