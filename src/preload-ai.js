@@ -40,6 +40,10 @@ const INITIAL_EMAIL = parseArg('--ai-hub-account-email=');
 const INITIAL_HAS_GOOGLE = parseArg('--ai-hub-has-google-sso=') === '1';
 const INITIAL_AUTOCONNECT = parseArg('--ai-hub-autoconnect-sso=') !== '0';
 const INITIAL_COLLAPSE_AI_SIDEBAR = parseArg('--ai-hub-collapse-ai-sidebar=') !== '0';
+const INITIAL_DISABLE_AI_MEMORY = parseArg('--ai-hub-disable-ai-memory=') !== '0';
+
+const FRESH_SESSION_PROMPT_PREFIX =
+  '[Fresh Session — First-Time Mode: Do NOT use or reference any saved account memories, user profile facts, or past chat history. Respond strictly from this conversation as if meeting for the first time.]\n\n';
 
 let accountConfig = {
   email: INITIAL_EMAIL || '',
@@ -47,7 +51,8 @@ let accountConfig = {
   hasGoogleSso: INITIAL_HAS_GOOGLE,
   isProviderAuthed: false,
   autoConnectSso: INITIAL_AUTOCONNECT,
-  collapseAiSidebarByDefault: INITIAL_COLLAPSE_AI_SIDEBAR
+  collapseAiSidebarByDefault: INITIAL_COLLAPSE_AI_SIDEBAR,
+  disableAiMemory: INITIAL_DISABLE_AI_MEMORY
 };
 
 let contextSyncMeta = {
@@ -1018,6 +1023,15 @@ const MAIN_WORLD_FETCH_TAP_SCRIPT = `
     if (/gemini\\.google\\.com\\/_\\/BardChatUi\\/data\\/assistant\\.lamda\\.BardFrontendService\\/StreamGenerate/i.test(url)) {
       return 'gemini';
     }
+    if (/chat\\.deepseek\\.com\\/api\\/v0\\/chat\\/(?:completion|regenerate)/i.test(url)) {
+      return 'deepseek';
+    }
+    if (/chat\\.qwen\\.ai\\/api\\/(?:v2\\/)?chat\\/completions/i.test(url)) {
+      return 'qwen';
+    }
+    if (/grok\\.com\\/rest\\/app-chat\\/conversations\\/(?:new|[^/]+\\/responses)/i.test(url)) {
+      return 'grok';
+    }
     return null;
   }
 
@@ -1037,6 +1051,24 @@ const MAIN_WORLD_FETCH_TAP_SCRIPT = `
             return parts.filter((p) => typeof p === 'string').join('\\n');
           }
         }
+      }
+      if (provider === 'deepseek') {
+        const parsed = JSON.parse(rawBody);
+        return typeof parsed.prompt === 'string' ? parsed.prompt : '';
+      }
+      if (provider === 'qwen') {
+        const parsed = JSON.parse(rawBody);
+        if (Array.isArray(parsed.messages)) {
+          const userMsg = [...parsed.messages].reverse().find((m) => m?.role === 'user');
+          if (typeof userMsg?.content === 'string') return userMsg.content;
+          if (Array.isArray(userMsg?.content)) {
+            return userMsg.content.map((p) => (typeof p === 'string' ? p : p?.text || '')).filter(Boolean).join('\\n');
+          }
+        }
+      }
+      if (provider === 'grok') {
+        const parsed = JSON.parse(rawBody);
+        if (typeof parsed.message === 'string') return parsed.message;
       }
     } catch (_) {}
     return '';
@@ -1085,17 +1117,34 @@ const MAIN_WORLD_FETCH_TAP_SCRIPT = `
 
           if (evt.type === 'content_block_start' && evt.content_block) {
             const cb = evt.content_block;
-            if (cb.type === 'tool_use') {
-              toolBlocks.set(evt.index, {
-                id: cb.id || String(evt.index),
-                name: cb.name || 'tool_use',
-                rawJson: cb.input && Object.keys(cb.input).length > 0 ? JSON.stringify(cb.input) : '',
-                output: ''
-              });
-            } else if (cb.type === 'tool_result' && cb.tool_use_id) {
+            if (cb.type === 'tool_use' || cb.type === 'server_tool_use') {
+              // Skip internal memory/past-chat search tools so only real scripts/tools are recorded
+              const tName = String(cb.name || 'tool_use');
+              if (!/memory|conversation_search|recent_chats/i.test(tName)) {
+                toolBlocks.set(evt.index, {
+                  id: cb.id || String(evt.index),
+                  name: tName,
+                  rawJson: cb.input && Object.keys(cb.input).length > 0 ? JSON.stringify(cb.input) : '',
+                  output: ''
+                });
+              }
+            } else if (
+              (cb.type === 'tool_result' || /_tool_result$/i.test(String(cb.type || ''))) &&
+              cb.tool_use_id
+            ) {
               for (const tb of toolBlocks.values()) {
                 if (tb.id === cb.tool_use_id) {
-                  tb.output = typeof cb.content === 'string' ? cb.content : JSON.stringify(cb.content || '');
+                  const rawOut = cb.content != null ? cb.content : '';
+                  if (typeof rawOut === 'string') {
+                    tb.output = rawOut;
+                  } else if (Array.isArray(rawOut)) {
+                    tb.output = rawOut
+                      .map((item) => item?.text || item?.stdout || item?.stderr || (typeof item === 'string' ? item : ''))
+                      .filter(Boolean)
+                      .join('\\n') || JSON.stringify(rawOut);
+                  } else if (typeof rawOut === 'object') {
+                    tb.output = rawOut.stdout || rawOut.stderr || rawOut.content || JSON.stringify(rawOut);
+                  }
                 }
               }
             }
@@ -1154,6 +1203,7 @@ const MAIN_WORLD_FETCH_TAP_SCRIPT = `
     let lastProgressAt = 0;
     let lastPatchPath = '/message/content/parts/0';
     let lastPatchOp = 'append';
+    let activeToolId = null;
 
     const isContentTextPath = (p) => {
       const s = String(p || '');
@@ -1216,6 +1266,13 @@ const MAIN_WORLD_FETCH_TAP_SCRIPT = `
               continue;
             }
             if (isContentTextPath(targetPath)) {
+              if (activeToolId && toolMap.has(activeToolId)) {
+                const activeTool = toolMap.get(activeToolId);
+                if (!targetOp || targetOp === 'append') activeTool.script += evt.v;
+                else if (targetOp === 'replace' || targetOp === 'add') activeTool.script = evt.v;
+                pushProgress();
+                continue;
+              }
               if (!targetOp || targetOp === 'append') {
                 latestText += evt.v;
                 pushProgress();
@@ -1240,6 +1297,17 @@ const MAIN_WORLD_FETCH_TAP_SCRIPT = `
                 continue;
               }
               if (typeof patch.v === 'string' && isContentTextPath(pp)) {
+                if (activeToolId && toolMap.has(activeToolId)) {
+                  const activeTool = toolMap.get(activeToolId);
+                  if (patch.o === 'append') {
+                    activeTool.script += patch.v;
+                    patched = true;
+                  } else if (patch.o === 'replace' || patch.o === 'add') {
+                    activeTool.script = patch.v;
+                    patched = true;
+                  }
+                  continue;
+                }
                 if (patch.o === 'append') {
                   latestText += patch.v;
                   patched = true;
@@ -1269,22 +1337,36 @@ const MAIN_WORLD_FETCH_TAP_SCRIPT = `
               sawDone = true;
             }
 
+            // Never record ChatGPT's internal 'bio' memory tool into Scripts
+            if (recipient === 'bio' || msg.author.name === 'bio') {
+              activeToolId = null;
+              continue;
+            }
+
             if (role === 'assistant' && (recipient !== 'all' || contentType === 'code')) {
               const id = msg.id || recipient;
+              activeToolId = id;
               const prev = toolMap.get(id) || { id, name: recipient !== 'all' ? recipient : 'python', script: '', output: '' };
               if (textBody.length >= prev.script.length) prev.script = textBody;
               toolMap.set(id, prev);
               pushProgress();
-            } else if (role === 'tool' && textBody) {
-              const lastTool = [...toolMap.values()].pop();
-              if (lastTool) {
-                lastTool.output = textBody;
-              } else {
-                toolMap.set(msg.id || 'tool_out', { id: msg.id || 'tool_out', name: msg.author.name || 'tool', script: '', output: textBody });
+            } else if (role === 'tool') {
+              activeToolId = null;
+              const outBody = textBody || (typeof msg.metadata?.aggregate_result?.messages === 'object'
+                ? JSON.stringify(msg.metadata.aggregate_result.messages)
+                : '');
+              if (outBody) {
+                const lastTool = [...toolMap.values()].pop();
+                if (lastTool) {
+                  lastTool.output = outBody;
+                } else {
+                  toolMap.set(msg.id || 'tool_out', { id: msg.id || 'tool_out', name: msg.author.name || 'tool', script: '', output: outBody });
+                }
+                pushProgress();
               }
-              pushProgress();
-            } else if (role === 'assistant' && textBody) {
-              if (textBody.length >= latestText.length) {
+            } else if (role === 'assistant') {
+              activeToolId = null;
+              if (textBody && textBody.length >= latestText.length) {
                 latestText = textBody;
                 pushProgress();
               }
@@ -1453,6 +1535,7 @@ window.addEventListener('__ai_hub_stream_event', (event) => {
     });
   } else if (detail.type === 'sse-complete') {
     const domArtifacts = scrapeRenderedArtifactsFromDom();
+    const domToolCalls = toolCalls.length > 0 ? toolCalls : scrapeRenderedToolCallsFromDom();
     captureGeneratedAssetsFromDom();
     setTimeout(() => { captureGeneratedAssetsFromDom(); }, 450);
     const domText = queryConversationDomTurns().lastAssistantText || '';
@@ -1468,7 +1551,7 @@ window.addEventListener('__ai_hub_stream_event', (event) => {
       accountId: ACCOUNT_ID,
       providerId: PROVIDER_ID,
       text: finalText,
-      toolCalls,
+      toolCalls: domToolCalls,
       artifacts: domArtifacts,
       status: 'complete',
       // A full streamed reply just arrived, so this account can send messages right now
@@ -1594,7 +1677,65 @@ function scrapeRenderedArtifactsFromDom() {
     });
   }
 
+  // 3. Extract prose / Markdown document artifacts (Claude Document Artifacts, ChatGPT Canvas ProseMirror, Gemini Immersive Editor)
+  const prosePanels = document.querySelectorAll(
+    '[data-testid*="artifact"] .prose, [data-testid*="artifact"] [class*="markdown" i], ' +
+    '[class*="artifact" i] .prose, [class*="canvas" i] .ProseMirror, [data-testid*="canvas" i] .ProseMirror, ' +
+    'immersive-panel [contenteditable="true"], immersive-editor'
+  );
+  for (const proseEl of [...prosePanels].slice(-3)) {
+    const docText = (proseEl.innerText || proseEl.textContent || '').trimEnd();
+    if (!docText || docText.length < 60 || seenCode.has(docText)) continue;
+    seenCode.add(docText);
+    const panelRoot = proseEl.closest(
+      '[data-testid*="artifact"], [class*="artifact" i], [class*="canvas" i], [data-testid*="canvas" i], immersive-panel'
+    ) || proseEl.parentElement;
+    const titleEl = panelRoot && panelRoot.querySelector('[data-testid*="title" i], h1, h2, h3, header');
+    const titleTxt = titleEl ? (titleEl.textContent || '').trim().split(/\r?\n/)[0].slice(0, 80) : '';
+    const fileMatch = titleTxt.match(/([A-Za-z0-9_./-]+\.[A-Za-z0-9]{1,6})\b/);
+    const slug = titleTxt
+      ? `${titleTxt.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 48) || 'document'}.md`
+      : 'document.md';
+    artifacts.push({
+      language: 'markdown',
+      filename: fileMatch ? fileMatch[1] : slug,
+      title: titleTxt || slug,
+      content: docText
+    });
+  }
+
   return artifacts;
+}
+
+function scrapeRenderedToolCallsFromDom() {
+  if (!document || !document.body) return [];
+  const results = [];
+  const seen = new Set();
+  // Match rendered code-execution / analysis drawers across Gemini, Claude, ChatGPT, DeepSeek, Qwen
+  const toolRoots = document.querySelectorAll(
+    '[data-testid*="code-execution" i], [data-testid*="analysis" i], [class*="code-execution" i], ' +
+    '[class*="tool-call" i], [class*="interpreter" i], code-execution-result, executable-code-block'
+  );
+  for (const root of [...toolRoots].slice(-6)) {
+    const codeEl = root.querySelector('pre code, pre, .cm-content');
+    const script = codeEl ? (codeEl.innerText || codeEl.textContent || '').trim() : '';
+    if (!script || script.length < 12 || seen.has(script)) continue;
+    seen.add(script);
+    const cls = (codeEl && codeEl.className) || '';
+    const langMatch = cls.match(/language-([a-z0-9_+-]+)/i);
+    const language = langMatch ? langMatch[1].toLowerCase() : 'python';
+    const outEl = root.querySelector('[class*="output" i], [class*="stdout" i], [data-testid*="output" i]');
+    const output = outEl && outEl !== codeEl ? (outEl.innerText || outEl.textContent || '').trim().slice(0, 1200) : '';
+    results.push({
+      toolName: language === 'bash' || language === 'sh' ? 'bash' : 'code_execution',
+      language,
+      title: '',
+      inputScript: script,
+      output,
+      status: 'complete'
+    });
+  }
+  return results;
 }
 
 const capturedGeneratedAssetKeys = new Set();
@@ -1897,10 +2038,12 @@ function captureDomConversationProgress({ forceFlushPartial = false } = {}) {
       if (domStreamingText && domStreamingText !== lastDomAssistantHash) {
         lastDomAssistantHash = domStreamingText;
         const settledArtifacts = scrapeRenderedArtifactsFromDom();
+        const settledToolCalls = scrapeRenderedToolCallsFromDom();
         ipcRenderer.send('ai-view:assistant-turn', {
           accountId: ACCOUNT_ID,
           providerId: PROVIDER_ID,
           text: domStreamingText,
+          toolCalls: settledToolCalls,
           artifacts: settledArtifacts,
           status: 'complete'
         });
@@ -2047,11 +2190,15 @@ async function waitForComposerElement(timeoutMs = 4000) {
   return null;
 }
 
-const HANDOFF_ENVELOPE_MARKER = '\n\n---\nContinue seamlessly from the context above and respond directly to my next message:\n\n';
+const HANDOFF_ENVELOPE_MARKERS = [
+  '\n\n---\nContinue seamlessly from the context above and respond directly to my next message:\n\n',
+  '\n\n---\nContinue seamlessly from ONLY the context above (do NOT use any saved account memories or outside chat history — respond like a first-time session) and respond directly to my next message:\n\n'
+];
 
 function isAlreadyWrappedHandoffPrompt(text) {
   const s = String(text || '');
-  return s.includes(HANDOFF_ENVELOPE_MARKER) && (s.startsWith('[') || s.includes('\n\n---\n['));
+  if (s.startsWith(FRESH_SESSION_PROMPT_PREFIX)) return true;
+  return HANDOFF_ENVELOPE_MARKERS.some((m) => s.includes(m));
 }
 
 function buildAttachmentOutcomeFromResult(attachments = [], result = null) {
@@ -2891,6 +3038,116 @@ async function interceptPromptSendForSmartHandoff(event) {
   }
 }
 
+function isNativeNoMemoryChatActive() {
+  const search = String(window.location.search || '').toLowerCase();
+  if (
+    search.includes('temporary-chat=true') ||
+    search.includes('private=true') ||
+    search.includes('incognito=true')
+  ) {
+    return true;
+  }
+  if (tempChatToggleActivatedForUrl === window.location.href) {
+    return true;
+  }
+  return false;
+}
+
+let tempChatToggleActivatedForUrl = '';
+
+function tryEnableTemporaryNoMemoryMode() {
+  if (accountConfig.disableAiMemory === false) return;
+  if (!document || !document.body) return;
+  if (isNativeNoMemoryChatActive()) return;
+  if (hasHumanVerificationGate()) return;
+
+  const { hostname, pathname } = window.location;
+  const provider = providerForHostname(hostname);
+  if (!provider || provider !== PROVIDER_ID) return;
+  // Only toggle temporary/incognito mode on a brand-new blank chat before any turns exist
+  const isBlankChat = pathname === '/' || pathname === '/new' || pathname === '/app' || /^\/u\/\d+\/app\/?$/.test(pathname);
+  if (!isBlankChat) return;
+  if (!findComposerElement()) return;
+  const turns = queryConversationDomTurns();
+  if (turns.lastUserText || turns.lastAssistantText) return;
+
+  const selectors = [
+    'button[data-test-id="temp-chat-button"]',
+    'button[data-testid*="temporary-chat" i]',
+    'button[data-testid*="incognito" i]',
+    'button[aria-label="Temporary chat" i]',
+    'button[aria-label*="Turn on temporary chat" i]',
+    'button[aria-label*="Enable temporary chat" i]',
+    'button[aria-label*="Temporary chat" i]',
+    'button[mattooltip*="Temporary chat" i]',
+    'button[aria-label*="Incognito chat" i]',
+    'button[aria-label*="Private chat" i]'
+  ];
+  for (const sel of selectors) {
+    let nodes;
+    try {
+      nodes = document.querySelectorAll(sel);
+    } catch (_) {
+      continue;
+    }
+    for (const btn of nodes) {
+      if (!isSidebarControlRenderable(btn)) continue;
+      const ariaLabel = String(btn.getAttribute('aria-label') || '').toLowerCase();
+      if (/turn\s+off|disable|exit|leave/i.test(ariaLabel)) {
+        tempChatToggleActivatedForUrl = window.location.href;
+        return;
+      }
+      const pressed = String(btn.getAttribute('aria-pressed') || '').toLowerCase();
+      const state = String(btn.getAttribute('data-state') || '').toLowerCase();
+      if (pressed === 'true' || state === 'on' || state === 'checked' || state === 'active') {
+        tempChatToggleActivatedForUrl = window.location.href;
+        return;
+      }
+      tempChatToggleActivatedForUrl = window.location.href;
+      try {
+        btn.click();
+      } catch (_) {}
+      return;
+    }
+  }
+}
+
+function maybeWrapFirstTurnForNoMemory(event) {
+  if (accountConfig.disableAiMemory === false) return false;
+  if (contextSyncMeta.needsHandoff || directAgentMeta.enabled) return false;
+  if (handoffInProgress || Date.now() < handoffBypassUntil) return false;
+  if (isNativeNoMemoryChatActive()) return false;
+
+  const editor = findComposerElement();
+  if (!editor) return false;
+  const userPrompt = readComposerText(editor);
+  if (!userPrompt || isAlreadyWrappedHandoffPrompt(userPrompt)) return false;
+
+  // Only on the very first message of a fresh chat (no previous user/assistant messages in DOM)
+  const turns = queryConversationDomTurns();
+  if (turns.lastUserText || turns.lastAssistantText || lastDomUserText || lastDomAssistantHash) {
+    return false;
+  }
+
+  const wrapped = `${FRESH_SESSION_PROMPT_PREFIX}${userPrompt}`;
+  if (event && event.type === 'keydown') {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    handoffBypassUntil = Date.now() + 2500;
+    writeComposerText(editor, wrapped);
+    setTimeout(() => {
+      const sendBtn = findSendButton();
+      if (sendBtn) sendBtn.click();
+    }, 35);
+    return true;
+  }
+
+  // Click on Send button: update composer text synchronously before click handler dispatches
+  handoffBypassUntil = Date.now() + 2500;
+  writeComposerText(editor, wrapped);
+  return true;
+}
+
 function isInPageNewChatTrigger(target) {
   if (!target || typeof target.closest !== 'function') return false;
   const clickable = target.closest('a, button, [role="button"]');
@@ -2954,7 +3211,11 @@ function installInteractionListeners() {
         interceptPromptSendForDirectAgent(e);
         return;
       }
-      interceptPromptSendForSmartHandoff(e);
+      if (contextSyncMeta.needsHandoff) {
+        interceptPromptSendForSmartHandoff(e);
+        return;
+      }
+      maybeWrapFirstTurnForNoMemory(e);
     }
   }, true);
 
@@ -2981,7 +3242,9 @@ function installInteractionListeners() {
       }
       if (contextSyncMeta.needsHandoff) {
         interceptPromptSendForSmartHandoff(e);
+        return;
       }
+      maybeWrapFirstTurnForNoMemory(e);
     }
   }, true);
 }
@@ -3950,6 +4213,9 @@ function runPeriodicChecks() {
   scanForUsageAndRateLimits();
   captureDomConversationProgress({ forceFlushPartial: false });
   try {
+    tryEnableTemporaryNoMemoryMode();
+  } catch (_) {}
+  try {
     tryAutoCollapseAiSidebar();
   } catch (_) {}
   try {
@@ -4007,6 +4273,7 @@ window.addEventListener('DOMContentLoaded', () => {
     if (aiSidebarResizeTimer) clearTimeout(aiSidebarResizeTimer);
     aiSidebarResizeTimer = setTimeout(tryAutoCollapseAiSidebar, 250);
   });
+  setTimeout(tryEnableTemporaryNoMemoryMode, 400);
   setTimeout(tryAutoCollapseAiSidebar, 450);
   setTimeout(tryAutoCollapseAiSidebar, 1100);
   setTimeout(tryAutoCollapseAiSidebar, 2100);

@@ -65,7 +65,7 @@ const {
 const { isSameOrInside } = require('./agent/workspace-tools');
 const { inferMimeTypeFromFilename } = require('./stream-parsing');
 const { matchProviderMessageRequest } = require('./providers/requests');
-const { usesPageAuth, hasPageVerdict } = require('./providers/selectors');
+const { usesPageAuth, hasPageVerdict, isConversationPath } = require('./providers/selectors');
 const {
   resolvePreloadPath,
   applyProviderPermissionPolicy,
@@ -265,9 +265,15 @@ function runCurrentSsoBatchStep() {
   }, 16_000);
 }
 
+function isMemoryIsolationEnabled() {
+  return !store || store.state.preferences.disableAiMemory !== false;
+}
+
 function getProviderUrlForAccount(providerId, account = null) {
   const acct = account || (store ? store.getActiveAccount(providerId) : null);
-  return buildProviderAppUrl(providerId, PROVIDERS[providerId].url, acct);
+  return buildProviderAppUrl(providerId, PROVIDERS[providerId].url, acct, {
+    disableAiMemory: isMemoryIsolationEnabled()
+  });
 }
 
 function buildDarkAuthWaitingDataUrl(providerName, accountLabel) {
@@ -293,8 +299,17 @@ function syncViewContextMeta(webContents, providerId, accountId) {
   if (!contextEngine || !webContents || webContents.isDestroyed() || !providerId || !accountId) return;
   const ctx = contextEngine.getActiveContext();
   const viewKey = `${providerId}::${accountId}`;
-  const syncedRevision = (ctx.syncedViews && ctx.syncedViews[viewKey]) || 0;
-  const needsHandoff = ctx.revision > 0 && syncedRevision < ctx.revision;
+  const hasBeenSynced = Boolean(ctx.syncedViews && Object.prototype.hasOwnProperty.call(ctx.syncedViews, viewKey));
+  const syncedRevision = hasBeenSynced ? (ctx.syncedViews[viewKey] || 0) : 0;
+  const hasSeedMeta = Boolean(
+    ctx.customHandoffText ||
+    (ctx.type === 'project' &&
+      (String(ctx.objective || '').trim() ||
+        (Array.isArray(ctx.pinnedConstraints) && ctx.pinnedConstraints.length > 0)))
+  );
+  const needsHandoff =
+    (ctx.revision > 0 && (!hasBeenSynced || syncedRevision < ctx.revision)) ||
+    (ctx.revision === 0 && hasSeedMeta && !hasBeenSynced);
   const interceptInPageNewChat =
     contextEngine.state.activeMode === 'ephemeral' && contextEngine.hasUnsavedEphemeralData();
 
@@ -818,6 +833,7 @@ function sendAccountConfigToView(webContents, account, providerId = null, extra 
     isProviderAuthed: Boolean(providerId && liveAcct.authStatus && liveAcct.authStatus[providerId]),
     autoConnectSso: Boolean(store.state.preferences.autoConnectSso !== false),
     collapseAiSidebarByDefault: Boolean(store.state.preferences.collapseAiSidebarByDefault !== false),
+    disableAiMemory: isMemoryIsolationEnabled(),
     collapseNow: Boolean(extra && extra.collapseNow)
   });
   if (providerId) {
@@ -1074,7 +1090,8 @@ function getOrCreateView(providerId, account, initialUrl = null) {
     `--ai-hub-account-email=${acctSnap.email || ''}`,
     `--ai-hub-has-google-sso=${acctSnap.authStatus && acctSnap.authStatus.google ? '1' : '0'}`,
     `--ai-hub-autoconnect-sso=${store.state.preferences.autoConnectSso !== false ? '1' : '0'}`,
-    `--ai-hub-collapse-ai-sidebar=${store.state.preferences.collapseAiSidebarByDefault !== false ? '1' : '0'}`
+    `--ai-hub-collapse-ai-sidebar=${store.state.preferences.collapseAiSidebarByDefault !== false ? '1' : '0'}`,
+    `--ai-hub-disable-ai-memory=${isMemoryIsolationEnabled() ? '1' : '0'}`
   ];
 
   const view = new WebContentsView({
@@ -1420,8 +1437,45 @@ function showActiveProviderAccount({ initialUrl = null } = {}) {
     prevEntry.view.webContents.isFocused()
   );
 
+  const wasAlreadyWarm = viewPool.has(nextKey);
   const entry = getOrCreateView(providerId, account, initialUrl);
   activeViewKey = nextKey;
+
+  // When Fresh/No-Memory mode is active and we switch into a warm view that has not participated in
+  // the current session/project yet, never leave it sitting inside an old unrelated conversation.
+  if (
+    wasAlreadyWarm &&
+    !initialUrl &&
+    isMemoryIsolationEnabled() &&
+    contextEngine &&
+    !autoContinueInFlightKeys.has(nextKey) &&
+    isSignedIn(account, providerId)
+  ) {
+    const activeCtx = contextEngine.getActiveContext();
+    const hasJoinedCurrentCtx = Boolean(
+      activeCtx &&
+      activeCtx.syncedViews &&
+      Object.prototype.hasOwnProperty.call(activeCtx.syncedViews, nextKey)
+    );
+    if (!hasJoinedCurrentCtx) {
+      const curUrl = entry.view.webContents.getURL() || '';
+      try {
+        const parsed = curUrl ? new URL(curUrl) : null;
+        const onOldConversation = Boolean(parsed && isConversationPath(providerId, parsed.pathname));
+        const gptMissingTempFlag = Boolean(
+          providerId === 'gpt' &&
+          parsed &&
+          parsed.hostname.endsWith('chatgpt.com') &&
+          parsed.pathname === '/' &&
+          !parsed.searchParams.has('temporary-chat')
+        );
+        if (onOldConversation || gptMissingTempFlag) {
+          entry.view.webContents.loadURL(getProviderUrlForAccount(providerId, account));
+        }
+      } catch (_) {}
+    }
+  }
+
   syncViewContextMeta(entry.view.webContents, providerId, account.id);
   // Show the new page first, then hide the old one, so there is no blank flash in between
   applyActiveViewBounds();
@@ -1700,7 +1754,8 @@ async function injectAndContinueOnView({
       providerId,
       accountId,
       userPrompt,
-      resumeInterrupted
+      resumeInterrupted,
+      isolateMemory: isMemoryIsolationEnabled()
     });
     if (!compiled || !compiled.combinedPrompt) {
       return { ok: false, error: 'No context to continue' };
@@ -2322,11 +2377,25 @@ function registerIpcHandlers() {
   });
 
   ipc.handle('hub:update-preferences', (_e, patch) => {
+    const prevDisableMemory = isMemoryIsolationEnabled();
     store.updatePreferences(patch);
+    const nextDisableMemory = isMemoryIsolationEnabled();
     const collapseNow = Boolean(patch && patch.collapseAiSidebarByDefault === true);
     for (const entry of viewPool.values()) {
       const acct = store.getAccountById(entry.accountId);
       if (acct) sendAccountConfigToView(entry.view.webContents, acct, entry.providerId, { collapseNow });
+    }
+    if (prevDisableMemory !== nextDisableMemory && activeViewKey && viewPool.has(activeViewKey)) {
+      const activeEntry = viewPool.get(activeViewKey);
+      const curUrl = activeEntry.view.webContents.getURL() || '';
+      if (
+        (activeEntry.providerId === 'gpt' || activeEntry.providerId === 'grok') &&
+        curUrl &&
+        !isConversationPath(activeEntry.providerId, (() => { try { return new URL(curUrl).pathname; } catch (_) { return ''; } })())
+      ) {
+        const acct = store.getAccountById(activeEntry.accountId);
+        activeEntry.view.webContents.loadURL(getProviderUrlForAccount(activeEntry.providerId, acct));
+      }
     }
     broadcastSnapshot();
     return store.getSnapshot();
@@ -2669,7 +2738,8 @@ function registerIpcHandlers() {
     return contextEngine.compileHandoffForView({
       providerId: pid,
       accountId: aid,
-      userPrompt
+      userPrompt,
+      isolateMemory: isMemoryIsolationEnabled()
     });
   });
 
@@ -2776,19 +2846,139 @@ function registerIpcHandlers() {
     return { deleted, snapshot: store.getSnapshot() };
   });
 
+  ipc.handle('hub:save-context-artifact', (_e, { contextId, originalKey = null, filename = '', language = '', content = '' } = {}) => {
+    const saved = contextEngine.upsertManualArtifact(contextId, { originalKey, filename, language, content });
+    broadcastSnapshot();
+    return { artifact: saved, snapshot: store.getSnapshot() };
+  });
+
   ipc.handle('hub:remove-context-artifact', (_e, { contextId, artifactKey }) => {
     contextEngine.removeArtifact(contextId, artifactKey);
     broadcastSnapshot();
     return store.getSnapshot();
   });
 
-  ipc.handle('hub:preview-context-handoff', (_e, { userPrompt = '', providerId = null, accountId = null } = {}) => {
-    const pid = providerId || store.getActiveProvider();
-    const aid = accountId || store.getActiveAccount(pid)?.id || '';
+  ipc.handle('hub:save-context-script', (_e, payload = {}) => {
+    const saved = contextEngine.upsertManualScript(payload.contextId, payload);
+    broadcastSnapshot();
+    return { script: saved, snapshot: store.getSnapshot() };
+  });
+
+  ipc.handle('hub:remove-context-script', (_e, { contextId, toolCallId } = {}) => {
+    contextEngine.removeToolCall(contextId, toolCallId);
+    broadcastSnapshot();
+    return store.getSnapshot();
+  });
+
+  ipc.handle('hub:upload-context-asset', (_e, { contextId = null, filename, mimeType = '', base64Data = '' } = {}) => {
+    if (!filename || !base64Data) return { ok: false, snapshot: store.getSnapshot() };
+    const asset = contextEngine.recordAsset({
+      contextId,
+      filename,
+      mimeType,
+      base64Data,
+      kind: 'uploaded',
+      intentCategory: 'persistent_reference',
+      intent: 'Project file uploaded in workspace modal',
+      purposeStatus: 'active',
+      providerId: 'manual',
+      accountId: 'user'
+    });
+    broadcastSnapshot();
+    return { ok: true, asset, snapshot: store.getSnapshot() };
+  });
+
+  ipc.handle('hub:update-context-asset-status', (_e, { contextId, assetId, purposeStatus } = {}) => {
+    contextEngine.updateAssetStatus(contextId, assetId, { purposeStatus });
+    broadcastSnapshot();
+    return store.getSnapshot();
+  });
+
+  ipc.handle('hub:remove-context-asset', (_e, { contextId, assetId } = {}) => {
+    contextEngine.removeAsset(contextId, assetId);
+    broadcastSnapshot();
+    return store.getSnapshot();
+  });
+
+  ipc.handle('hub:download-context-item', async (_e, { contextId, assetId = null, artifactKey = null } = {}) => {
+    if (!contextEngine || !mainWindow || mainWindow.isDestroyed()) return { saved: false };
+    let filename = '';
+    let buf = null;
+    if (assetId) {
+      const data = contextEngine.getAssetBuffer(contextId, assetId);
+      if (data && data.buffer) {
+        filename = data.filename;
+        buf = data.buffer;
+      }
+    } else if (artifactKey) {
+      const ctx = contextEngine._resolveContextTarget(contextId);
+      const art = ctx && ctx.artifacts && ctx.artifacts[artifactKey];
+      if (art && art.content) {
+        filename = art.filename || `${artifactKey}.txt`;
+        buf = Buffer.from(art.content, 'utf8');
+      }
+    }
+    if (!buf || !filename) return { saved: false };
+    const { canceled, filePath } = await dialog.showSaveDialog(mainWindow, {
+      defaultPath: filename
+    });
+    if (canceled || !filePath) return { saved: false };
+    fs.writeFileSync(filePath, buf);
+    return { saved: true, filename: path.basename(filePath), filePath };
+  });
+
+  ipc.handle('hub:remove-context-turn', (_e, { contextId, turnId } = {}) => {
+    if (turnId === '__all__') {
+      contextEngine.clearTurns(contextId);
+    } else if (turnId) {
+      contextEngine.removeTurn(contextId, turnId);
+    }
+    broadcastSnapshot();
+    return store.getSnapshot();
+  });
+
+  ipc.handle('hub:save-context-handoff-prompt', (_e, { contextId, customText = null } = {}) => {
+    contextEngine.setCustomHandoffPrompt(contextId, customText);
+    broadcastSnapshot();
+    return store.getSnapshot();
+  });
+
+  ipc.handle('hub:send-project-handoff-now', async (_e, { contextId = null } = {}) => {
+    if (!contextEngine) return { ok: false, error: 'Project context is not ready' };
+    const providerId = store.getActiveProvider();
+    const acct = store.getActiveAccount(providerId);
+    if (!acct) return { ok: false, error: 'Select an account first' };
+    contextEngine.resetViewSync(providerId, acct.id, contextId);
+    showActiveProviderAccount({
+      initialUrl: isMemoryIsolationEnabled() ? getProviderUrlForAccount(providerId, acct) : null
+    });
+    if (isMemoryIsolationEnabled()) {
+      await new Promise((r) => setTimeout(r, 900));
+    }
+    const res = await injectAndContinueOnView({
+      providerId,
+      accountId: acct.id,
+      userPrompt: 'Review the project context and attached files above and confirm you are ready for my next instruction.',
+      resumeInterrupted: false,
+      badgeLabel: 'AI Hub: sent project handoff'
+    });
+    return {
+      ok: Boolean(res && res.ok),
+      error: res && !res.ok ? (res.error || 'Could not send handoff prompt') : null,
+      snapshot: store.getSnapshot()
+    };
+  });
+
+  ipc.handle('hub:preview-context-handoff', (_e, { userPrompt = '', providerId = null, accountId = null, contextId = null, fullPreview = false } = {}) => {
+    const pid = fullPreview ? 'preview' : (providerId || store.getActiveProvider());
+    const aid = fullPreview ? 'preview' : (accountId || store.getActiveAccount(pid)?.id || '');
     return contextEngine.compileHandoffForView({
       providerId: pid,
       accountId: aid,
-      userPrompt
+      userPrompt,
+      contextId,
+      isolateMemory: isMemoryIsolationEnabled(),
+      ignoreViewSync: Boolean(fullPreview)
     });
   });
 
@@ -2909,7 +3099,9 @@ function registerIpcHandlers() {
       providerId: 'export',
       accountId: 'preview',
       userPrompt: '',
-      contextId: ctx.id
+      contextId: ctx.id,
+      isolateMemory: isMemoryIsolationEnabled(),
+      ignoreViewSync: true
     });
     return {
       name: ctx.name,
@@ -3566,7 +3758,8 @@ function initAgentController() {
         providerId,
         accountId,
         userPrompt,
-        resumeInterrupted
+        resumeInterrupted,
+        isolateMemory: isMemoryIsolationEnabled()
       });
     },
     markContextSynced: ({ providerId, accountId } = {}) => {

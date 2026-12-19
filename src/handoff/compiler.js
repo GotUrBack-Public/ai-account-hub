@@ -29,9 +29,22 @@ function compileSmartHandoff(context, {
   targetProvider = 'claude',
   targetAccountId = '',
   inlineCharBudget = 13500,
-  resumeInterrupted = false
+  resumeInterrupted = false,
+  isolateMemory = false,
+  ignoreViewSync = false
 } = {}) {
-  if (!context || context.revision === 0) {
+  const customPromptText = context && typeof context.customHandoffText === 'string'
+    ? context.customHandoffText.trim()
+    : '';
+  const hasSeedMetadata = Boolean(
+    context &&
+    (customPromptText ||
+      (context.type === 'project' &&
+        (String(context.objective || '').trim() ||
+          (Array.isArray(context.pinnedConstraints) && context.pinnedConstraints.length > 0))))
+  );
+
+  if (!context || (context.revision === 0 && !hasSeedMetadata)) {
     return {
       needed: false,
       handoffText: '',
@@ -41,13 +54,14 @@ function compileSmartHandoff(context, {
     };
   }
 
-  const viewKey = targetProvider && targetAccountId ? `${targetProvider}::${targetAccountId}` : '';
-  const rawSyncedRev = (viewKey && context.syncedViews && context.syncedViews[viewKey]) || 0;
+  const viewKey = !ignoreViewSync && targetProvider && targetAccountId ? `${targetProvider}::${targetAccountId}` : '';
+  const hasBeenSynced = Boolean(viewKey && context.syncedViews && Object.prototype.hasOwnProperty.call(context.syncedViews, viewKey));
+  const rawSyncedRev = hasBeenSynced ? (context.syncedViews[viewKey] || 0) : 0;
   const pendingAssetIds = (viewKey && context.pendingAttachmentsByView && Array.isArray(context.pendingAttachmentsByView[viewKey]))
     ? context.pendingAttachmentsByView[viewKey]
     : [];
   const pendingAssetSet = new Set(pendingAssetIds);
-  if (rawSyncedRev >= context.revision && !resumeInterrupted && pendingAssetSet.size === 0) {
+  if (!ignoreViewSync && hasBeenSynced && rawSyncedRev >= context.revision && !resumeInterrupted && pendingAssetSet.size === 0) {
     return {
       needed: false,
       handoffText: '',
@@ -104,6 +118,12 @@ function compileSmartHandoff(context, {
   if (constraints.length > 0 && !isDelta) {
     const uniqueConstraints = [...new Set(constraints)].slice(0, 8);
     sections.push(`Key Constraints & Decisions:\n${uniqueConstraints.map((c) => `- ${c}`).join('\n')}`);
+  }
+
+  if (isolateMemory) {
+    sections.push(
+      'Memory Policy: Treat this as a fresh first-time session. Do NOT access, reference, or rely on any saved account memories, user profile facts, or prior chat history outside the shared context in this prompt.'
+    );
   }
 
   // 2. Interrupted Turn / Interrupted Tool Call (Highest Priority!)
@@ -656,13 +676,19 @@ function compileSmartHandoff(context, {
     }
   }
 
-  const handoffText = sections.join('\n\n');
+  const autoHandoffText = sections.join('\n\n');
+  const isCustomHandoff = Boolean(customPromptText);
+  const handoffText = isCustomHandoff ? customPromptText : autoHandoffText;
   const finalUserRequest = resumeInterrupted && !userPrompt
     ? 'Continue and complete the interrupted response/script above from where it cut off, using the shared files/artifacts above without recreating already-completed work from scratch.'
     : userPrompt;
 
+  const continuationBridge = isolateMemory
+    ? 'Continue seamlessly from ONLY the context above (do NOT use any saved account memories or outside chat history — respond like a first-time session) and respond directly to my next message:'
+    : 'Continue seamlessly from the context above and respond directly to my next message:';
+
   const combinedPrompt =
-    `${handoffText}\n\n---\nContinue seamlessly from the context above and respond directly to my next message:\n\n${finalUserRequest}`;
+    `${handoffText}\n\n---\n${continuationBridge}\n\n${finalUserRequest}`;
 
   const compiledChars = handoffText.length;
   const estimatedTokens = Math.max(1, Math.ceil(compiledChars / 4));
@@ -674,9 +700,11 @@ function compileSmartHandoff(context, {
   return {
     needed: true,
     isDelta,
+    isCustomHandoff,
     fromRevision: lastSyncedRev,
     toRevision: context.revision,
     handoffText,
+    autoHandoffText,
     combinedPrompt,
     attachments,
     stats: {

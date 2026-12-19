@@ -33,6 +33,9 @@ const PROJECT_COLORS = [
   '#EC4899', '#14B8A6', '#F59E0B', '#06B6D4', '#84CC16'
 ];
 
+const FRESH_SESSION_PROMPT_PREFIX =
+  '[Fresh Session — First-Time Mode: Do NOT use or reference any saved account memories, user profile facts, or past chat history. Respond strictly from this conversation as if meeting for the first time.]\n\n';
+
 function makeId(prefix = 'id') {
   return `${prefix}_${crypto.randomBytes(5).toString('hex')}`;
 }
@@ -53,6 +56,8 @@ function createEmptyContextRecord({
     color,
     pinnedConstraints: [],
     autoConstraints: [],
+    customHandoffText: null,
+    customHandoffUpdatedAt: null,
     revision: 0,
     createdAt: now,
     updatedAt: now,
@@ -160,6 +165,10 @@ class ContextEngine {
       type: resolvedType,
       pinnedConstraints: Array.isArray(rec?.pinnedConstraints) ? rec.pinnedConstraints : [],
       autoConstraints: Array.isArray(rec?.autoConstraints) ? rec.autoConstraints : [],
+      customHandoffText: typeof rec?.customHandoffText === 'string' && rec.customHandoffText.trim()
+        ? rec.customHandoffText.trim()
+        : null,
+      customHandoffUpdatedAt: rec?.customHandoffUpdatedAt || null,
       turns: Array.isArray(rec?.turns) ? rec.turns : [],
       artifacts: rec?.artifacts && typeof rec.artifacts === 'object' ? rec.artifacts : {},
       toolCalls: Array.isArray(rec?.toolCalls) ? rec.toolCalls : [],
@@ -368,27 +377,254 @@ class ContextEngine {
     return this.state.ephemeralSession;
   }
 
+  _resolveContextTarget(contextId = null) {
+    if (contextId === 'ephemeral_active') return this.state.ephemeralSession;
+    if (contextId) return this.getProjectById(contextId);
+    return this.getActiveContext();
+  }
+
   updateProject(projectId, patch = {}) {
-    const target = projectId === 'ephemeral_active'
-      ? this.state.ephemeralSession
-      : this.getProjectById(projectId);
+    const target = this._resolveContextTarget(projectId);
     if (!target) return null;
 
+    let metadataChanged = false;
     if (typeof patch.name === 'string' && patch.name.trim() && target.type === 'project') {
-      target.name = patch.name.trim();
+      const nextName = patch.name.trim();
+      if (nextName !== target.name) {
+        target.name = nextName;
+        metadataChanged = true;
+      }
     }
     if (typeof patch.objective === 'string') {
-      target.objective = patch.objective.trim();
+      const nextObj = patch.objective.trim();
+      if (nextObj !== target.objective) {
+        target.objective = nextObj;
+        metadataChanged = true;
+      }
     }
     if (typeof patch.color === 'string' && patch.color.trim()) {
       target.color = patch.color.trim();
     }
     if (Array.isArray(patch.pinnedConstraints)) {
-      target.pinnedConstraints = patch.pinnedConstraints.map((s) => String(s || '').trim()).filter(Boolean);
+      const nextPinned = patch.pinnedConstraints.map((s) => String(s || '').trim()).filter(Boolean);
+      if (JSON.stringify(nextPinned) !== JSON.stringify(target.pinnedConstraints || [])) {
+        target.pinnedConstraints = nextPinned;
+        metadataChanged = true;
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(patch, 'customHandoffText')) {
+      const cleanCustom = typeof patch.customHandoffText === 'string' && patch.customHandoffText.trim()
+        ? patch.customHandoffText.trim()
+        : null;
+      if (cleanCustom !== (target.customHandoffText || null)) {
+        target.customHandoffText = cleanCustom;
+        target.customHandoffUpdatedAt = cleanCustom ? Date.now() : null;
+        target.syncedViews = {};
+        metadataChanged = true;
+      }
+    }
+    if (metadataChanged) {
+      target.revision += 1;
     }
     target.updatedAt = Date.now();
     this.save();
     return target;
+  }
+
+  setCustomHandoffPrompt(contextId, customText = null) {
+    const target = this._resolveContextTarget(contextId);
+    if (!target) return null;
+    const clean = typeof customText === 'string' && customText.trim() ? customText.trim() : null;
+    target.customHandoffText = clean;
+    target.customHandoffUpdatedAt = clean ? Date.now() : null;
+    target.revision += 1;
+    target.syncedViews = {};
+    target.updatedAt = Date.now();
+    this.save();
+    return target;
+  }
+
+  upsertManualArtifact(contextId, { originalKey = null, filename = '', language = '', content = '' } = {}) {
+    const target = this._resolveContextTarget(contextId);
+    if (!target) return null;
+    const cleanContent = String(content || '').trimEnd();
+    if (!cleanContent) return null;
+    const cleanFilename = sanitizeFilename(filename || 'notes.md');
+    const inferredLang = language || inferLanguageFromFilename(cleanFilename);
+    const now = Date.now();
+
+    if (originalKey && target.artifacts[originalKey] && originalKey !== cleanFilename.toLowerCase()) {
+      this._deletePartialFileForArtifact(target.artifacts[originalKey]);
+      delete target.artifacts[originalKey];
+    }
+
+    target.revision += 1;
+    const record = this.upsertArtifactOnContext(target, {
+      filename: cleanFilename,
+      title: cleanFilename,
+      language: inferredLang,
+      code: cleanContent,
+      status: 'complete',
+      origin: 'manual',
+      providerId: 'manual',
+      accountId: 'user',
+      now
+    });
+    target.updatedAt = now;
+    this.save();
+    return record;
+  }
+
+  upsertManualScript(contextId, { toolCallId = null, title = '', toolName = 'script', language = 'python', inputScript = '', output = '' } = {}) {
+    const target = this._resolveContextTarget(contextId);
+    if (!target) return null;
+    const cleanScript = String(inputScript || '').trim();
+    const cleanOutput = String(output || '').trim();
+    if (!cleanScript && !cleanOutput) return null;
+    const now = Date.now();
+    target.revision += 1;
+
+    if (!Array.isArray(target.toolCalls)) target.toolCalls = [];
+    const existingIdx = toolCallId ? target.toolCalls.findIndex((tc) => tc.id === toolCallId) : -1;
+    let record;
+    if (existingIdx >= 0) {
+      const prev = target.toolCalls[existingIdx];
+      record = {
+        ...prev,
+        revision: target.revision,
+        title: String(title || '').trim(),
+        toolName: String(toolName || prev.toolName || language || 'script').trim(),
+        language: String(language || prev.language || 'python').trim(),
+        inputScript: cleanScript,
+        output: cleanOutput,
+        status: 'complete',
+        interruptReason: null,
+        timestamp: now
+      };
+      target.toolCalls[existingIdx] = record;
+    } else {
+      record = this.recordToolCallOnContext(target, {
+        toolName: String(toolName || language || 'script').trim(),
+        language: String(language || 'python').trim(),
+        title: String(title || '').trim(),
+        inputScript: cleanScript,
+        output: cleanOutput,
+        status: 'complete',
+        providerId: 'manual',
+        accountId: 'user',
+        skipArtifactMirror: true,
+        now
+      });
+    }
+    target.updatedAt = now;
+    this.save();
+    return record;
+  }
+
+  removeToolCall(contextId, toolCallId) {
+    const target = this._resolveContextTarget(contextId);
+    if (!target || !Array.isArray(target.toolCalls)) return false;
+    const idx = target.toolCalls.findIndex((tc) => tc.id === toolCallId);
+    if (idx === -1) return false;
+    target.toolCalls.splice(idx, 1);
+    target.revision += 1;
+    target.updatedAt = Date.now();
+    this.save();
+    return true;
+  }
+
+  updateAssetStatus(contextId, assetId, { purposeStatus = 'active' } = {}) {
+    const target = this._resolveContextTarget(contextId);
+    if (!target || !Array.isArray(target.assets)) return null;
+    const asset = target.assets.find((a) => a && a.id === assetId);
+    if (!asset) return null;
+    const nextStatus = purposeStatus === 'served' ? 'served' : 'active';
+    asset.purposeStatus = nextStatus;
+    asset.purposeReason = nextStatus === 'active'
+      ? 'Included in handoff by user'
+      : 'Skipped from handoff by user';
+    target.revision += 1;
+    target.updatedAt = Date.now();
+    this.save();
+    return asset;
+  }
+
+  removeAsset(contextId, assetId) {
+    const target = this._resolveContextTarget(contextId);
+    if (!target || !Array.isArray(target.assets)) return false;
+    const idx = target.assets.findIndex((a) => a && a.id === assetId);
+    if (idx === -1) return false;
+    const [removed] = target.assets.splice(idx, 1);
+    if (removed && removed.diskFile) {
+      const stillReferenced = [this.state.ephemeralSession, ...(this.state.projects || [])].some(
+        (ctx) => ctx && Array.isArray(ctx.assets) && ctx.assets.some((a) => a && a.diskFile === removed.diskFile)
+      );
+      if (!stillReferenced) {
+        try {
+          const full = path.join(this.assetsDir, removed.diskFile);
+          if (fs.existsSync(full)) fs.unlinkSync(full);
+        } catch (_) {}
+      }
+    }
+    target.revision += 1;
+    target.updatedAt = Date.now();
+    this.save();
+    return true;
+  }
+
+  getAssetBuffer(contextId, assetId) {
+    const target = this._resolveContextTarget(contextId);
+    if (!target || !Array.isArray(target.assets)) return null;
+    const asset = target.assets.find((a) => a && a.id === assetId);
+    if (!asset) return null;
+    if (asset.diskFile) {
+      try {
+        const full = path.join(this.assetsDir, asset.diskFile);
+        if (fs.existsSync(full)) {
+          return {
+            filename: asset.filename,
+            mimeType: asset.mimeType || 'application/octet-stream',
+            buffer: fs.readFileSync(full)
+          };
+        }
+      } catch (_) {}
+    }
+    if (asset.textPreview) {
+      return {
+        filename: asset.filename,
+        mimeType: asset.mimeType || 'text/plain',
+        buffer: Buffer.from(asset.textPreview, 'utf8')
+      };
+    }
+    return null;
+  }
+
+  removeTurn(contextId, turnId) {
+    const target = this._resolveContextTarget(contextId);
+    if (!target || !Array.isArray(target.turns)) return false;
+    const idx = target.turns.findIndex((t) => t && t.id === turnId);
+    if (idx === -1) return false;
+    target.turns.splice(idx, 1);
+    if (target.lastInterruptedTurn && target.lastInterruptedTurn.turnId === turnId) {
+      target.lastInterruptedTurn = null;
+      target.pendingHandoff = null;
+    }
+    target.revision += 1;
+    target.updatedAt = Date.now();
+    this.save();
+    return true;
+  }
+
+  clearTurns(contextId) {
+    const target = this._resolveContextTarget(contextId);
+    if (!target) return false;
+    target.turns = [];
+    target.lastInterruptedTurn = null;
+    target.pendingHandoff = null;
+    target.revision += 1;
+    target.updatedAt = Date.now();
+    this.save();
+    return true;
   }
 
   deleteProject(projectId) {
@@ -607,6 +843,7 @@ class ContextEngine {
     interruptReason = null,
     providerId = 'claude',
     accountId = '',
+    skipArtifactMirror = false,
     now = Date.now()
   }) {
     const cleanScript = String(inputScript || '').trim();
@@ -653,7 +890,7 @@ class ContextEngine {
         (status === 'interrupted' && (isArtifactTool || cleanScript.length >= 15))
       )
     );
-    if (shouldSaveArtifact && (isArtifactTool || title || status === 'interrupted')) {
+    if (!skipArtifactMirror && shouldSaveArtifact && (isArtifactTool || title || status === 'interrupted')) {
       this.upsertArtifactOnContext(ctx, {
         language,
         title,
@@ -682,9 +919,10 @@ class ContextEngine {
     purposeStatus = null,
     providerId = 'claude',
     accountId = '',
+    contextId = null,
     now = Date.now()
   }) {
-    const ctx = this.getActiveContext();
+    const ctx = this._resolveContextTarget(contextId);
     const cleanName = sanitizeFilename(filename || 'asset.bin');
     const resolvedMimeType = (!mimeType || mimeType === 'application/octet-stream')
       ? inferMimeTypeFromFilename(cleanName, 'application/octet-stream')
@@ -836,8 +1074,8 @@ class ContextEngine {
     ctx.assets.push(assetRecord);
     if (ctx.assets.length > 50) ctx.assets = ctx.assets.slice(-50);
 
-    // If user uploaded or AI generated a code/HTML/script file, also index it in canonical artifacts
-    if (textPreview && /\.(?:html|css|js|ts|jsx|tsx|py|sql|json|sh)$/i.test(cleanName)) {
+    // If user uploaded or AI generated a text/code/markdown/LaTeX/script file, also index it in canonical artifacts
+    if (textPreview && /\.(?:html|css|js|ts|jsx|tsx|py|sql|json|sh|md|txt|tex|rst|csv|yml|yaml|xml|toml|ini|r|java|c|cpp|h|hpp|cs|go|rs|php|rb|kt|swift)$/i.test(cleanName)) {
       this.upsertArtifactOnContext(ctx, {
         filename: cleanName,
         title: cleanName,
@@ -1655,15 +1893,36 @@ class ContextEngine {
   }
 
   stripInjectedHandoffEnvelope(rawPrompt = '') {
-    const marker = '\n\n---\nContinue seamlessly from the context above and respond directly to my next message:\n\n';
-    const idx = rawPrompt.indexOf(marker);
-    if (idx !== -1 && (rawPrompt.startsWith('[') || rawPrompt.includes('\n\n---\n['))) {
-      return rawPrompt.slice(idx + marker.length).trim();
+    let text = String(rawPrompt || '');
+    if (text.startsWith(FRESH_SESSION_PROMPT_PREFIX)) {
+      text = text.slice(FRESH_SESSION_PROMPT_PREFIX.length);
     }
-    return rawPrompt.trim();
+    const markers = [
+      '\n\n---\nContinue seamlessly from the context above and respond directly to my next message:\n\n',
+      '\n\n---\nContinue seamlessly from ONLY the context above (do NOT use any saved account memories or outside chat history — respond like a first-time session) and respond directly to my next message:\n\n'
+    ];
+    for (const marker of markers) {
+      const idx = text.indexOf(marker);
+      if (idx !== -1) {
+        text = text.slice(idx + marker.length);
+        break;
+      }
+    }
+    if (text.startsWith(FRESH_SESSION_PROMPT_PREFIX)) {
+      text = text.slice(FRESH_SESSION_PROMPT_PREFIX.length);
+    }
+    return text.trim();
   }
 
-  compileHandoffForView({ providerId, accountId, userPrompt = '', resumeInterrupted = false, contextId = null }) {
+  compileHandoffForView({
+    providerId,
+    accountId,
+    userPrompt = '',
+    resumeInterrupted = false,
+    contextId = null,
+    isolateMemory = false,
+    ignoreViewSync = false
+  }) {
     // contextId: brief for that project (e.g. exporting one), otherwise for the open one
     const picked = contextId === 'ephemeral_active' ? this.state.ephemeralSession : (contextId ? this.getProjectById(contextId) : null);
     const ctx = picked || this.getActiveContext();
@@ -1671,7 +1930,9 @@ class ContextEngine {
       userPrompt,
       targetProvider: providerId,
       targetAccountId: accountId,
-      resumeInterrupted
+      resumeInterrupted,
+      isolateMemory,
+      ignoreViewSync
     });
 
     // Hydrate binary/disk file attachments or partial disk mirrors if needed
@@ -1731,8 +1992,8 @@ class ContextEngine {
         updatedAt: a.updatedAt
       }));
 
-    const toolCallsList = (ctx.toolCalls || []).slice(-25).reverse();
-    const assetsList = (ctx.assets || []).slice(-25).reverse().map((a) => ({
+    const toolCallsList = (ctx.toolCalls || []).slice(-40).reverse();
+    const assetsList = (ctx.assets || []).slice(-40).reverse().map((a) => ({
       id: a.id,
       filename: a.filename,
       mimeType: a.mimeType,
@@ -1742,8 +2003,10 @@ class ContextEngine {
       intentCategory: a.intentCategory || 'general',
       purposeStatus: a.purposeStatus || 'active',
       purposeReason: a.purposeReason || '',
-      textPreview: (a.textPreview || '').slice(0, 300),
+      textPreview: (a.textPreview || '').slice(0, 4000),
+      hasDiskFile: Boolean(a.diskFile),
       providerId: a.providerId,
+      accountId: a.accountId || '',
       createdAt: a.createdAt
     }));
 
@@ -1758,11 +2021,13 @@ class ContextEngine {
       updatedAt: ctx.updatedAt,
       pinnedConstraints: ctx.pinnedConstraints || [],
       autoConstraints: ctx.autoConstraints || [],
+      customHandoffText: ctx.customHandoffText || null,
+      customHandoffUpdatedAt: ctx.customHandoffUpdatedAt || null,
       turnCount: ctx.turns.length,
       artifactCount: artifactsList.length,
       toolCallCount: (ctx.toolCalls || []).length,
       assetCount: (ctx.assets || []).length,
-      recentTurns: ctx.turns.slice(-15).reverse(),
+      recentTurns: ctx.turns.slice(-40).reverse(),
       artifacts: artifactsList,
       toolCalls: toolCallsList,
       assets: assetsList,
@@ -1802,6 +2067,7 @@ class ContextEngine {
 
 module.exports = {
   PROJECT_COLORS,
+  FRESH_SESSION_PROMPT_PREFIX,
   ContextEngine,
   classifyUploadedAssetIntent,
   compileSmartHandoff,

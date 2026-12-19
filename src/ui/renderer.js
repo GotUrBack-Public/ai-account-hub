@@ -66,6 +66,7 @@
   const topProjectPillBtn = $('top-project-pill');
   const topProjectDotEl = $('top-project-dot');
   const topProjectNameEl = $('top-project-name');
+  const topProjectBadgeEl = $('top-project-badge');
 
   const tabBtnAccounts = $('tab-btn-accounts');
   const tabBtnProjects = $('tab-btn-projects');
@@ -615,11 +616,52 @@
     topSignInBtn.classList.toggle('hidden', !needsSignIn);
 
     const ctxSnap = snapshot.context;
-    const isProject = Boolean(ctxSnap && ctxSnap.activeMode === 'project' && ctxSnap.activeContext);
-    topProjectPillBtn.classList.toggle('hidden', !isProject);
+    const activeCtx = ctxSnap && ctxSnap.activeContext;
+    const isProject = Boolean(ctxSnap && ctxSnap.activeMode === 'project' && activeCtx);
+    const projectsList = (ctxSnap && ctxSnap.projects) || [];
+    const totalSavedItems = activeCtx
+      ? (activeCtx.artifactCount || 0) + (activeCtx.toolCallCount || 0) + (activeCtx.assetCount || 0)
+      : 0;
+    const hasUnsavedWork = Boolean(!isProject && ctxSnap && ctxSnap.unsavedEphemeral && ctxSnap.unsavedEphemeral.hasData);
+
+    topProjectPillBtn.classList.remove('hidden');
+    topProjectPillBtn.classList.toggle('is-active-project', isProject);
     if (isProject) {
-      topProjectDotEl.style.background = ctxSnap.activeContext.color || '#475569';
-      topProjectNameEl.textContent = `Project: ${ctxSnap.activeContext.name}`;
+      const pColor = activeCtx.color || '#5e6ad2';
+      topProjectDotEl.classList.remove('hidden');
+      topProjectDotEl.style.background = pColor;
+      topProjectPillBtn.style.setProperty('--project-pill-color', pColor);
+      topProjectNameEl.textContent = `Project: ${activeCtx.name}`;
+      const viewKey = acct ? `${pid}::${acct.id}` : '';
+      const hasSyncedKey = Boolean(viewKey && activeCtx.syncedViews && Object.prototype.hasOwnProperty.call(activeCtx.syncedViews, viewKey));
+      const syncedRev = hasSyncedKey ? (activeCtx.syncedViews[viewKey] || 0) : -1;
+      const needsSync = (activeCtx.revision > 0 && syncedRev < activeCtx.revision) ||
+        (activeCtx.revision === 0 && !hasSyncedKey && Boolean(activeCtx.customHandoffText || activeCtx.objective || (activeCtx.pinnedConstraints && activeCtx.pinnedConstraints.length > 0)));
+      const badgeText = activeCtx.customHandoffText
+        ? 'Edited prompt'
+        : (totalSavedItems > 0 ? `${totalSavedItems}` : (needsSync ? 'Ready' : ''));
+      topProjectBadgeEl.textContent = badgeText;
+      topProjectBadgeEl.classList.toggle('hidden', !badgeText);
+      topProjectPillBtn.title = `Open "${activeCtx.name}" — Code & files, Scripts, Uploads & history, and Handoff prompt`;
+    } else if (hasUnsavedWork) {
+      topProjectDotEl.classList.remove('hidden');
+      topProjectDotEl.style.background = '#71717a';
+      topProjectNameEl.textContent = 'Current chat';
+      const count = totalSavedItems || (activeCtx ? activeCtx.turnCount || 0 : 0);
+      topProjectBadgeEl.textContent = count > 0 ? `${count}` : '';
+      topProjectBadgeEl.classList.toggle('hidden', count <= 0);
+      topProjectPillBtn.title = 'Inspect or save work from the current chat as a project';
+    } else if (projectsList.length > 0) {
+      topProjectDotEl.classList.add('hidden');
+      topProjectNameEl.textContent = 'Projects';
+      topProjectBadgeEl.textContent = `${projectsList.length}`;
+      topProjectBadgeEl.classList.remove('hidden');
+      topProjectPillBtn.title = 'Switch to a saved project or inspect current chat';
+    } else {
+      topProjectDotEl.classList.add('hidden');
+      topProjectNameEl.textContent = '+ Project';
+      topProjectBadgeEl.classList.add('hidden');
+      topProjectPillBtn.title = 'Create a project to share files, scripts, and handoff prompts across AIs';
     }
   }
 
@@ -985,7 +1027,17 @@
   $('nav-new-chat').addEventListener('click', async () => {
     await window.aiHub.newChat();
   });
-  topProjectPillBtn.addEventListener('click', () => openProjectInspectorModal());
+  topProjectPillBtn.addEventListener('click', () => {
+    const ctxSnap = snapshot && snapshot.context;
+    const isProject = Boolean(ctxSnap && ctxSnap.activeMode === 'project');
+    const hasUnsaved = Boolean(ctxSnap && ctxSnap.unsavedEphemeral && ctxSnap.unsavedEphemeral.hasData);
+    const hasProjects = Boolean(ctxSnap && Array.isArray(ctxSnap.projects) && ctxSnap.projects.length > 0);
+    if (!isProject && !hasUnsaved && !hasProjects) {
+      openNewProjectModal();
+      return;
+    }
+    openProjectInspectorModal();
+  });
   topSignInBtn.addEventListener('click', () => {
     const acct = getActiveAccount();
     if (acct) startSignIn(acct.id);
@@ -1300,6 +1352,7 @@
     $('pref-autoswitch-limit').checked = Boolean(snapshot.preferences.autoSwitchOnLimitDetected);
     $('pref-sync-providers').checked = Boolean(snapshot.preferences.syncAccountSwitchAcrossProviders);
     $('pref-collapse-ai-sidebar').checked = Boolean(snapshot.preferences.collapseAiSidebarByDefault !== false);
+    $('pref-collapse-no-memory').checked = Boolean(snapshot.preferences.disableAiMemory !== false);
     $('pref-collapse-app-sidebar').checked = Boolean(snapshot.preferences.sidebarCollapsed);
 
     const select = $('pref-signin-browser');
@@ -1367,6 +1420,7 @@
       autoSwitchOnLimitDetected: $('pref-autoswitch-limit').checked,
       syncAccountSwitchAcrossProviders: $('pref-sync-providers').checked,
       collapseAiSidebarByDefault: $('pref-collapse-ai-sidebar').checked,
+      disableAiMemory: $('pref-collapse-no-memory').checked,
       sidebarCollapsed: $('pref-collapse-app-sidebar').checked,
       signInBrowser: browserPreferenceToSave()
     });
@@ -2430,22 +2484,109 @@
     if (e.key === 'Enter') createProjectFromModal();
   });
 
-  function openProjectInspectorModal() {
+  let artifactEditorState = null; // { originalKey: string|null, filename: string, content: string }
+  let scriptEditorState = null; // { toolCallId: string|null, title: string, language: string, inputScript: string, output: string }
+  let handoffTextareaDirty = false;
+  let lastHandoffPreviewContextKey = '';
+
+  function formatShortTime(ts) {
+    if (!ts) return '';
+    try {
+      return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function providerOrSourceLabel(providerId) {
+    if (!providerId || providerId === 'manual') return 'Added manually';
+    return providerName(providerId);
+  }
+
+  async function refreshInspectorHandoffPreview({ forceOverwrite = false } = {}) {
+    const activeCtx = snapshot && snapshot.context && snapshot.context.activeContext;
+    if (!activeCtx) return;
+    const contextKey = `${activeCtx.id}::${activeCtx.revision}::${activeCtx.customHandoffUpdatedAt || 0}`;
+    if (!forceOverwrite && handoffTextareaDirty && lastHandoffPreviewContextKey.startsWith(`${activeCtx.id}::`)) {
+      return;
+    }
+    lastHandoffPreviewContextKey = contextKey;
+
+    const preview = await window.aiHub.previewContextHandoff({
+      contextId: activeCtx.id,
+      fullPreview: true
+    });
+    const isCustom = Boolean(activeCtx.customHandoffText);
+    const modePill = $('inspector-handoff-mode-pill');
+    modePill.textContent = isCustom ? 'Custom (edited)' : 'Auto-generated';
+    modePill.className = `sso-pill ${isCustom ? 'warn' : 'provider-ok'}`;
+    $('inspector-badge-handoff').textContent = isCustom ? 'Edited' : 'Auto';
+    $('btn-reset-handoff-prompt').classList.toggle('hidden', !isCustom);
+
+    const textToShow = isCustom
+      ? activeCtx.customHandoffText
+      : ((preview && (preview.handoffText || preview.autoHandoffText)) || '');
+
+    if (forceOverwrite || !handoffTextareaDirty) {
+      $('inspect-handoff-textarea').value = textToShow;
+      handoffTextareaDirty = false;
+    }
+
+    const chars = ($('inspect-handoff-textarea').value || '').length;
+    const estTokens = chars > 0 ? Math.max(1, Math.ceil(chars / 4)) : 0;
+    $('inspector-handoff-stats').textContent = chars > 0
+      ? `${chars.toLocaleString()} chars · ~${estTokens.toLocaleString()} tokens`
+      : 'Empty — add an objective, rules, files, or type a custom handoff prompt below';
+
+    const atts = (preview && Array.isArray(preview.attachments)) ? preview.attachments : [];
+    const attRow = $('inspector-handoff-attachments');
+    if (atts.length > 0) {
+      attRow.classList.remove('hidden');
+      setHtml(
+        attRow,
+        `<span>Files attached on handoff (${atts.length}):</span>` +
+          atts.map((a) => `<span class="sso-pill">${escapeHtml(a.filename)}</span>`).join('')
+      );
+    } else {
+      attRow.classList.add('hidden');
+      setHtml(attRow, '');
+    }
+  }
+
+  function openProjectInspectorModal({ tab = null } = {}) {
     if (!snapshot || !snapshot.context) return;
-    renderProjectInspectorContent({ populateInputs: true });
+    if (tab) activeInspectorTab = tab;
+    artifactEditorState = null;
+    scriptEditorState = null;
+    handoffTextareaDirty = false;
+    lastHandoffPreviewContextKey = '';
+    renderProjectInspectorContent({ populateInputs: true, forceHandoffRefresh: true });
     openModal('modal-project-inspector');
   }
 
-  function renderProjectInspectorContent({ populateInputs = false } = {}) {
-    const activeCtx = snapshot && snapshot.context && snapshot.context.activeContext;
+  function renderProjectInspectorContent({ populateInputs = false, forceHandoffRefresh = false } = {}) {
+    const ctxSnap = snapshot && snapshot.context;
+    const activeCtx = ctxSnap && ctxSnap.activeContext;
     if (!activeCtx) return;
 
     const isProject = activeCtx.type === 'project';
     $('inspect-context-id').value = activeCtx.id;
     $('inspector-modal-title').textContent = isProject ? `Project: ${activeCtx.name}` : 'Current chat (not saved)';
     $('inspector-modal-subtitle').textContent = isProject
-      ? 'Everything saved here is shared with every AI and account, so you can switch without losing your place.'
-      : 'This is remembered until you start a new chat. Save it as a project to keep it.';
+      ? 'Everything saved here is shared with every AI and account, while AI saved memory stays isolated.'
+      : 'This is remembered until you start a new chat. Save it as a project to keep it permanently.';
+
+    // Project switcher dropdown
+    const switcherEl = $('inspector-project-switcher');
+    const projects = (ctxSnap && ctxSnap.projects) || [];
+    const switcherOptions = [
+      `<option value="ephemeral_active" ${!isProject ? 'selected' : ''}>Current chat (not saved)</option>`,
+      ...projects.map(
+        (p) => `<option value="${escapeHtml(p.id)}" ${isProject && activeCtx.id === p.id ? 'selected' : ''}>Project: ${escapeHtml(p.name)}</option>`
+      )
+    ].join('');
+    setHtml(switcherEl, switcherOptions);
+    switcherEl.value = isProject ? activeCtx.id : 'ephemeral_active';
 
     const nameEl = $('inspect-project-name');
     nameEl.disabled = !isProject;
@@ -2455,6 +2596,17 @@
       $('inspect-project-constraints').value = (activeCtx.pinnedConstraints || []).join('\n');
     }
     $('btn-promote-from-inspector').classList.toggle('hidden', isProject);
+    $('btn-inspector-close-project').classList.toggle('hidden', !isProject);
+
+    // Tab counts & active tab state
+    const artifactsList = activeCtx.artifacts || [];
+    const toolsList = activeCtx.toolCalls || [];
+    const assetsList = activeCtx.assets || [];
+    const turnsList = activeCtx.recentTurns || [];
+    $('inspector-count-artifacts').textContent = String(artifactsList.length);
+    $('inspector-count-tools').textContent = String(toolsList.length);
+    $('inspector-count-assets').textContent = String(assetsList.length + turnsList.length);
+    $('inspector-badge-handoff').textContent = activeCtx.customHandoffText ? 'Edited' : 'Auto';
 
     document.querySelectorAll('[data-inspector-tab]').forEach((btn) => {
       const selected = btn.dataset.inspectorTab === activeInspectorTab;
@@ -2462,98 +2614,544 @@
       btn.setAttribute('aria-selected', String(selected));
       btn.tabIndex = selected ? 0 : -1;
     });
-    for (const tab of ['artifacts', 'tools', 'assets']) {
+    for (const tab of ['artifacts', 'tools', 'assets', 'handoff']) {
       $(`inspector-pane-${tab}`).classList.toggle('hidden', activeInspectorTab !== tab);
     }
 
     const emptyCard = (msg) => `<div class="inspector-item-card empty">${msg}</div>`;
 
-    setHtml($('inspector-pane-artifacts'), (activeCtx.artifacts && activeCtx.artifacts.length > 0)
-      ? activeCtx.artifacts.map((art) => `
-        <div class="inspector-item-card">
-          <div class="inspector-item-header">
-            <div class="inspector-item-title">
-              <strong>${escapeHtml(art.filename)}</strong>
-              <span class="sso-pill">${plural(art.lineCount || 0, 'line')}</span>
-              ${art.status === 'interrupted' ? '<span class="sso-pill warn">Cut off</span>' : ''}
-            </div>
-            <div class="inspector-item-actions">
-              <button class="banner-btn small" data-copy-artifact="${escapeHtml(art.key)}" type="button">Copy</button>
-              <button class="banner-btn small" data-remove-artifact="${escapeHtml(art.key)}" type="button">Remove</button>
-            </div>
+    // 1. Code & files pane
+    if (!artifactEditorState) {
+      const artHeader = `
+        <div class="inspector-pane-head">
+          <span class="inspector-sub-note">Code, drafts, Markdown chapters, and files captured from AI replies or added by you.</span>
+          <div class="inspector-item-actions">
+            <button class="banner-btn small" data-art-action="import-file" type="button">Import file</button>
+            <button class="banner-btn primary small" data-art-action="new" type="button">+ Add file / text</button>
           </div>
-          <pre class="inspector-code-block">${escapeHtml(art.content || '')}</pre>
-        </div>`).join('')
-      : emptyCard('Nothing yet. Code and files the AI writes will show up here.'));
-
-    setHtml($('inspector-pane-tools'), (activeCtx.toolCalls && activeCtx.toolCalls.length > 0)
-      ? activeCtx.toolCalls.map((tc) => `
-        <div class="inspector-item-card">
-          <div class="inspector-item-header">
-            <div class="inspector-item-title">
-              <strong>${escapeHtml(tc.title || tc.toolName)}</strong>
-              <span class="sso-pill ${tc.status === 'complete' ? 'provider-ok' : 'warn'}">${tc.status === 'complete' ? 'Finished' : 'Cut off'}</span>
+        </div>`;
+      const artCards = artifactsList.length > 0
+        ? artifactsList.map((art) => `
+          <div class="inspector-item-card">
+            <div class="inspector-item-header">
+              <div class="inspector-item-title">
+                <strong>${escapeHtml(art.filename)}</strong>
+                ${art.language ? `<span class="sso-pill">${escapeHtml(art.language)}</span>` : ''}
+                <span class="sso-pill">v${art.version || 1} · ${plural(art.lineCount || 0, 'line')}</span>
+                <span class="sso-pill">${escapeHtml(providerOrSourceLabel(art.providerId))}</span>
+                ${art.status === 'interrupted' ? '<span class="sso-pill warn">Cut off</span>' : ''}
+              </div>
+              <div class="inspector-item-actions">
+                <button class="banner-btn small" data-edit-artifact="${escapeHtml(art.key)}" type="button">Edit</button>
+                <button class="banner-btn small" data-copy-artifact="${escapeHtml(art.key)}" type="button">Copy</button>
+                <button class="banner-btn small" data-download-artifact="${escapeHtml(art.key)}" type="button">Save file</button>
+                <button class="banner-btn small" data-remove-artifact="${escapeHtml(art.key)}" type="button">Remove</button>
+              </div>
             </div>
-          </div>
-          ${tc.inputScript ? `<pre class="inspector-code-block">${escapeHtml(tc.inputScript)}</pre>` : ''}
-          ${tc.output ? `<div class="inspector-output">Result: ${escapeHtml(tc.output.slice(0, 500))}</div>` : ''}
-        </div>`).join('')
-      : emptyCard('Nothing yet. Scripts the AI runs will show up here.'));
+            <pre class="inspector-code-block">${escapeHtml(art.content || '')}</pre>
+          </div>`).join('')
+        : emptyCard('Nothing yet. Code, Markdown chapters, and files the AI writes (or that you add above) will show up here.');
+      setHtml($('inspector-pane-artifacts'), artHeader + artCards);
+    }
 
-    const assetsHtml = (activeCtx.assets && activeCtx.assets.length > 0)
-      ? activeCtx.assets.map((a) => {
-        const statusLabel = a.kind === 'generated'
-          ? '<span class="sso-pill provider-ok">Created</span>'
-          : (a.purposeStatus === 'served' || a.purposeStatus === 'superseded'
-            ? '<span class="sso-pill">Served</span>'
-            : '<span class="sso-pill provider-ok">Active</span>');
+    // 2. Scripts pane
+    if (!scriptEditorState) {
+      const toolsHeader = `
+        <div class="inspector-pane-head">
+          <span class="inspector-sub-note">Python, Bash, data-analysis, and document-generation scripts run during this project.</span>
+          <div class="inspector-item-actions">
+            <button class="banner-btn primary small" data-script-action="new" type="button">+ Add script</button>
+          </div>
+        </div>`;
+      const toolsCards = toolsList.length > 0
+        ? toolsList.map((tc) => `
+          <div class="inspector-item-card">
+            <div class="inspector-item-header">
+              <div class="inspector-item-title">
+                <strong>${escapeHtml(tc.title || tc.toolName || 'script')}</strong>
+                ${tc.language ? `<span class="sso-pill">${escapeHtml(tc.language)}</span>` : ''}
+                <span class="sso-pill">${escapeHtml(providerOrSourceLabel(tc.providerId))}</span>
+                <span class="sso-pill ${tc.status === 'complete' ? 'provider-ok' : 'warn'}">${tc.status === 'complete' ? 'Finished' : 'Cut off'}</span>
+              </div>
+              <div class="inspector-item-actions">
+                <button class="banner-btn small" data-edit-script="${escapeHtml(tc.id)}" type="button">Edit</button>
+                <button class="banner-btn small" data-copy-script="${escapeHtml(tc.id)}" type="button">Copy</button>
+                <button class="banner-btn small" data-remove-script="${escapeHtml(tc.id)}" type="button">Remove</button>
+              </div>
+            </div>
+            ${tc.inputScript ? `<pre class="inspector-code-block">${escapeHtml(tc.inputScript)}</pre>` : ''}
+            ${tc.output ? `<div class="inspector-output">Result: ${escapeHtml(tc.output.slice(0, 800))}</div>` : ''}
+          </div>`).join('')
+        : emptyCard('Nothing yet. Python/Bash analysis scripts the AI runs (or scripts you add above) will show up here.');
+      setHtml($('inspector-pane-tools'), toolsHeader + toolsCards);
+    }
+
+    // 3. Uploads & history pane
+    const uploadsHeader = `
+      <div class="inspector-pane-head">
+        <span class="inspector-section-title">Uploaded &amp; generated files (${assetsList.length})</span>
+        <div class="inspector-item-actions">
+          <button class="banner-btn primary small" data-asset-action="upload" type="button">+ Upload files</button>
+        </div>
+      </div>`;
+    const assetsHtml = assetsList.length > 0
+      ? assetsList.map((a) => {
+        const isActiveForHandoff = a.kind === 'generated'
+          ? (a.purposeStatus !== 'served' && a.purposeStatus !== 'superseded')
+          : (a.purposeStatus !== 'served' && a.purposeStatus !== 'superseded');
+        const kindBadge = a.kind === 'generated'
+          ? '<span class="sso-pill provider-ok">Created by AI</span>'
+          : '<span class="sso-pill">Uploaded</span>';
+        const handoffBadge = isActiveForHandoff
+          ? '<span class="sso-pill provider-ok">Included in handoff</span>'
+          : '<span class="sso-pill">Skipped (already used)</span>';
         const reasonMeta = a.purposeReason || a.intent || '';
+        const sizeLabel = a.sizeBytes >= 1024 * 1024
+          ? `${(a.sizeBytes / (1024 * 1024)).toFixed(2)} MB`
+          : `${Math.max(1, Math.round((a.sizeBytes || 0) / 1024))} KB`;
         return `
         <div class="inspector-item-card">
           <div class="inspector-item-header">
             <div class="inspector-item-title">
               <strong>${escapeHtml(a.filename)}</strong>
-              ${statusLabel}
+              ${kindBadge}
+              ${handoffBadge}
+              <span class="sso-pill">${escapeHtml(sizeLabel)}</span>
+              <span class="sso-pill">${escapeHtml(providerOrSourceLabel(a.providerId))}</span>
             </div>
-            <span class="sso-pill">${Math.max(1, Math.round((a.sizeBytes || 0) / 1024))} KB</span>
+            <div class="inspector-item-actions">
+              <button class="banner-btn small" data-toggle-asset-status="${escapeHtml(a.id)}" data-next-status="${isActiveForHandoff ? 'served' : 'active'}" type="button">${isActiveForHandoff ? 'Skip in handoff' : 'Include in handoff'}</button>
+              ${(a.hasDiskFile || a.textPreview) ? `<button class="banner-btn small" data-download-asset="${escapeHtml(a.id)}" type="button">Save file</button>` : ''}
+              <button class="banner-btn small" data-remove-asset="${escapeHtml(a.id)}" type="button">Remove</button>
+            </div>
           </div>
           ${reasonMeta ? `<div class="inspector-output">${escapeHtml(reasonMeta)}</div>` : ''}
-          ${a.textPreview ? `<pre class="inspector-code-block">${escapeHtml(a.textPreview)}</pre>` : ''}
+          ${a.textPreview ? `<pre class="inspector-code-block">${escapeHtml(a.textPreview.slice(0, 1200))}</pre>` : ''}
         </div>`;
       }).join('')
-      : '';
-    const turnsHtml = (activeCtx.recentTurns && activeCtx.recentTurns.length > 0)
-      ? `<div class="inspector-item-card">
-          <strong>Recent messages</strong>
-          <div class="inspector-turns">
-            ${activeCtx.recentTurns.map((t) => `<div><span class="sso-pill">${escapeHtml(providerName(t.providerId))}</span> ${escapeHtml(t.rawSummary || t.text || '')}</div>`).join('')}
-          </div>
+      : emptyCard('No uploaded or generated files yet. Upload .docx, .pdf, images, datasets, or drafts to share them across every AI.');
+
+    const historyHeader = `
+      <div class="inspector-pane-head" style="margin-top:6px;">
+        <span class="inspector-section-title">Conversation history (${activeCtx.turnCount || turnsList.length})</span>
+        ${turnsList.length > 0 ? '<button class="banner-btn small" data-clear-turns="1" type="button">Clear history</button>' : ''}
+      </div>`;
+    const turnsHtml = turnsList.length > 0
+      ? `<div class="inspector-turns">
+          ${turnsList.map((t) => {
+            const isUser = t.role === 'user';
+            const who = isUser ? 'You' : providerOrSourceLabel(t.providerId);
+            const fullBody = String(t.text || t.rawText || t.rawSummary || '').trim();
+            const timeStr = formatShortTime(t.timestamp);
+            return `
+            <div class="inspector-turn-card">
+              <div class="inspector-turn-top">
+                <div class="inspector-item-title">
+                  <span class="sso-pill ${isUser ? '' : 'provider-ok'}">${escapeHtml(who)} · ${escapeHtml(isUser ? 'Prompt' : 'Reply')}</span>
+                  ${t.role !== 'user' && t.providerId ? `<span class="sso-pill">via ${escapeHtml(providerOrSourceLabel(t.providerId))}</span>` : ''}
+                  ${t.status === 'interrupted' ? '<span class="sso-pill warn">Cut off</span>' : ''}
+                  ${timeStr ? `<span class="inspector-sub-note mono-num">${escapeHtml(timeStr)}</span>` : ''}
+                </div>
+                <div class="inspector-item-actions">
+                  <button class="banner-btn small" data-copy-turn="${escapeHtml(t.id)}" type="button">Copy</button>
+                  <button class="banner-btn small" data-remove-turn="${escapeHtml(t.id)}" type="button">Remove</button>
+                </div>
+              </div>
+              <div class="inspector-turn-text">${escapeHtml(fullBody)}</div>
+            </div>`;
+          }).join('')}
         </div>`
-      : '';
-    setHtml($('inspector-pane-assets'), (assetsHtml + turnsHtml) || emptyCard('Nothing yet. Files you upload and your recent messages will show up here.'));
+      : emptyCard('No recorded messages yet. Chat with any AI and your conversation milestones will appear here.');
+    setHtml($('inspector-pane-assets'), uploadsHeader + assetsHtml + historyHeader + turnsHtml);
+
+    // 4. Handoff prompt pane
+    refreshInspectorHandoffPreview({ forceOverwrite: forceHandoffRefresh });
+  }
+
+  function renderArtifactInlineEditor() {
+    if (!artifactEditorState) return;
+    const isEdit = Boolean(artifactEditorState.originalKey);
+    setHtml($('inspector-pane-artifacts'), `
+      <div class="inspector-inline-form">
+        <strong>${isEdit ? `Edit ${escapeHtml(artifactEditorState.filename)}` : 'Add file, code, or chapter draft'}</strong>
+        <div class="inspector-inline-row">
+          <input type="text" data-art-field="filename" placeholder="Filename (e.g. chapter_3_draft.md, styles.css, notes.txt)" value="${escapeHtml(artifactEditorState.filename || '')}" />
+        </div>
+        <textarea data-art-field="content" rows="11" placeholder="Paste or write your document, chapter text, or code here...">${escapeHtml(artifactEditorState.content || '')}</textarea>
+        <div class="inspector-pane-head">
+          <span class="inspector-sub-note">Saved files are automatically shared in handoffs to other AIs and accounts.</span>
+          <div class="inspector-item-actions">
+            <button class="banner-btn small" data-art-action="cancel-edit" type="button">Cancel</button>
+            <button class="banner-btn primary small" data-art-action="save-edit" type="button">${isEdit ? 'Save changes' : 'Add to project'}</button>
+          </div>
+        </div>
+      </div>
+    `);
+  }
+
+  function renderScriptInlineEditor() {
+    if (!scriptEditorState) return;
+    const isEdit = Boolean(scriptEditorState.toolCallId);
+    const curLang = scriptEditorState.language || 'python';
+    setHtml($('inspector-pane-tools'), `
+      <div class="inspector-inline-form">
+        <strong>${isEdit ? 'Edit script' : 'Add script'}</strong>
+        <div class="inspector-inline-row">
+          <input type="text" data-script-field="title" placeholder="Title or filename (e.g. build_thesis_docx.py, clean_survey.py)" value="${escapeHtml(scriptEditorState.title || '')}" />
+          <select data-script-field="language">
+            ${['python', 'bash', 'javascript', 'sql', 'r', 'powershell'].map((l) => `<option value="${l}" ${curLang === l ? 'selected' : ''}>${l}</option>`).join('')}
+          </select>
+        </div>
+        <textarea data-script-field="inputScript" rows="9" placeholder="Paste Python, Bash, SQL, or JS script...">${escapeHtml(scriptEditorState.inputScript || '')}</textarea>
+        <textarea data-script-field="output" rows="3" placeholder="Optional output / result summary...">${escapeHtml(scriptEditorState.output || '')}</textarea>
+        <div class="inspector-pane-head">
+          <span class="inspector-sub-note">Scripts are included when handing off analytical or file-generation tasks.</span>
+          <div class="inspector-item-actions">
+            <button class="banner-btn small" data-script-action="cancel-edit" type="button">Cancel</button>
+            <button class="banner-btn primary small" data-script-action="save-edit" type="button">${isEdit ? 'Save script' : 'Add script'}</button>
+          </div>
+        </div>
+      </div>
+    `);
   }
 
   document.querySelectorAll('[data-inspector-tab]').forEach((btn) => {
     btn.addEventListener('click', () => {
       activeInspectorTab = btn.dataset.inspectorTab;
+      artifactEditorState = null;
+      scriptEditorState = null;
       renderProjectInspectorContent();
     });
   });
 
+  $('inspector-project-switcher').addEventListener('change', async (e) => {
+    const chosenId = e.target.value;
+    artifactEditorState = null;
+    scriptEditorState = null;
+    handoffTextareaDirty = false;
+    if (chosenId === 'ephemeral_active') {
+      await window.aiHub.startEphemeralSession({ resetEphemeral: false, startNewChat: false });
+    } else {
+      await window.aiHub.selectProject({ projectId: chosenId, startNewChat: false });
+    }
+    renderProjectInspectorContent({ populateInputs: true, forceHandoffRefresh: true });
+  });
+
+  $('btn-inspector-new-project').addEventListener('click', () => openNewProjectModal({ adopt: false }));
+  $('btn-inspector-close-project').addEventListener('click', async () => {
+    await window.aiHub.startEphemeralSession({ resetEphemeral: false, startNewChat: true });
+    closeModal();
+    showToast('Project closed. You are in a fresh chat now.', 'info');
+  });
+
   $('inspector-pane-artifacts').addEventListener('click', async (e) => {
+    const pane = $('inspector-pane-artifacts');
+    const actBtn = e.target.closest('[data-art-action]');
+    if (actBtn) {
+      const act = actBtn.dataset.artAction;
+      if (act === 'new') {
+        artifactEditorState = { originalKey: null, filename: '', content: '' };
+        renderArtifactInlineEditor();
+        const fnInput = pane.querySelector('[data-art-field="filename"]');
+        if (fnInput) fnInput.focus();
+      } else if (act === 'import-file') {
+        $('inspector-artifact-file-input').value = '';
+        $('inspector-artifact-file-input').click();
+      } else if (act === 'cancel-edit') {
+        artifactEditorState = null;
+        renderProjectInspectorContent();
+      } else if (act === 'save-edit') {
+        const filename = (pane.querySelector('[data-art-field="filename"]')?.value || '').trim() || 'notes.md';
+        const content = (pane.querySelector('[data-art-field="content"]')?.value || '').trimEnd();
+        if (!content) {
+          showToast('File content cannot be empty', 'warning');
+          return;
+        }
+        const originalKey = artifactEditorState ? artifactEditorState.originalKey : null;
+        artifactEditorState = null;
+        await window.aiHub.saveContextArtifact({
+          contextId: $('inspect-context-id').value,
+          originalKey,
+          filename,
+          content
+        });
+        await refreshInspectorHandoffPreview({ forceOverwrite: !handoffTextareaDirty });
+        showToast(`Saved ${filename}`, 'success');
+      }
+      return;
+    }
+
+    const editBtn = e.target.closest('[data-edit-artifact]');
+    if (editBtn) {
+      const art = (snapshot.context.activeContext.artifacts || []).find((a) => a.key === editBtn.dataset.editArtifact);
+      if (art) {
+        artifactEditorState = {
+          originalKey: art.key,
+          filename: art.filename || art.key,
+          content: art.content || ''
+        };
+        renderArtifactInlineEditor();
+      }
+      return;
+    }
+
     const copyBtn = e.target.closest('[data-copy-artifact]');
     if (copyBtn) {
-      const art = snapshot.context.activeContext.artifacts.find((a) => a.key === copyBtn.dataset.copyArtifact);
+      const art = (snapshot.context.activeContext.artifacts || []).find((a) => a.key === copyBtn.dataset.copyArtifact);
       if (art && art.content) {
         await navigator.clipboard.writeText(art.content);
         showToast(`Copied ${art.filename}`, 'success');
       }
       return;
     }
+
+    const dlBtn = e.target.closest('[data-download-artifact]');
+    if (dlBtn) {
+      const res = await window.aiHub.downloadContextItem({
+        contextId: $('inspect-context-id').value,
+        artifactKey: dlBtn.dataset.downloadArtifact
+      });
+      if (res && res.saved) showToast(`Saved ${res.filename}`, 'success');
+      return;
+    }
+
     const rmBtn = e.target.closest('[data-remove-artifact]');
     if (rmBtn) {
       await window.aiHub.removeContextArtifact($('inspect-context-id').value, rmBtn.dataset.removeArtifact);
-      showToast('Removed', 'info');
+      await refreshInspectorHandoffPreview({ forceOverwrite: !handoffTextareaDirty });
+      showToast('Removed file', 'info');
+    }
+  });
+
+  $('inspector-artifact-file-input').addEventListener('change', async (e) => {
+    const files = [...(e.target.files || [])];
+    if (files.length === 0) return;
+    let imported = 0;
+    for (const file of files) {
+      if (file.size > 5 * 1024 * 1024) continue;
+      const content = await file.text();
+      if (!content.trim()) continue;
+      await window.aiHub.saveContextArtifact({
+        contextId: $('inspect-context-id').value,
+        filename: file.name,
+        content
+      });
+      imported++;
+    }
+    if (imported > 0) {
+      await refreshInspectorHandoffPreview({ forceOverwrite: !handoffTextareaDirty });
+      showToast(`Imported ${plural(imported, 'file')} into Code & files`, 'success');
+    }
+  });
+
+  $('inspector-pane-tools').addEventListener('click', async (e) => {
+    const pane = $('inspector-pane-tools');
+    const actBtn = e.target.closest('[data-script-action]');
+    if (actBtn) {
+      const act = actBtn.dataset.scriptAction;
+      if (act === 'new') {
+        scriptEditorState = { toolCallId: null, title: '', language: 'python', inputScript: '', output: '' };
+        renderScriptInlineEditor();
+        const titleInput = pane.querySelector('[data-script-field="title"]');
+        if (titleInput) titleInput.focus();
+      } else if (act === 'cancel-edit') {
+        scriptEditorState = null;
+        renderProjectInspectorContent();
+      } else if (act === 'save-edit') {
+        const title = (pane.querySelector('[data-script-field="title"]')?.value || '').trim();
+        const language = (pane.querySelector('[data-script-field="language"]')?.value || 'python').trim();
+        const inputScript = (pane.querySelector('[data-script-field="inputScript"]')?.value || '').trim();
+        const output = (pane.querySelector('[data-script-field="output"]')?.value || '').trim();
+        if (!inputScript && !output) {
+          showToast('Script code cannot be empty', 'warning');
+          return;
+        }
+        const toolCallId = scriptEditorState ? scriptEditorState.toolCallId : null;
+        scriptEditorState = null;
+        await window.aiHub.saveContextScript({
+          contextId: $('inspect-context-id').value,
+          toolCallId,
+          title,
+          toolName: language,
+          language,
+          inputScript,
+          output
+        });
+        await refreshInspectorHandoffPreview({ forceOverwrite: !handoffTextareaDirty });
+        showToast('Saved script', 'success');
+      }
+      return;
+    }
+
+    const editBtn = e.target.closest('[data-edit-script]');
+    if (editBtn) {
+      const tc = (snapshot.context.activeContext.toolCalls || []).find((t) => t.id === editBtn.dataset.editScript);
+      if (tc) {
+        scriptEditorState = {
+          toolCallId: tc.id,
+          title: tc.title || tc.toolName || '',
+          language: tc.language || 'python',
+          inputScript: tc.inputScript || '',
+          output: tc.output || ''
+        };
+        renderScriptInlineEditor();
+      }
+      return;
+    }
+
+    const copyBtn = e.target.closest('[data-copy-script]');
+    if (copyBtn) {
+      const tc = (snapshot.context.activeContext.toolCalls || []).find((t) => t.id === copyBtn.dataset.copyScript);
+      if (tc && (tc.inputScript || tc.output)) {
+        await navigator.clipboard.writeText(tc.inputScript || tc.output);
+        showToast('Copied script', 'success');
+      }
+      return;
+    }
+
+    const rmBtn = e.target.closest('[data-remove-script]');
+    if (rmBtn) {
+      await window.aiHub.removeContextScript($('inspect-context-id').value, rmBtn.dataset.removeScript);
+      await refreshInspectorHandoffPreview({ forceOverwrite: !handoffTextareaDirty });
+      showToast('Removed script', 'info');
+    }
+  });
+
+  $('inspector-pane-assets').addEventListener('click', async (e) => {
+    const uploadBtn = e.target.closest('[data-asset-action="upload"]');
+    if (uploadBtn) {
+      $('inspector-upload-file-input').value = '';
+      $('inspector-upload-file-input').click();
+      return;
+    }
+
+    const toggleBtn = e.target.closest('[data-toggle-asset-status]');
+    if (toggleBtn) {
+      const nextStatus = toggleBtn.dataset.nextStatus || 'active';
+      await window.aiHub.updateContextAssetStatus(
+        $('inspect-context-id').value,
+        toggleBtn.dataset.toggleAssetStatus,
+        nextStatus
+      );
+      await refreshInspectorHandoffPreview({ forceOverwrite: !handoffTextareaDirty });
+      showToast(nextStatus === 'active' ? 'File will be included in handoffs' : 'File skipped from handoffs', 'info');
+      return;
+    }
+
+    const dlAssetBtn = e.target.closest('[data-download-asset]');
+    if (dlAssetBtn) {
+      const res = await window.aiHub.downloadContextItem({
+        contextId: $('inspect-context-id').value,
+        assetId: dlAssetBtn.dataset.downloadAsset
+      });
+      if (res && res.saved) showToast(`Saved ${res.filename}`, 'success');
+      return;
+    }
+
+    const rmAssetBtn = e.target.closest('[data-remove-asset]');
+    if (rmAssetBtn) {
+      await window.aiHub.removeContextAsset($('inspect-context-id').value, rmAssetBtn.dataset.removeAsset);
+      await refreshInspectorHandoffPreview({ forceOverwrite: !handoffTextareaDirty });
+      showToast('Removed file', 'info');
+      return;
+    }
+
+    const copyTurnBtn = e.target.closest('[data-copy-turn]');
+    if (copyTurnBtn) {
+      const turn = (snapshot.context.activeContext.recentTurns || []).find((t) => t.id === copyTurnBtn.dataset.copyTurn);
+      if (turn) {
+        await navigator.clipboard.writeText(turn.rawText || turn.text || turn.rawSummary || '');
+        showToast('Copied message', 'success');
+      }
+      return;
+    }
+
+    const rmTurnBtn = e.target.closest('[data-remove-turn]');
+    if (rmTurnBtn) {
+      await window.aiHub.removeContextTurn($('inspect-context-id').value, rmTurnBtn.dataset.removeTurn);
+      await refreshInspectorHandoffPreview({ forceOverwrite: !handoffTextareaDirty });
+      showToast('Removed message from history', 'info');
+      return;
+    }
+
+    const clearTurnsBtn = e.target.closest('[data-clear-turns]');
+    if (clearTurnsBtn) {
+      if (window.confirm('Clear all recorded messages from this project\'s conversation history? (Saved files, scripts, and uploads will be kept.)')) {
+        await window.aiHub.removeContextTurn($('inspect-context-id').value, '__all__');
+        await refreshInspectorHandoffPreview({ forceOverwrite: !handoffTextareaDirty });
+        showToast('Cleared conversation history', 'info');
+      }
+    }
+  });
+
+  $('inspector-upload-file-input').addEventListener('change', async (e) => {
+    const files = [...(e.target.files || [])];
+    if (files.length === 0) return;
+    let uploadedCount = 0;
+    for (const file of files) {
+      if (file.size > 10 * 1024 * 1024) {
+        showToast(`${file.name} exceeds the 10 MB project attachment limit`, 'warning');
+        continue;
+      }
+      const base64Data = await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(file);
+      });
+      if (!base64Data) continue;
+      await window.aiHub.uploadContextAsset({
+        contextId: $('inspect-context-id').value,
+        filename: file.name,
+        mimeType: file.type || '',
+        base64Data
+      });
+      uploadedCount++;
+    }
+    if (uploadedCount > 0) {
+      await refreshInspectorHandoffPreview({ forceOverwrite: !handoffTextareaDirty });
+      showToast(`Uploaded ${plural(uploadedCount, 'file')} to project`, 'success');
+    }
+  });
+
+  $('inspect-handoff-textarea').addEventListener('input', () => {
+    handoffTextareaDirty = true;
+    const chars = ($('inspect-handoff-textarea').value || '').length;
+    const estTokens = chars > 0 ? Math.max(1, Math.ceil(chars / 4)) : 0;
+    $('inspector-handoff-stats').textContent = `${chars.toLocaleString()} chars · ~${estTokens.toLocaleString()} tokens (unsaved edits)`;
+  });
+
+  $('btn-save-handoff-prompt').addEventListener('click', async () => {
+    const customText = $('inspect-handoff-textarea').value.trim();
+    await window.aiHub.saveContextHandoffPrompt($('inspect-context-id').value, customText || null);
+    handoffTextareaDirty = false;
+    await refreshInspectorHandoffPreview({ forceOverwrite: true });
+    showToast(
+      customText ? 'Custom handoff prompt saved — all next AI switches will use it' : 'Reverted to auto-generated handoff prompt',
+      'success'
+    );
+  });
+
+  $('btn-reset-handoff-prompt').addEventListener('click', async () => {
+    await window.aiHub.saveContextHandoffPrompt($('inspect-context-id').value, null);
+    handoffTextareaDirty = false;
+    await refreshInspectorHandoffPreview({ forceOverwrite: true });
+    showToast('Reset to auto-generated handoff prompt', 'info');
+  });
+
+  $('btn-send-handoff-now').addEventListener('click', async () => {
+    const contextId = $('inspect-context-id').value;
+    if (handoffTextareaDirty) {
+      const customText = $('inspect-handoff-textarea').value.trim();
+      await window.aiHub.saveContextHandoffPrompt(contextId, customText || null);
+      handoffTextareaDirty = false;
+    }
+    closeModal();
+    const res = await window.aiHub.sendProjectHandoffNow({ contextId });
+    if (res && res.ok) {
+      showToast('Handoff prompt and files sent to current AI', 'success');
+    } else if (res && res.error) {
+      showToast(res.error, 'warning');
     }
   });
 
@@ -2565,17 +3163,28 @@
     };
     const name = $('inspect-project-name').value.trim();
     if (name) patch.name = name;
+    if (handoffTextareaDirty) {
+      patch.customHandoffText = $('inspect-handoff-textarea').value.trim() || null;
+      handoffTextareaDirty = false;
+    }
     await window.aiHub.updateProject($('inspect-context-id').value, patch);
-    showToast('Saved', 'success');
+    await refreshInspectorHandoffPreview({ forceOverwrite: true });
+    showToast('Project details saved', 'success');
   });
 
   $('btn-promote-from-inspector').addEventListener('click', () => openNewProjectModal({ adopt: true }));
 
   $('btn-copy-context-brief').addEventListener('click', async () => {
+    const editorVal = ($('inspect-handoff-textarea').value || '').trim();
+    if (editorVal) {
+      await navigator.clipboard.writeText(editorVal);
+      showToast('Handoff prompt copied to clipboard', 'success');
+      return;
+    }
     const bundle = await window.aiHub.exportProjectBundle($('inspect-context-id').value);
     if (bundle && bundle.markdownBrief) {
       await navigator.clipboard.writeText(bundle.markdownBrief);
-      showToast('Summary copied. You can paste it into any chat.', 'success');
+      showToast('Handoff prompt copied to clipboard', 'success');
     } else {
       showToast('Nothing to copy yet', 'warning');
     }
