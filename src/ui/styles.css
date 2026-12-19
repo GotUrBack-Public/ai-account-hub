@@ -3030,6 +3030,13 @@ input[type="password"] {
 }
 
 /* Direct-Chat Native Agent Slim Top Bar & Drop-down Approval Dock */
+#agent-engine-card .agent-roster-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+}
+
 .agent-top-bar {
   display: flex;
   align-items: center;

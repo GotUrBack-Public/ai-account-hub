@@ -1299,6 +1299,8 @@
     $('pref-autoconnect-sso').checked = Boolean(snapshot.preferences.autoConnectSso !== false);
     $('pref-autoswitch-limit').checked = Boolean(snapshot.preferences.autoSwitchOnLimitDetected);
     $('pref-sync-providers').checked = Boolean(snapshot.preferences.syncAccountSwitchAcrossProviders);
+    $('pref-collapse-ai-sidebar').checked = Boolean(snapshot.preferences.collapseAiSidebarByDefault !== false);
+    $('pref-collapse-app-sidebar').checked = Boolean(snapshot.preferences.sidebarCollapsed);
 
     const select = $('pref-signin-browser');
     select.innerHTML = '<option value="auto">Loading...</option>';
@@ -1364,6 +1366,8 @@
       autoConnectSso: $('pref-autoconnect-sso').checked,
       autoSwitchOnLimitDetected: $('pref-autoswitch-limit').checked,
       syncAccountSwitchAcrossProviders: $('pref-sync-providers').checked,
+      collapseAiSidebarByDefault: $('pref-collapse-ai-sidebar').checked,
+      sidebarCollapsed: $('pref-collapse-app-sidebar').checked,
       signInBrowser: browserPreferenceToSave()
     });
     closeModal();
@@ -1627,45 +1631,22 @@
     const hasDir = Boolean(st.workspaceDir);
     const isDirectMode = vis.isDirectMode;
 
-    // 0. Direct-Chat Slim Top Bar + Drop-down Approval Dock (shown right above native Claude/ChatGPT/Gemini!)
-    const showTopBar = isDirectMode && hasDir;
-    agentTopBarEl.classList.toggle('hidden', !showTopBar);
-    if (showTopBar) {
-      const armed = st.directAgentEnabled !== false;
-      agentTopDotEl.style.background = armed ? (st.busy ? '#f59e0b' : '#10b981') : '#717682';
-      agentTopFolderBtn.textContent = st.workspaceName || st.workspaceDir;
-      agentTopFolderBtn.title = `Open ${st.workspaceDir}`;
-      agentTopStatsEl.textContent = sum ? `${plural(sum.total_files, 'file')} · ${sum.total_size}` : '';
-      agentTopActivityEl.textContent = armed ? (st.activity || 'Ready') : 'Paused';
-      agentTopActivityEl.classList.toggle('busy', Boolean(armed && st.busy));
-      chkAgentTopTokenSaver.checked = st.tokenSaver !== false;
-      chkAgentTopAutoApply.checked = Boolean(st.autoApplySafeEdits);
-      const threadBytes = Number(st.activeThreadBytes) || 0;
-      const showFreshBtn = threadBytes >= 1500;
-      btnAgentTopFreshChat.classList.toggle('hidden', !showFreshBtn);
-      btnAgentTopFreshChat.classList.toggle('warn', Boolean(st.activeThreadHeavy));
-      if (showFreshBtn) {
-        btnAgentTopFreshChat.textContent = st.activeThreadHeavy
-          ? `Reset chat (${formatBytesShort(threadBytes)})`
-          : `Fresh chat · ${formatBytesShort(threadBytes)}`;
-      }
-      btnAgentTopUndo.classList.toggle('hidden', !st.latestUndoableTx);
-      if (st.latestUndoableTx) {
-        btnAgentTopUndo.dataset.txId = st.latestUndoableTx.id;
-        btnAgentTopUndo.title = `Undo: ${st.latestUndoableTx.summary}`;
-      }
-      btnAgentTopStop.classList.toggle('hidden', !st.busy);
-      btnAgentTopToggle.textContent = armed ? 'Agent ON' : 'Paused';
-      btnAgentTopToggle.classList.toggle('primary', armed);
-    }
+    // 0. Keep the persistent Direct-Chat top bar hidden so nothing sits under the toolbar above the AI;
+    //    all Direct-Chat Agent controls live in the Agent sidebar tab, and the approval dock only drops
+    //    down when an active armed Agent turn specifically requires approval or shows a result.
+    agentTopBarEl.classList.add('hidden');
 
-    // Drop-down dock only opens when approval, detected files, image preview, or command output is active
-    const showTopPlan = isDirectMode && Boolean(st.pendingPlan);
-    const showTopCmd = isDirectMode && Boolean(st.pendingCommand);
-    const showTopDraft = isDirectMode && Boolean(st.detectedDirectDraft && !st.pendingPlan && !st.busy);
-    const showTopResult = isDirectMode && !showTopPlan && !showTopCmd && Boolean(st.lastImagePreview || st.lastCommandOutput);
+    const directArmed = isDirectMode && hasDir && st.directAgentEnabled !== false;
+    const showTopPlan = directArmed && Boolean(st.pendingPlan);
+    const showTopCmd = directArmed && Boolean(st.pendingCommand);
+    const showTopDraft = directArmed && Boolean(st.detectedDirectDraft && !st.pendingPlan && !st.busy);
+    const showTopResult = directArmed && !showTopPlan && !showTopCmd && Boolean(st.lastImagePreview || st.lastCommandOutput);
     const anyTopDock = showTopPlan || showTopCmd || showTopDraft || showTopResult;
+    const prevDockHidden = agentTopDockEl.classList.contains('hidden');
     agentTopDockEl.classList.toggle('hidden', !anyTopDock);
+    if (prevDockHidden !== !anyTopDock) {
+      requestAnimationFrame(syncStageBounds);
+    }
 
     agentTopPlanEl.classList.toggle('hidden', !showTopPlan);
     if (showTopPlan) {
@@ -1787,8 +1768,19 @@
       ${st.transport === 'api'
         ? '<div class="active-ctx-actions"><button class="banner-btn" data-agent-action="open-api-modal" type="button">Configure API</button></div>'
         : (st.layoutMode !== 'split'
-          ? `<div class="active-ctx-actions">
+          ? `<div class="agent-roster-toggles">
+              <label class="inline-toggle agent-mini-toggle" title="Pre-load small/mentioned files on Turn 1, skip redundant confirmation turns after apply, and trim tool outputs to save free quota">
+                <input type="checkbox" data-agent-toggle="tokenSaver" ${st.tokenSaver !== false ? 'checked' : ''} />
+                <span>Token-Saver</span>
+              </label>
+              <label class="inline-toggle agent-mini-toggle" title="Auto-apply safe file writes and patches (always backed up for Undo; deletes and commands still ask)">
+                <input type="checkbox" data-agent-toggle="autoApplySafeEdits" ${st.autoApplySafeEdits ? 'checked' : ''} />
+                <span>Auto-apply</span>
+              </label>
+            </div>
+            <div class="active-ctx-actions">
               <button class="banner-btn ${st.directAgentEnabled !== false ? 'primary' : ''}" data-agent-action="toggle-direct" type="button">${st.directAgentEnabled !== false ? 'Agent active in chat' : 'Agent paused'}</button>
+              ${st.busy ? '<button class="banner-btn danger" data-agent-action="stop-run" type="button">Stop</button>' : ''}
             </div>`
           : '')}
     `);
@@ -2282,7 +2274,11 @@
         agentState = await window.aiHub.agentRefreshWorkspace();
         renderAgentUi();
       } else if (act === 'open-api-modal') openAgentApiModal();
-      else if (act === 'toggle-direct') {
+      else if (act === 'stop-run') {
+        agentState = await window.aiHub.agentStopRun();
+        agentStreamingText = '';
+        renderAgentUi();
+      } else if (act === 'toggle-direct') {
         const nextEnabled = !(agentState && agentState.directAgentEnabled !== false);
         agentState = await window.aiHub.agentUpdateConfig({ directAgentEnabled: nextEnabled });
         renderAgentUi();
@@ -2350,6 +2346,15 @@
   }
 
   sidebarPaneAgent.addEventListener('click', handleAgentActionClick);
+  sidebarPaneAgent.addEventListener('change', async (e) => {
+    const toggleEl = e.target.closest('[data-agent-toggle]');
+    if (!toggleEl) return;
+    const key = toggleEl.dataset.agentToggle;
+    if (key === 'tokenSaver' || key === 'autoApplySafeEdits') {
+      agentState = await window.aiHub.agentUpdateConfig({ [key]: Boolean(toggleEl.checked) });
+      renderAgentUi();
+    }
+  });
   agentWorkspaceEl.addEventListener('click', handleAgentActionClick);
 
   activeContextCardEl.addEventListener('click', async (e) => {

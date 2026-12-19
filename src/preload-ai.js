@@ -23,6 +23,9 @@ const {
   getLimitTextPattern,
   hasPageVerdict,
   decidePageAuthState,
+  classifySidebarButtonAction,
+  looksLikeSidebarToggleIcon,
+  isExpandedLeftSidebarRect,
   SIGN_IN_BUTTON_TEXT
 } = require('./providers/selectors');
 
@@ -36,13 +39,15 @@ const PROVIDER_ID = parseArg('--ai-hub-provider-id=');
 const INITIAL_EMAIL = parseArg('--ai-hub-account-email=');
 const INITIAL_HAS_GOOGLE = parseArg('--ai-hub-has-google-sso=') === '1';
 const INITIAL_AUTOCONNECT = parseArg('--ai-hub-autoconnect-sso=') !== '0';
+const INITIAL_COLLAPSE_AI_SIDEBAR = parseArg('--ai-hub-collapse-ai-sidebar=') !== '0';
 
 let accountConfig = {
   email: INITIAL_EMAIL || '',
   autoFillLoginEmail: true,
   hasGoogleSso: INITIAL_HAS_GOOGLE,
   isProviderAuthed: false,
-  autoConnectSso: INITIAL_AUTOCONNECT
+  autoConnectSso: INITIAL_AUTOCONNECT,
+  collapseAiSidebarByDefault: INITIAL_COLLAPSE_AI_SIDEBAR
 };
 
 let contextSyncMeta = {
@@ -82,10 +87,23 @@ let sseActiveUntil = 0;
 
 ipcRenderer.on('ai-view:config', (_event, cfg) => {
   if (cfg && typeof cfg === 'object') {
+    const prevCollapseAiSidebar = accountConfig.collapseAiSidebarByDefault !== false;
     accountConfig = { ...accountConfig, ...cfg };
     // The app now counts this account as signed out (e.g. its login cookie was deleted):
     // check the page again instead of trusting an old confirmation
     if (cfg.isProviderAuthed === false) liveAuthConfirmed = false;
+    if (
+      cfg.collapseNow === true ||
+      (!prevCollapseAiSidebar && accountConfig.collapseAiSidebarByDefault !== false)
+    ) {
+      resetAiSidebarAutoCollapse({ clearUserTouch: cfg.collapseNow === true });
+      tryAutoCollapseAiSidebar();
+    } else if (
+      accountConfig.collapseAiSidebarByDefault !== false &&
+      aiSidebarAutoCollapseState === 'pending'
+    ) {
+      tryAutoCollapseAiSidebar();
+    }
     tryAutoFillLoginEmail();
     tryAutoConnectGoogleSso();
   }
@@ -2893,6 +2911,15 @@ function isInPageNewChatTrigger(target) {
 }
 
 function installInteractionListeners() {
+  // 0. If the user explicitly clicks the AI's own sidebar toggle button, respect their choice and stop auto-collapsing
+  document.addEventListener('pointerdown', (e) => {
+    if (!e.isTrusted) return;
+    if (isAiSidebarControlTarget(e.target)) {
+      aiSidebarUserTouched = true;
+      aiSidebarAutoCollapseState = 'user-touched';
+    }
+  }, true);
+
   // 1. Capture file uploads, drops, and pasted files (skip our own handoff attachment injection)
   document.addEventListener('change', (e) => {
     if (handoffInProgress) return;
@@ -3543,6 +3570,358 @@ function checkPageAuthState() {
   });
 }
 
+/* Collapse each AI site's own left sidebar once on load (keeping AI Account Hub's app sidebar
+   open) so the chat area has more room. Stops as soon as the sidebar is collapsed or the user
+   clicks the AI's sidebar toggle, so manually reopening it is always respected. */
+let aiSidebarAutoCollapseState = 'pending'; // 'pending' | 'done' | 'user-touched'
+let aiSidebarUserTouched = false;
+let aiSidebarCollapseAttempts = 0;
+let aiSidebarLastClickAt = 0;
+let aiSidebarComposerSeenAt = 0;
+let aiSidebarCompletedInDesktopMode = null;
+let aiSidebarResizeTimer = null;
+
+function resetAiSidebarAutoCollapse({ clearUserTouch = false } = {}) {
+  if (clearUserTouch) {
+    aiSidebarUserTouched = false;
+  }
+  if (aiSidebarUserTouched) return;
+  aiSidebarAutoCollapseState = 'pending';
+  aiSidebarCollapseAttempts = 0;
+  aiSidebarLastClickAt = 0;
+  aiSidebarComposerSeenAt = 0;
+}
+
+// Unlike general buttons, sidebar pin/collapse buttons on Claude, DeepSeek, and ChatGPT often
+// stay at CSS opacity: 0 until hover while still having a real layout box and click handler.
+function isSidebarControlRenderable(el) {
+  if (!el || el.disabled) return false;
+  if (
+    typeof el.getAttribute === 'function' &&
+    (el.getAttribute('aria-disabled') === 'true' || el.getAttribute('aria-hidden') === 'true')
+  ) {
+    return false;
+  }
+  const style = window.getComputedStyle(el);
+  if (style.display === 'none' || style.visibility === 'hidden') return false;
+  const rect = el.getBoundingClientRect();
+  return rect.width >= 6 && rect.height >= 6;
+}
+
+function isAiSidebarControlTarget(target) {
+  if (!target || typeof target.closest !== 'function') return false;
+  const host = window.location.hostname;
+  for (const sel of getSelectors('sidebarCollapseButton', host)) {
+    try {
+      if (target.closest(sel)) return true;
+    } catch (_) {}
+  }
+  const btn = target.closest('button, [role="button"], .ds-icon-button, [data-sidebar="trigger"]');
+  if (btn) {
+    const rect = btn.getBoundingClientRect();
+    if (rect.top <= 96 && rect.left <= 360 && rect.width <= 64 && rect.height <= 64) {
+      const svg = btn.querySelector('svg');
+      if (
+        svg &&
+        looksLikeSidebarToggleIcon({
+          svgHtml: svg.outerHTML || '',
+          className: `${btn.className || ''} ${svg.getAttribute('class') || ''}`,
+          labelText: `${btn.getAttribute('aria-label') || ''} ${btn.getAttribute('title') || ''} ${btn.innerText || ''}`
+        })
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function checkElementAsExpandedSidebar(el, viewportWidth) {
+  if (!el || typeof el.getBoundingClientRect !== 'function') return null;
+  const style = window.getComputedStyle(el);
+  if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return null;
+  const rect = el.getBoundingClientRect();
+  if (
+    isExpandedLeftSidebarRect({
+      left: rect.left,
+      right: rect.right,
+      width: rect.width,
+      height: rect.height,
+      viewportWidth,
+      stateAttr: typeof el.getAttribute === 'function' ? el.getAttribute('data-state') || '' : '',
+      ariaHidden: typeof el.getAttribute === 'function' ? el.getAttribute('aria-hidden') || '' : ''
+    })
+  ) {
+    return el;
+  }
+  return null;
+}
+
+function findExpandedAiSidebarElement(composerEl = null) {
+  if (!document || !document.body) return null;
+  const host = window.location.hostname;
+  const viewportWidth = window.innerWidth || 1200;
+
+  for (const sel of getSelectors('sidebarContainer', host)) {
+    let nodes;
+    try {
+      nodes = document.querySelectorAll(sel);
+    } catch (_) {
+      continue;
+    }
+    for (const el of nodes) {
+      const hit = checkElementAsExpandedSidebar(el, viewportWidth);
+      if (hit) return hit;
+      // Custom Angular/Web-Component hosts (e.g. <bard-sidenav>) often have 0x0 inline host rects while their child holds the box
+      if (el && el.firstElementChild) {
+        const childHit = checkElementAsExpandedSidebar(el.firstElementChild, viewportWidth);
+        if (childHit) return childHit;
+      }
+    }
+  }
+
+  // Structural fallback: walk up from the prompt composer to find a left sibling sidebar column
+  // (catches CSS-module SPAs like DeepSeek/Qwen even if class names are hashed)
+  const editor = composerEl || findComposerElement();
+  if (editor) {
+    let cur = editor;
+    for (let depth = 0; cur && cur !== document.body && depth < 14; depth += 1) {
+      const r = cur.getBoundingClientRect();
+      if (r.left >= 160 && r.left <= 520 && r.height >= 200) {
+        const prev = cur.previousElementSibling;
+        const siblingHit = checkElementAsExpandedSidebar(prev, viewportWidth);
+        if (siblingHit) return siblingHit;
+      }
+      cur = cur.parentElement;
+    }
+  }
+
+  return null;
+}
+
+function findStructuralSidebarToggle(sidebarEl) {
+  if (!sidebarEl || !document || !document.body) return null;
+  const sRect = sidebarEl.getBoundingClientRect();
+  const candidates = document.querySelectorAll(
+    'button, [role="button"], .ds-icon-button, [data-sidebar="trigger"], [tabindex="0"]'
+  );
+  for (const el of candidates) {
+    if (!isSidebarControlRenderable(el)) continue;
+    if (el.tagName === 'A' || (typeof el.closest === 'function' && el.closest('a[href]'))) continue;
+    if (isInPageNewChatTrigger(el)) continue;
+
+    const rect = el.getBoundingClientRect();
+    const inTopBand = rect.top >= -4 && rect.top <= 96;
+    const inBottomBand = rect.top >= sRect.bottom - 88 && rect.bottom <= sRect.bottom + 12;
+    if (!inTopBand && !inBottomBand) continue;
+    if (rect.left < -8 || rect.right > sRect.right + 64) continue;
+    if (rect.width < 14 || rect.width > 64 || rect.height < 14 || rect.height > 64) continue;
+
+    const visibleText = (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+    if (visibleText.length > 2) continue;
+
+    const label = typeof el.getAttribute === 'function' ? el.getAttribute('aria-label') || '' : '';
+    const title = typeof el.getAttribute === 'function' ? el.getAttribute('title') || '' : '';
+    const testId =
+      typeof el.getAttribute === 'function'
+        ? el.getAttribute('data-testid') || el.getAttribute('data-test-id') || ''
+        : '';
+    const ariaExpanded = typeof el.getAttribute === 'function' ? el.getAttribute('aria-expanded') : null;
+    if (classifySidebarButtonAction({ label, title, testId, ariaExpanded }) === 'open') continue;
+
+    const svg = typeof el.querySelector === 'function' ? el.querySelector('svg') : null;
+    if (!svg) continue;
+
+    if (
+      looksLikeSidebarToggleIcon({
+        svgHtml: svg.outerHTML || '',
+        className: `${el.className || ''} ${svg.getAttribute('class') || ''}`,
+        labelText: `${label} ${title} ${testId} ${visibleText}`
+      })
+    ) {
+      return { btn: el, action: 'toggle', ariaExpanded };
+    }
+  }
+  return null;
+}
+
+function findAiSidebarCollapseCandidate(expandedSidebarEl = null) {
+  if (!document || !document.body) return null;
+  const host = window.location.hostname;
+  let fallbackToggle = null;
+  for (const sel of getSelectors('sidebarCollapseButton', host)) {
+    let nodes;
+    try {
+      nodes = document.querySelectorAll(sel);
+    } catch (_) {
+      continue;
+    }
+    for (const btn of nodes) {
+      if (!isSidebarControlRenderable(btn)) continue;
+      if (isInPageNewChatTrigger(btn)) continue;
+      const ariaExpanded = typeof btn.getAttribute === 'function' ? btn.getAttribute('aria-expanded') : null;
+      const action = classifySidebarButtonAction({
+        label: typeof btn.getAttribute === 'function' ? btn.getAttribute('aria-label') || '' : '',
+        title: typeof btn.getAttribute === 'function' ? btn.getAttribute('title') || '' : '',
+        testId:
+          typeof btn.getAttribute === 'function'
+            ? btn.getAttribute('data-testid') ||
+              btn.getAttribute('data-test-id') ||
+              btn.getAttribute('mattooltip') ||
+              ''
+            : '',
+        ariaExpanded
+      });
+      if (action === 'open') continue;
+      if (action === 'close') return { btn, action: 'close', ariaExpanded };
+      if (!fallbackToggle) fallbackToggle = { btn, action: 'toggle', ariaExpanded };
+    }
+  }
+  if (fallbackToggle) return fallbackToggle;
+  if (expandedSidebarEl) return findStructuralSidebarToggle(expandedSidebarEl);
+  return null;
+}
+
+function triggerSidebarCollapseClickInMainWorld(btn, sidebarEl, useFullPointerSequence = false) {
+  if (!btn) return;
+  const btnToken = `aihub_sb_btn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const sideToken = sidebarEl ? `aihub_sb_box_${Date.now()}_${Math.random().toString(36).slice(2, 7)}` : '';
+  try {
+    btn.setAttribute('data-ai-hub-sb-btn', btnToken);
+    if (sidebarEl && sideToken && typeof sidebarEl.setAttribute === 'function') {
+      sidebarEl.setAttribute('data-ai-hub-sb-box', sideToken);
+    }
+    const script = `(() => {
+      const el = document.querySelector('[data-ai-hub-sb-btn="${btnToken}"]');
+      if (el) {
+        if (${useFullPointerSequence ? 'true' : 'false'}) {
+          const r = el.getBoundingClientRect();
+          const cx = r.left + r.width / 2;
+          const cy = r.top + r.height / 2;
+          const opts = { bubbles: true, cancelable: true, view: window, clientX: cx, clientY: cy, button: 0 };
+          try { el.dispatchEvent(new PointerEvent('pointerdown', opts)); } catch (_) {}
+          try { el.dispatchEvent(new MouseEvent('mousedown', opts)); } catch (_) {}
+          try { el.dispatchEvent(new PointerEvent('pointerup', opts)); } catch (_) {}
+          try { el.dispatchEvent(new MouseEvent('mouseup', opts)); } catch (_) {}
+        }
+        if (typeof el.click === 'function') {
+          el.click();
+        } else {
+          el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+        }
+      }
+      ${
+        sideToken
+          ? `const box = document.querySelector('[data-ai-hub-sb-box="${sideToken}"]');
+      if (box) {
+        try { box.dispatchEvent(new PointerEvent('pointerleave', { bubbles: false })); } catch (_) {}
+        try { box.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false })); } catch (_) {}
+      }`
+          : ''
+      }
+    })()`;
+    webFrame
+      .executeJavaScript(script, true)
+      .catch(() => {
+        try {
+          btn.click();
+        } catch (_) {}
+      })
+      .finally(() => {
+        try {
+          btn.removeAttribute('data-ai-hub-sb-btn');
+        } catch (_) {}
+        if (sidebarEl && sideToken && typeof sidebarEl.removeAttribute === 'function') {
+          try {
+            sidebarEl.removeAttribute('data-ai-hub-sb-box');
+          } catch (_) {}
+        }
+      });
+  } catch (_) {
+    try {
+      btn.click();
+    } catch (_) {}
+  }
+}
+
+function tryAutoCollapseAiSidebar() {
+  if (accountConfig.collapseAiSidebarByDefault === false) return;
+  if (aiSidebarUserTouched) return;
+  if (!document || !document.body) return;
+
+  // Wait until the WebContentsView has real visible bounds on screen (protects 0x0 prewarmed views)
+  if (
+    document.visibilityState === 'hidden' ||
+    (window.innerWidth || 0) < 320 ||
+    (window.innerHeight || 0) < 240
+  ) {
+    return;
+  }
+
+  const isDesktopWidth = (window.innerWidth || 0) >= 1024;
+  if (
+    aiSidebarAutoCollapseState === 'done' &&
+    aiSidebarCompletedInDesktopMode === false &&
+    isDesktopWidth
+  ) {
+    // Crossing into >=1024px causes SPAs like ChatGPT/Claude to auto-open their desktop sidebar: collapse once
+    resetAiSidebarAutoCollapse();
+  }
+
+  if (aiSidebarAutoCollapseState !== 'pending') return;
+
+  const { hostname, pathname } = window.location;
+  const provider = providerForHostname(hostname);
+  if (!provider || provider !== PROVIDER_ID) return;
+  if (!isChatPagePath(provider, pathname)) return;
+  if (hasHumanVerificationGate()) return;
+
+  const composerEl = findComposerElement();
+  if (!composerEl) return;
+
+  const now = Date.now();
+  if (!aiSidebarComposerSeenAt) aiSidebarComposerSeenAt = now;
+
+  const expandedSidebarEl = findExpandedAiSidebarElement(composerEl);
+  const expandedSidebar = Boolean(expandedSidebarEl);
+  const candidate = findAiSidebarCollapseCandidate(expandedSidebarEl);
+
+  if (aiSidebarCollapseAttempts > 0) {
+    if (!expandedSidebar && (!candidate || candidate.action !== 'close')) {
+      aiSidebarAutoCollapseState = 'done';
+      aiSidebarCompletedInDesktopMode = isDesktopWidth;
+      return;
+    }
+    if (now - aiSidebarLastClickAt < 1100) return;
+    if (aiSidebarCollapseAttempts >= 3) {
+      aiSidebarAutoCollapseState = 'done';
+      aiSidebarCompletedInDesktopMode = isDesktopWidth;
+      return;
+    }
+  }
+
+  const shouldClick = Boolean(
+    candidate &&
+      (candidate.action === 'close' ||
+        (candidate.action === 'toggle' &&
+          (expandedSidebar || String(candidate.ariaExpanded || '').toLowerCase() === 'true')))
+  );
+
+  if (shouldClick) {
+    const useFullPointerSequence = aiSidebarCollapseAttempts >= 1;
+    aiSidebarCollapseAttempts += 1;
+    aiSidebarLastClickAt = now;
+    triggerSidebarCollapseClickInMainWorld(candidate.btn, expandedSidebarEl, useFullPointerSequence);
+    setTimeout(tryAutoCollapseAiSidebar, 1200);
+    return;
+  }
+
+  if ((!expandedSidebar && now - aiSidebarComposerSeenAt >= 3500) || now - aiSidebarComposerSeenAt >= 12000) {
+    aiSidebarAutoCollapseState = 'done';
+    aiSidebarCompletedInDesktopMode = isDesktopWidth;
+  }
+}
+
 function runPeriodicChecks() {
   // If user navigated to a brand-new blank chat, clear direct-agent seeded flag so next turn seeds cleanly
   const curHref = window.location.href || '';
@@ -3570,6 +3949,9 @@ function runPeriodicChecks() {
   tryDetectSignedInEmail();
   scanForUsageAndRateLimits();
   captureDomConversationProgress({ forceFlushPartial: false });
+  try {
+    tryAutoCollapseAiSidebar();
+  } catch (_) {}
   try {
     checkPageAuthState();
   } catch (_) {}
@@ -3616,6 +3998,18 @@ window.addEventListener('DOMContentLoaded', () => {
   } catch (_) {}
   installInteractionListeners();
   ipcRenderer.send('ai-view:ready', { accountId: ACCOUNT_ID, providerId: PROVIDER_ID });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      setTimeout(tryAutoCollapseAiSidebar, 200);
+    }
+  });
+  window.addEventListener('resize', () => {
+    if (aiSidebarResizeTimer) clearTimeout(aiSidebarResizeTimer);
+    aiSidebarResizeTimer = setTimeout(tryAutoCollapseAiSidebar, 250);
+  });
+  setTimeout(tryAutoCollapseAiSidebar, 450);
+  setTimeout(tryAutoCollapseAiSidebar, 1100);
+  setTimeout(tryAutoCollapseAiSidebar, 2100);
   setTimeout(runPeriodicChecks, 500);
   setTimeout(runPeriodicChecks, 1800);
   setInterval(runPeriodicChecks, 2800);

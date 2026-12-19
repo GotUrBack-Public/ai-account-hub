@@ -2344,3 +2344,22 @@ test('getPreviousAccount remembers the last account so the shortcut can toggle b
   assert.notEqual(a2.id, store.getPreviousAccount('claude').id);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('AI sidebar collapses by default while the app sidebar stays open by default', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-sidebar-pref-'));
+  try {
+    const store = new AccountStore(path.join(dir, 'state.json'));
+    assert.equal(store.state.preferences.sidebarCollapsed, false);
+    assert.equal(store.state.preferences.collapseAiSidebarByDefault, true);
+
+    store.updatePreferences({ collapseAiSidebarByDefault: false });
+    assert.equal(store.state.preferences.collapseAiSidebarByDefault, false);
+
+    // Reload from disk to verify persistence and normalization
+    const reloaded = new AccountStore(path.join(dir, 'state.json'));
+    assert.equal(reloaded.state.preferences.sidebarCollapsed, false);
+    assert.equal(reloaded.state.preferences.collapseAiSidebarByDefault, false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

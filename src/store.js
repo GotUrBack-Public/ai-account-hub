@@ -286,6 +286,7 @@ class AccountStore {
       activeAccountByProvider: Object.fromEntries(PROVIDER_IDS.map((pid) => [pid, firstAccount.id])),
       preferences: {
         sidebarCollapsed: false,
+        collapseAiSidebarByDefault: true,
         autoSwitchOnLimitDetected: false,
         autoAdvanceRapidAdd: false,
         autoFillLoginEmail: true,
