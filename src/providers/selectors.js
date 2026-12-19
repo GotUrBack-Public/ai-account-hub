@@ -144,6 +144,138 @@ const SELECTORS = {
       'input[name="username"]:not([disabled]):not([readonly])',
       'input#email-input:not([disabled]):not([readonly])'
     ]
+  },
+
+  // Left-side navigation container inside each AI website (measured to tell expanded vs collapsed)
+  sidebarContainer: {
+    claude: [
+      'nav[aria-label*="Sidebar" i]',
+      'nav[data-testid*="sidebar" i]',
+      '[data-testid="sidebar"]',
+      '[data-testid*="page-sidebar" i]',
+      'aside',
+      'nav'
+    ],
+    gpt: [
+      '#stage-slideover-sidebar',
+      'nav[aria-label*="Chat history" i]',
+      '[data-testid="sidebar"]',
+      '[data-testid*="stage-sidebar" i]',
+      'aside',
+      'nav'
+    ],
+    gemini: [
+      '.sidenav-with-history-container',
+      'bard-sidenav-content',
+      'side-navigation-content',
+      'bard-sidenav > *',
+      'side-navigation-v2 > *',
+      'bard-sidenav',
+      'side-navigation-v2',
+      'mat-sidenav',
+      '[data-test-id*="sidenav" i]',
+      'nav[aria-label*="navigation" i]',
+      'aside'
+    ],
+    deepseek: [
+      '[class*="sidebar" i]',
+      '[class*="sider" i]',
+      'aside',
+      'nav'
+    ],
+    qwen: [
+      '#sidebar',
+      'aside[class*="sidebar" i]',
+      '[class*="sidebar" i]',
+      '[class*="sider" i]',
+      'aside',
+      'nav'
+    ],
+    grok: [
+      '[data-sidebar="sidebar"]',
+      '[data-testid*="sidebar" i]',
+      'aside',
+      'nav',
+      '[class*="sidebar" i]'
+    ]
+  },
+
+  // Button that closes or toggles each AI website's own left sidebar (explicit close buttons first)
+  sidebarCollapseButton: {
+    claude: [
+      'button[aria-label="Close sidebar"]',
+      'button[aria-label="Collapse sidebar"]',
+      'button[aria-label="Unpin sidebar"]',
+      'button[aria-label*="Close sidebar" i]',
+      'button[aria-label*="Collapse sidebar" i]',
+      'button[aria-label*="Hide sidebar" i]',
+      'button[aria-label*="Unpin sidebar" i]',
+      'button[data-testid="pin-sidebar-toggle"]',
+      'button[data-testid*="close-sidebar" i]',
+      'button[data-testid*="sidebar-toggle" i]',
+      'button[data-sidebar="trigger"]',
+      'button[aria-label="Sidebar"]',
+      'button[aria-label*="Toggle sidebar" i]'
+    ],
+    gpt: [
+      'button[data-testid="close-sidebar-button"]',
+      'button[aria-label="Close sidebar"]',
+      'button[aria-label*="Close sidebar" i]',
+      'button[aria-label*="Collapse sidebar" i]',
+      'button[aria-label*="Hide sidebar" i]',
+      '#stage-slideover-sidebar button[aria-controls="stage-slideover-sidebar"]',
+      'button[aria-controls="stage-slideover-sidebar"][aria-expanded="true"]',
+      'button[data-testid="sidebar-toggle-button"]',
+      'button[data-sidebar="trigger"]',
+      'button[aria-label*="Toggle sidebar" i]'
+    ],
+    gemini: [
+      'button[aria-label="Collapse menu"]',
+      'button[aria-label="Hide menu"]',
+      'button[aria-label="Close menu"]',
+      'button[mattooltip*="Collapse menu" i]',
+      'button[mattooltip*="Hide menu" i]',
+      'button[data-test-id="side-nav-menu-button"]',
+      '[data-test-id="side-nav-menu-button"] button',
+      'button[aria-label="Main menu"]',
+      'button[aria-label*="Main menu" i]',
+      'button[mattooltip*="Main menu" i]'
+    ],
+    deepseek: [
+      'button[aria-label*="Close sidebar" i]',
+      'button[aria-label*="Collapse sidebar" i]',
+      'button[aria-label*="Hide sidebar" i]',
+      '[role="button"][aria-label*="Close sidebar" i]',
+      '[role="button"][aria-label*="Collapse sidebar" i]',
+      '[title*="Close sidebar" i]',
+      '[title*="Collapse" i]',
+      '[data-testid*="close-sidebar" i]',
+      '[data-testid*="sidebar-toggle" i]',
+      '[class*="sidebar" i] button[class*="toggle" i]',
+      '[class*="sidebar" i] button[class*="collapse" i]'
+    ],
+    qwen: [
+      'button[aria-label*="Close sidebar" i]',
+      'button[aria-label*="Collapse sidebar" i]',
+      'button[aria-label*="Hide sidebar" i]',
+      '[role="button"][aria-label*="Close sidebar" i]',
+      '[role="button"][aria-label*="Collapse sidebar" i]',
+      '[title*="Close sidebar" i]',
+      '[title*="Collapse" i]',
+      '[data-testid*="close-sidebar" i]',
+      '[data-testid*="sidebar-toggle" i]',
+      'button[aria-label*="Toggle sidebar" i]'
+    ],
+    grok: [
+      'button[aria-label="Close sidebar"]',
+      'button[aria-label="Collapse sidebar"]',
+      'button[aria-label*="Close sidebar" i]',
+      'button[aria-label*="Collapse sidebar" i]',
+      'button[aria-label*="Hide sidebar" i]',
+      '[data-sidebar="trigger"]',
+      'button[aria-label="Toggle Sidebar"]',
+      'button[aria-label*="Toggle sidebar" i]'
+    ]
   }
 };
 
@@ -296,6 +428,98 @@ function createSelectorHealthTracker({ failAfter = 3 } = {}) {
   };
 }
 
+/**
+ * Classifies a candidate AI-page sidebar button so auto-collapse never accidentally opens an
+ * already-collapsed sidebar:
+ * - 'open':   explicitly opens/expands or has aria-expanded="false" -> never click
+ * - 'close':  explicitly closes/collapses/hides -> safe to click when visible
+ * - 'toggle': generic toggle -> click only when aria-expanded="true" or an expanded left sidebar is measured
+ * @returns {'open' | 'close' | 'toggle'}
+ */
+function classifySidebarButtonAction({ label = '', title = '', testId = '', ariaExpanded = null } = {}) {
+  const expanded = ariaExpanded == null ? '' : String(ariaExpanded).trim().toLowerCase();
+  const humanText = `${label || ''} ${title || ''}`.trim();
+  const combined = `${humanText} ${testId || ''}`.trim();
+  if (/(?:^|[\s_-])(?:open|expand|show)(?:[\s_-]|$)|展开|打开/i.test(combined)) {
+    return 'open';
+  }
+  if (/\bpin\s+sidebar\b/i.test(humanText) && !/\bunpin\b/i.test(humanText)) {
+    return 'open';
+  }
+  if (expanded === 'false') {
+    return 'open';
+  }
+  if (/(?:^|[\s_-])(?:close|collapse|hide|unpin)(?:[\s_-]|$)|收起|关闭/i.test(combined)) {
+    return 'close';
+  }
+  return 'toggle';
+}
+
+const FORBIDDEN_SIDEBAR_BTN_RE =
+  /\b(?:new[\s_-]*chat|compose|create|plus|add|search|find|magnifying|explore|upgrade|pricing|plan|setting|gear|cog|profile|account|avatar|user|logout|sign[\s_-]*out|delete|trash|rename|edit|pencil|pen|share|export|download|upload|attach|paperclip|help|question|feedback|thumb|copy|voice|mic|audio|send|stop|model)\b|新建|开启新对话|搜索|设置|分享|删除/i;
+
+/**
+ * Recognizes an icon-only sidebar/panel-left toggle SVG inside a confirmed expanded left sidebar
+ * header (when tooltips only mount on hover so no aria-label/title is present in the DOM yet),
+ * while strictly rejecting New Chat, Search, Settings, Profile, and other action icons.
+ */
+function looksLikeSidebarToggleIcon({ svgHtml = '', className = '', labelText = '' } = {}) {
+  const meta = `${labelText || ''} ${className || ''}`;
+  if (FORBIDDEN_SIDEBAR_BTN_RE.test(meta) || FORBIDDEN_SIDEBAR_BTN_RE.test(svgHtml)) {
+    return false;
+  }
+  if (
+    /(?:panel[-_]?left|sidebar|side[-_]?nav|sidenav|layout[-_]?sidebar|collapse|menu[-_]?fold|dock[-_]?left)/i.test(
+      `${className || ''} ${svgHtml || ''}`
+    )
+  ) {
+    return true;
+  }
+  const svg = String(svgHtml || '');
+  if (!/<svg\b/i.test(svg) || /<circle\b/i.test(svg)) {
+    return false;
+  }
+  const rectCount = (svg.match(/<rect\b/gi) || []).length;
+  if (rectCount >= 2) return true;
+  if (rectCount === 1) {
+    if (/<line\b/i.test(svg)) return true;
+    if (
+      /\bM\s*(?:7|8|9|9\.5|10|14|15)(?:\.\d+)?[\s,]*(?:3|4|5)(?:\.\d+)?\s*(?:v\s*(?:14|15|16|17|18)|V\s*(?:18|19|20|21)|L\s*(?:7|8|9|9\.5|10|14|15)(?:\.\d+)?[\s,]*(?:18|19|20|21))/i.test(
+        svg
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * True when a DOM rect looks like an expanded vertical sidebar anchored to the left edge
+ * (wider than a collapsed icon rail, taller than a top header bar, and not hidden/offscreen).
+ */
+function isExpandedLeftSidebarRect({
+  left = 0,
+  right = 0,
+  width = 0,
+  height = 0,
+  viewportWidth = 1200,
+  stateAttr = '',
+  ariaHidden = ''
+} = {}) {
+  if (String(ariaHidden || '').toLowerCase() === 'true') return false;
+  if (/^(collapsed|closed|hidden)$/i.test(String(stateAttr || '').trim())) return false;
+  const maxSidebarWidth = Math.min(520, Math.max(280, (viewportWidth || 1200) * 0.55));
+  return (
+    height >= 200 &&
+    left >= -24 &&
+    left <= 80 &&
+    right >= 160 &&
+    width >= 160 &&
+    width <= maxSidebarWidth
+  );
+}
+
 module.exports = {
   PROVIDER_HOSTS,
   SELECTORS,
@@ -305,6 +529,9 @@ module.exports = {
   usesPageAuth,
   hasPageVerdict,
   decidePageAuthState,
+  classifySidebarButtonAction,
+  looksLikeSidebarToggleIcon,
+  isExpandedLeftSidebarRect,
   providerForHostname,
   getSelectors,
   isChatPagePath,

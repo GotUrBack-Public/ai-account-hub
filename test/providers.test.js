@@ -13,6 +13,9 @@ const {
   getSelectors,
   isChatPagePath,
   isConversationPath,
+  classifySidebarButtonAction,
+  looksLikeSidebarToggleIcon,
+  isExpandedLeftSidebarRect,
   createSelectorHealthTracker
 } = require('../src/providers/selectors');
 const { AccountStore } = require('../src/store');
@@ -168,4 +171,76 @@ test('an unparseable reset message falls back to an estimate', () => {
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test('AI sidebar auto-collapse classifies close/open/toggle buttons and expanded left rects safely', () => {
+  // Never click explicit open/expand buttons or buttons with aria-expanded="false"
+  assert.equal(classifySidebarButtonAction({ label: 'Open sidebar', testId: 'open-sidebar-button' }), 'open');
+  assert.equal(classifySidebarButtonAction({ label: 'Expand menu' }), 'open');
+  assert.equal(classifySidebarButtonAction({ label: 'Pin sidebar' }), 'open');
+  assert.equal(classifySidebarButtonAction({ label: 'Main menu', ariaExpanded: 'false' }), 'open');
+  assert.equal(classifySidebarButtonAction({ label: '展开侧边栏' }), 'open');
+
+  // Explicit close/collapse/hide/unpin buttons are safe to click
+  assert.equal(classifySidebarButtonAction({ testId: 'close-sidebar-button', label: 'Close sidebar' }), 'close');
+  assert.equal(classifySidebarButtonAction({ label: 'Unpin sidebar' }), 'close');
+  assert.equal(classifySidebarButtonAction({ label: 'Collapse menu' }), 'close');
+  assert.equal(classifySidebarButtonAction({ title: 'Hide sidebar' }), 'close');
+  assert.equal(classifySidebarButtonAction({ title: '收起边栏' }), 'close');
+
+  // Generic toggles require expanded sidebar verification before clicking
+  assert.equal(classifySidebarButtonAction({ testId: 'pin-sidebar-toggle', label: 'Sidebar' }), 'toggle');
+  assert.equal(classifySidebarButtonAction({ testId: 'side-nav-menu-button', label: 'Main menu', ariaExpanded: 'true' }), 'toggle');
+  assert.equal(classifySidebarButtonAction({ label: 'Toggle Sidebar' }), 'toggle');
+
+  // Structural SVG fallback matches panel-left / sidebar icons while rejecting New Chat, Search, Settings, Profile
+  assert.equal(
+    looksLikeSidebarToggleIcon({
+      svgHtml: '<svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18"></path></svg>'
+    }),
+    true
+  );
+  assert.equal(
+    looksLikeSidebarToggleIcon({
+      svgHtml: '<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"></rect><line x1="9" y1="3" x2="9" y2="21"></line></svg>'
+    }),
+    true
+  );
+  assert.equal(
+    looksLikeSidebarToggleIcon({
+      className: 'lucide lucide-panel-left-close',
+      svgHtml: '<svg viewBox="0 0 24 24"><path d="M3 3h18v18H3z"/></svg>'
+    }),
+    true
+  );
+  // Reject New Chat square-pen, Search magnifying glass, Settings gear, and labeled New Chat buttons
+  assert.equal(
+    looksLikeSidebarToggleIcon({
+      svgHtml: '<svg viewBox="0 0 24 24"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/></svg>'
+    }),
+    false
+  );
+  assert.equal(
+    looksLikeSidebarToggleIcon({
+      svgHtml: '<svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>'
+    }),
+    false
+  );
+  assert.equal(
+    looksLikeSidebarToggleIcon({
+      labelText: 'New chat',
+      svgHtml: '<svg viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18"></path></svg>'
+    }),
+    false
+  );
+
+  // Expanded left-edge sidebar vs collapsed rail / off-screen drawer / top navbar / full-width container
+  assert.equal(isExpandedLeftSidebarRect({ left: 0, right: 260, width: 260, height: 780, viewportWidth: 1200 }), true);
+  assert.equal(isExpandedLeftSidebarRect({ left: 0, right: 56, width: 56, height: 780, viewportWidth: 1200 }), false);
+  assert.equal(isExpandedLeftSidebarRect({ left: 0, right: 72, width: 72, height: 780, viewportWidth: 1200 }), false);
+  assert.equal(isExpandedLeftSidebarRect({ left: -260, right: 0, width: 260, height: 780, viewportWidth: 1200 }), false);
+  assert.equal(isExpandedLeftSidebarRect({ left: 0, right: 1200, width: 1200, height: 56, viewportWidth: 1200 }), false);
+  assert.equal(isExpandedLeftSidebarRect({ left: 0, right: 900, width: 900, height: 780, viewportWidth: 1200 }), false);
+  assert.equal(isExpandedLeftSidebarRect({ left: 0, right: 260, width: 260, height: 780, viewportWidth: 1200, stateAttr: 'collapsed' }), false);
+  assert.equal(isExpandedLeftSidebarRect({ left: 0, right: 260, width: 260, height: 780, viewportWidth: 1200, ariaHidden: 'true' }), false);
 });

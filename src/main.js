@@ -807,7 +807,7 @@ function attachShortcutHandler(webContents) {
   });
 }
 
-function sendAccountConfigToView(webContents, account, providerId = null) {
+function sendAccountConfigToView(webContents, account, providerId = null, extra = {}) {
   if (!webContents || webContents.isDestroyed() || !account) return;
   const liveAcct = (store && store.getAccountById(account.id)) || account;
   webContents.send('ai-view:config', {
@@ -816,7 +816,9 @@ function sendAccountConfigToView(webContents, account, providerId = null) {
     autoFillLoginEmail: Boolean(store.state.preferences.autoFillLoginEmail),
     hasGoogleSso: Boolean(liveAcct.authStatus && liveAcct.authStatus.google),
     isProviderAuthed: Boolean(providerId && liveAcct.authStatus && liveAcct.authStatus[providerId]),
-    autoConnectSso: Boolean(store.state.preferences.autoConnectSso !== false)
+    autoConnectSso: Boolean(store.state.preferences.autoConnectSso !== false),
+    collapseAiSidebarByDefault: Boolean(store.state.preferences.collapseAiSidebarByDefault !== false),
+    collapseNow: Boolean(extra && extra.collapseNow)
   });
   if (providerId) {
     syncViewContextMeta(webContents, providerId, liveAcct.id);
@@ -1071,7 +1073,8 @@ function getOrCreateView(providerId, account, initialUrl = null) {
     `--ai-hub-provider-id=${providerId}`,
     `--ai-hub-account-email=${acctSnap.email || ''}`,
     `--ai-hub-has-google-sso=${acctSnap.authStatus && acctSnap.authStatus.google ? '1' : '0'}`,
-    `--ai-hub-autoconnect-sso=${store.state.preferences.autoConnectSso !== false ? '1' : '0'}`
+    `--ai-hub-autoconnect-sso=${store.state.preferences.autoConnectSso !== false ? '1' : '0'}`,
+    `--ai-hub-collapse-ai-sidebar=${store.state.preferences.collapseAiSidebarByDefault !== false ? '1' : '0'}`
   ];
 
   const view = new WebContentsView({
@@ -1422,6 +1425,7 @@ function showActiveProviderAccount({ initialUrl = null } = {}) {
   syncViewContextMeta(entry.view.webContents, providerId, account.id);
   // Show the new page first, then hide the old one, so there is no blank flash in between
   applyActiveViewBounds();
+  sendAccountConfigToView(entry.view.webContents, account, providerId);
   if (prevKey && prevKey !== nextKey && viewPool.has(prevKey)) {
     viewPool.get(prevKey).view.setVisible(false);
   }
@@ -2319,9 +2323,10 @@ function registerIpcHandlers() {
 
   ipc.handle('hub:update-preferences', (_e, patch) => {
     store.updatePreferences(patch);
+    const collapseNow = Boolean(patch && patch.collapseAiSidebarByDefault === true);
     for (const entry of viewPool.values()) {
       const acct = store.getAccountById(entry.accountId);
-      if (acct) sendAccountConfigToView(entry.view.webContents, acct, entry.providerId);
+      if (acct) sendAccountConfigToView(entry.view.webContents, acct, entry.providerId, { collapseNow });
     }
     broadcastSnapshot();
     return store.getSnapshot();
