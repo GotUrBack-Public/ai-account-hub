@@ -175,11 +175,32 @@ function isChromiumProfileInUse(userDataDir) {
   }
 }
 
-function buildProviderAppUrl(providerId, baseProviderUrl, account = null) {
+function buildProviderAppUrl(providerId, baseProviderUrl, account = null, options = {}) {
+  const disableAiMemory = Boolean(options && options.disableAiMemory);
   if (providerId === 'gemini' && account && account.email) {
     const cleanEmail = String(account.email).trim();
     if (cleanEmail.includes('@')) {
       return `https://gemini.google.com/app?authuser=${encodeURIComponent(cleanEmail)}`;
+    }
+  }
+  if (disableAiMemory) {
+    if (providerId === 'gpt') {
+      try {
+        const u = new URL(baseProviderUrl);
+        u.searchParams.set('temporary-chat', 'true');
+        return u.toString();
+      } catch (_) {
+        return 'https://chatgpt.com/?temporary-chat=true';
+      }
+    }
+    if (providerId === 'grok') {
+      try {
+        const u = new URL(baseProviderUrl);
+        u.searchParams.set('private', 'true');
+        return u.toString();
+      } catch (_) {
+        return 'https://grok.com/?private=true';
+      }
     }
   }
   return baseProviderUrl;

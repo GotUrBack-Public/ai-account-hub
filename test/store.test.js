@@ -2363,3 +2363,147 @@ test('AI sidebar collapses by default while the app sidebar stays open by defaul
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Project workspace CRUD (Code & files, Scripts, Uploads & history), editable handoff prompt, and first-time no-memory mode', () => {
+  const { FRESH_SESSION_PROMPT_PREFIX } = require('../src/context-engine');
+  const { buildProviderAppUrl } = require('../src/browser-auth');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-proj-crud-'));
+  try {
+    // 1. Default no-memory preference & temporary/private URL builders
+    const store = new AccountStore(path.join(dir, 'state.json'));
+    assert.equal(store.state.preferences.disableAiMemory, true);
+    assert.equal(
+      buildProviderAppUrl('gpt', 'https://chatgpt.com/', null, { disableAiMemory: true }),
+      'https://chatgpt.com/?temporary-chat=true'
+    );
+    assert.equal(
+      buildProviderAppUrl('gpt', 'https://chatgpt.com/', null, { disableAiMemory: false }),
+      'https://chatgpt.com/'
+    );
+    assert.equal(
+      buildProviderAppUrl('grok', 'https://grok.com/', null, { disableAiMemory: true }),
+      'https://grok.com/?private=true'
+    );
+
+    const engine = new ContextEngine(dir);
+    const proj = engine.createProject({
+      name: 'Thesis Revision Chapter 3',
+      objective: 'Revise Chapter 3 methodology and APA 7th edition citations'
+    });
+    engine.updateProject(proj.id, {
+      pinnedConstraints: ['Use formal academic prose', 'Do not invent citations']
+    });
+
+    // Seed metadata alone compiles a valid handoff with first-time memory isolation
+    const initialPreview = engine.compileHandoffForView({
+      providerId: 'preview',
+      accountId: 'preview',
+      contextId: proj.id,
+      isolateMemory: true,
+      ignoreViewSync: true
+    });
+    assert.equal(initialPreview.needed, true);
+    assert.match(initialPreview.handoffText, /Thesis Revision Chapter 3/);
+    assert.match(initialPreview.handoffText, /Memory Policy: Treat this as a fresh first-time session/);
+
+    // 2. Code & files: manual add + rename/edit
+    const draft = engine.upsertManualArtifact(proj.id, {
+      filename: 'chapter3_draft.md',
+      content: '# Chapter 3: Methodology\n\nParticipants were recruited across three cohorts.'
+    });
+    assert.equal(draft.filename, 'chapter3_draft.md');
+    const renamed = engine.upsertManualArtifact(proj.id, {
+      originalKey: draft.key,
+      filename: 'chapter3_v2.md',
+      content: '# Chapter 3: Research Design\n\nMixed-methods sequential explanatory design.'
+    });
+    assert.equal(renamed.filename, 'chapter3_v2.md');
+    assert.equal(Boolean(engine.getActiveContext().artifacts['chapter3_draft.md']), false);
+    assert.equal(Boolean(engine.getActiveContext().artifacts['chapter3_v2.md']), true);
+
+    // 3. Scripts: add, edit, remove
+    const script = engine.upsertManualScript(proj.id, {
+      title: 'format_tables.py',
+      language: 'python',
+      inputScript: 'import docx\nprint("formatting APA tables")',
+      output: 'Formatted 4 tables'
+    });
+    assert.ok(script && script.id);
+    assert.equal(engine.getSnapshot().activeContext.toolCallCount, 1);
+    engine.upsertManualScript(proj.id, {
+      toolCallId: script.id,
+      title: 'format_tables.py',
+      language: 'python',
+      inputScript: 'import docx\nprint("formatting 5 APA tables")',
+      output: 'Formatted 5 tables'
+    });
+    assert.match(engine.getSnapshot().activeContext.toolCalls[0].output, /5 tables/);
+
+    // 4. Uploads & history: upload binary .docx, toggle status, download buffer, remove turn
+    const docxB64 = Buffer.from('PK\x03\x04thesis-chapter-3-docx').toString('base64');
+    const uploaded = engine.recordAsset({
+      contextId: proj.id,
+      filename: 'Thesis_Chapter_3.docx',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      base64Data: docxB64,
+      kind: 'uploaded',
+      purposeStatus: 'active'
+    });
+    assert.ok(uploaded && uploaded.id);
+    const dl = engine.getAssetBuffer(proj.id, uploaded.id);
+    assert.ok(dl && dl.buffer.toString('utf8').includes('thesis-chapter-3-docx'));
+
+    engine.updateAssetStatus(proj.id, uploaded.id, { purposeStatus: 'served' });
+    assert.equal(engine.getSnapshot().activeContext.assets[0].purposeStatus, 'served');
+    engine.updateAssetStatus(proj.id, uploaded.id, { purposeStatus: 'active' });
+    assert.equal(engine.getSnapshot().activeContext.assets[0].purposeStatus, 'active');
+
+    // First-time prefix & custom handoff envelopes are stripped cleanly from recorded user turns
+    const t1 = engine.recordUserTurn({
+      providerId: 'claude',
+      accountId: 'a1',
+      text: `${FRESH_SESSION_PROMPT_PREFIX}Tighten section 3.2 sampling justification`
+    });
+    assert.equal(t1.rawText, 'Tighten section 3.2 sampling justification');
+
+    // 5. Editable handoff prompt overrides handoffText while keeping active file attachments
+    engine.markViewSynced('gpt', 'a2', engine.getActiveContext().revision, proj.id);
+    engine.setCustomHandoffPrompt(
+      proj.id,
+      'Custom Thesis Handoff: Act as a doctoral thesis advisor reviewing Chapter 3 strictly from the attached Thesis_Chapter_3.docx and chapter3_v2.md.'
+    );
+    const customCompiled = engine.compileHandoffForView({
+      providerId: 'gpt',
+      accountId: 'a2',
+      userPrompt: 'Check reliability section 3.4',
+      isolateMemory: true
+    });
+    assert.equal(customCompiled.needed, true);
+    assert.equal(customCompiled.isCustomHandoff, true);
+    assert.match(customCompiled.handoffText, /^Custom Thesis Handoff:/);
+    assert.ok(customCompiled.attachments.some((a) => a.filename === 'Thesis_Chapter_3.docx'));
+    assert.equal(
+      engine.stripInjectedHandoffEnvelope(customCompiled.combinedPrompt),
+      'Check reliability section 3.4'
+    );
+
+    // Resetting custom handoff restores auto-compiled handoff
+    engine.setCustomHandoffPrompt(proj.id, null);
+    const resetCompiled = engine.compileHandoffForView({
+      providerId: 'gemini',
+      accountId: 'a3',
+      userPrompt: 'Continue section 3.5',
+      isolateMemory: true
+    });
+    assert.equal(resetCompiled.isCustomHandoff, false);
+    assert.match(resetCompiled.handoffText, /\[Shared Workspace Context \(Project: Thesis Revision Chapter 3/);
+
+    // Cleanup CRUD methods
+    assert.equal(engine.removeTurn(proj.id, t1.id), true);
+    assert.equal(engine.getSnapshot().activeContext.turnCount, 0);
+    assert.equal(engine.removeToolCall(proj.id, script.id), true);
+    assert.equal(engine.removeAsset(proj.id, uploaded.id), true);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

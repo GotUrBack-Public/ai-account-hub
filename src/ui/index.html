@@ -164,9 +164,13 @@
               <span id="top-usage-badge" class="top-usage-badge fresh">Ready</span>
             </div>
 
-            <button id="top-project-pill" class="chip-btn hidden" type="button" title="Open this project's saved work">
+            <button id="top-project-pill" class="chip-btn top-project-pill" type="button" title="Open project workspace, files, scripts, uploads, and handoff prompt">
               <span id="top-project-dot" class="provider-dot"></span>
               <span id="top-project-name">Project</span>
+              <span id="top-project-badge" class="top-project-badge mono-num hidden">0</span>
+              <svg class="top-project-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="m6 9 6 6 6-6"></path>
+              </svg>
             </button>
 
             <div id="top-handoff-pill" class="top-handoff-pill hidden" role="status" aria-live="polite">
@@ -659,6 +663,13 @@
           </label>
           <label class="setting-row">
             <div>
+              <strong>Fresh first-time responses (disable AI saved memory)</strong>
+              <p>Uses temporary/stateless chat mode and blocks AIs from referencing saved account memories or past conversations outside your active project.</p>
+            </div>
+            <input type="checkbox" id="pref-collapse-no-memory" />
+          </label>
+          <label class="setting-row">
+            <div>
               <strong>Collapse app sidebar</strong>
               <p>Collapses AI Account Hub's own left panel into a compact icon rail (shortcut: Alt+B).</p>
             </div>
@@ -769,12 +780,20 @@
           <h2 id="inspector-modal-title">Project</h2>
           <p id="inspector-modal-subtitle" class="modal-subtitle">Everything saved here is shared with every AI and account.</p>
         </div>
-        <button class="icon-btn modal-close" data-close-modal aria-label="Close">
-          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
-        </button>
+        <div class="inspector-header-controls">
+          <select id="inspector-project-switcher" class="inspector-project-select" aria-label="Switch project"></select>
+          <button id="btn-inspector-new-project" class="banner-btn small" type="button">+ New project</button>
+          <button id="btn-inspector-close-project" class="banner-btn small hidden" type="button">Close project</button>
+          <button id="btn-promote-from-inspector" class="banner-btn primary small hidden" type="button">Save as project</button>
+          <button class="icon-btn modal-close" data-close-modal aria-label="Close">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg>
+          </button>
+        </div>
       </div>
       <div class="modal-body">
         <input type="hidden" id="inspect-context-id" />
+        <input type="file" id="inspector-upload-file-input" class="hidden" multiple />
+        <input type="file" id="inspector-artifact-file-input" class="hidden" multiple accept=".txt,.md,.tex,.rst,.csv,.tsv,.json,.html,.htm,.css,.js,.mjs,.ts,.jsx,.tsx,.py,.sql,.yml,.yaml,.xml,.sh,.toml,.ini,.r,.java,.c,.cpp,.h,.cs,.go,.rs,.php,.rb,.svg" />
 
         <div class="inspector-meta-grid">
           <label class="field-label">Name
@@ -784,26 +803,42 @@
             <input type="text" id="inspect-project-objective" placeholder="The main goal, shared with every AI" />
           </label>
           <label class="field-label" style="grid-column: 1 / -1;">Rules for the AI (one per line)
-            <textarea id="inspect-project-constraints" rows="2" placeholder="Keep answers short&#10;Use simple words"></textarea>
+            <textarea id="inspect-project-constraints" rows="2" placeholder="Keep answers formal and concise&#10;Follow APA 7th edition citations"></textarea>
           </label>
         </div>
 
         <div class="inspector-toolbar">
           <div class="filter-pills" role="tablist" aria-label="Project details sections">
-            <button class="filter-pill active" data-inspector-tab="artifacts" id="inspector-tab-artifacts" role="tab" aria-controls="inspector-pane-artifacts" aria-selected="true" tabindex="0" type="button">Code &amp; files</button>
-            <button class="filter-pill" data-inspector-tab="tools" id="inspector-tab-tools" role="tab" aria-controls="inspector-pane-tools" aria-selected="false" tabindex="-1" type="button">Scripts</button>
-            <button class="filter-pill" data-inspector-tab="assets" id="inspector-tab-assets" role="tab" aria-controls="inspector-pane-assets" aria-selected="false" tabindex="-1" type="button">Uploads &amp; history</button>
+            <button class="filter-pill active" data-inspector-tab="artifacts" id="inspector-tab-artifacts" role="tab" aria-controls="inspector-pane-artifacts" aria-selected="true" tabindex="0" type="button">Code &amp; files <span id="inspector-count-artifacts" class="tab-mini-count mono-num">0</span></button>
+            <button class="filter-pill" data-inspector-tab="tools" id="inspector-tab-tools" role="tab" aria-controls="inspector-pane-tools" aria-selected="false" tabindex="-1" type="button">Scripts <span id="inspector-count-tools" class="tab-mini-count mono-num">0</span></button>
+            <button class="filter-pill" data-inspector-tab="assets" id="inspector-tab-assets" role="tab" aria-controls="inspector-pane-assets" aria-selected="false" tabindex="-1" type="button">Uploads &amp; history <span id="inspector-count-assets" class="tab-mini-count mono-num">0</span></button>
+            <button class="filter-pill" data-inspector-tab="handoff" id="inspector-tab-handoff" role="tab" aria-controls="inspector-pane-handoff" aria-selected="false" tabindex="-1" type="button">Handoff prompt <span id="inspector-badge-handoff" class="tab-mini-count">Auto</span></button>
           </div>
           <div class="inspector-toolbar-actions">
-            <button id="btn-promote-from-inspector" class="banner-btn hidden" type="button">Save as project</button>
-            <button id="btn-copy-context-brief" class="banner-btn" type="button">Copy summary</button>
-            <button id="btn-save-project-details" class="banner-btn primary" type="button">Save</button>
+            <button id="btn-copy-context-brief" class="banner-btn" type="button">Copy handoff</button>
+            <button id="btn-save-project-details" class="banner-btn primary" type="button">Save details</button>
           </div>
         </div>
 
         <div id="inspector-pane-artifacts" role="tabpanel" aria-labelledby="inspector-tab-artifacts" class="inspector-tab-pane"></div>
         <div id="inspector-pane-tools" role="tabpanel" aria-labelledby="inspector-tab-tools" class="inspector-tab-pane hidden"></div>
         <div id="inspector-pane-assets" role="tabpanel" aria-labelledby="inspector-tab-assets" class="inspector-tab-pane hidden"></div>
+        <div id="inspector-pane-handoff" role="tabpanel" aria-labelledby="inspector-tab-handoff" class="inspector-tab-pane hidden">
+          <div class="inspector-handoff-bar">
+            <div class="inspector-handoff-meta">
+              <span id="inspector-handoff-mode-pill" class="sso-pill provider-ok">Auto-generated</span>
+              <span id="inspector-handoff-stats" class="inspector-sub-note mono-num"></span>
+            </div>
+            <div class="inspector-item-actions">
+              <button id="btn-reset-handoff-prompt" class="banner-btn small hidden" type="button" title="Discard manual edits and regenerate automatically from project files and history">Reset to auto</button>
+              <button id="btn-send-handoff-now" class="banner-btn small" type="button" title="Paste and send this handoff prompt + files into the currently open AI chat">Send to current AI</button>
+              <button id="btn-save-handoff-prompt" class="banner-btn primary small" type="button">Save handoff prompt</button>
+            </div>
+          </div>
+          <div id="inspector-handoff-attachments" class="inspector-attachments-row hidden"></div>
+          <textarea id="inspect-handoff-textarea" class="inspector-handoff-editor" rows="13" spellcheck="false" placeholder="The handoff prompt shared when switching accounts or AIs will appear here. You can edit it directly..."></textarea>
+          <p class="inspector-sub-note">When you edit and save this prompt, every next AI or account switch will receive your exact edited instructions along with your active project files.</p>
+        </div>
       </div>
     </div>
 

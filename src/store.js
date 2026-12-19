@@ -287,6 +287,7 @@ class AccountStore {
       preferences: {
         sidebarCollapsed: false,
         collapseAiSidebarByDefault: true,
+        disableAiMemory: true,
         autoSwitchOnLimitDetected: false,
         autoAdvanceRapidAdd: false,
         autoFillLoginEmail: true,
