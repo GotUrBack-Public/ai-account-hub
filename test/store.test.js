@@ -2507,3 +2507,90 @@ test('Project workspace CRUD (Code & files, Scripts, Uploads & history), editabl
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('Projects remember the last active account/provider and conversation URL across app restarts', () => {
+  const { classifyProjectViewUrl } = require('../src/context-engine');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-proj-restore-'));
+  try {
+    // 1. URL classification across providers: conversation vs blank chat vs ignored auth/data URLs
+    assert.equal(classifyProjectViewUrl('claude', 'https://claude.ai/chat/12345678-abcd-ef01-2345-6789abcdef01').kind, 'conversation');
+    assert.equal(classifyProjectViewUrl('gpt', 'https://chatgpt.com/c/12345678-abcd-ef01-2345-6789abcdef01').kind, 'conversation');
+    assert.equal(classifyProjectViewUrl('gemini', 'https://gemini.google.com/app/abcdef0123456789').kind, 'conversation');
+    assert.equal(classifyProjectViewUrl('deepseek', 'https://chat.deepseek.com/a/chat/s/abcdef0123456789').kind, 'conversation');
+    assert.equal(classifyProjectViewUrl('qwen', 'https://chat.qwen.ai/c/abcdef0123456789').kind, 'conversation');
+    assert.equal(classifyProjectViewUrl('grok', 'https://grok.com/c/abcdef0123456789').kind, 'conversation');
+
+    assert.equal(classifyProjectViewUrl('claude', 'https://claude.ai/new').kind, 'blank-chat');
+    assert.equal(classifyProjectViewUrl('gpt', 'https://chatgpt.com/?temporary-chat=true').kind, 'blank-chat');
+    assert.equal(classifyProjectViewUrl('gemini', 'https://gemini.google.com/u/1/app').kind, 'blank-chat');
+    assert.equal(classifyProjectViewUrl('claude', 'https://claude.ai/login').kind, 'ignore');
+    assert.equal(classifyProjectViewUrl('claude', 'https://accounts.google.com/v3/signin').kind, 'ignore');
+    assert.equal(classifyProjectViewUrl('claude', 'data:text/html,offline').kind, 'ignore');
+    assert.equal(classifyProjectViewUrl('claude', 'https://chatgpt.com/c/12345678-abcd-ef01-2345-6789abcdef01').kind, 'ignore');
+
+    // 2. Project persistence of lastView and per-view conversation URLs across restart
+    const engine = new ContextEngine(dir);
+    const projA = engine.createProject({ name: 'Project A' });
+    const projB = engine.createProject({ name: 'Project B' });
+
+    engine.selectProject(projA.id);
+    assert.equal(engine.setProjectLastView('claude', 'acct_2'), true);
+    assert.equal(engine.setProjectLastView('claude', 'acct_2'), false); // no-op when unchanged
+    assert.equal(
+      engine.setProjectViewUrl('claude', 'acct_2', 'https://claude.ai/chat/11111111-2222-3333-4444-555555555555'),
+      true
+    );
+    assert.equal(
+      engine.setProjectViewUrl('gpt', 'acct_1', 'https://chatgpt.com/c/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'),
+      true
+    );
+
+    // Ignored URLs (login, OAuth, error pages) must never overwrite saved conversation URL
+    assert.equal(engine.setProjectViewUrl('claude', 'acct_2', 'https://claude.ai/login', { clearOnBlankChat: true }), false);
+    assert.equal(engine.setProjectViewUrl('claude', 'acct_2', 'data:text/html,err', { clearOnBlankChat: true }), false);
+    assert.equal(
+      engine.getProjectViewUrl('claude', 'acct_2'),
+      'https://claude.ai/chat/11111111-2222-3333-4444-555555555555'
+    );
+
+    // Project B keeps its own independent lastView & URL
+    engine.selectProject(projB.id);
+    engine.setProjectLastView('gemini', 'acct_3');
+    engine.setProjectViewUrl('gemini', 'acct_3', 'https://gemini.google.com/app/9988776655443322');
+
+    // Switch back to Project A and simulate closing & reopening the app
+    engine.selectProject(projA.id);
+    const reopened = new ContextEngine(dir);
+    assert.equal(reopened.state.activeMode, 'project');
+    assert.equal(reopened.state.activeProjectId, projA.id);
+    assert.deepEqual(reopened.getProjectLastView(), { providerId: 'claude', accountId: 'acct_2' });
+    assert.equal(
+      reopened.getProjectViewUrl('claude', 'acct_2'),
+      'https://claude.ai/chat/11111111-2222-3333-4444-555555555555'
+    );
+    assert.equal(
+      reopened.getProjectViewUrl('gpt', 'acct_1'),
+      'https://chatgpt.com/c/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+    );
+    assert.deepEqual(reopened.getProjectLastView(projB.id), { providerId: 'gemini', accountId: 'acct_3' });
+    assert.equal(reopened.getProjectViewUrl('gemini', 'acct_3', projB.id), 'https://gemini.google.com/app/9988776655443322');
+
+    // Blank chat navigation clears only when clearOnBlankChat is true
+    assert.equal(reopened.setProjectViewUrl('claude', 'acct_2', 'https://claude.ai/new', { clearOnBlankChat: false }), false);
+    assert.ok(reopened.getProjectViewUrl('claude', 'acct_2'));
+    assert.equal(reopened.setProjectViewUrl('claude', 'acct_2', 'https://claude.ai/new', { clearOnBlankChat: true }), true);
+    assert.equal(reopened.getProjectViewUrl('claude', 'acct_2'), null);
+
+    // Ephemeral mode never persists view/URL state
+    reopened.activateEphemeralSession({ resetEphemeral: true });
+    assert.equal(reopened.setProjectLastView('claude', 'acct_1'), false);
+    assert.equal(reopened.setProjectViewUrl('claude', 'acct_1', 'https://claude.ai/chat/12345678-abcd-ef01-2345-6789abcdef01'), false);
+
+    // Deleting an account purges stale pointers across projects
+    assert.equal(reopened.purgeAccountReferences('acct_3'), true);
+    assert.equal(reopened.getProjectLastView(projB.id), null);
+    assert.equal(reopened.getProjectViewUrl('gemini', 'acct_3', projB.id), null);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

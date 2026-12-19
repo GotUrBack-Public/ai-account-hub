@@ -27,6 +27,27 @@ const {
   assistantReportsMissingFiles
 } = require('./handoff/relevance');
 const { compileSmartHandoff } = require('./handoff/compiler');
+const { providerForHostname, isConversationPath, isChatPagePath } = require('./providers/selectors');
+
+/**
+ * Classifies a view URL for a provider so Projects only remember real conversation URLs
+ * and clear stale ones when the user navigates back to a fresh chat screen.
+ */
+function classifyProjectViewUrl(providerId, rawUrl) {
+  if (!providerId || !rawUrl || typeof rawUrl !== 'string') return { kind: 'ignore', url: null };
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return { kind: 'ignore', url: null };
+    if (providerForHostname(parsed.hostname) !== providerId) return { kind: 'ignore', url: null };
+    if (isConversationPath(providerId, parsed.pathname)) {
+      return { kind: 'conversation', url: parsed.toString() };
+    }
+    if (isChatPagePath(providerId, parsed.pathname)) {
+      return { kind: 'blank-chat', url: parsed.toString() };
+    }
+  } catch (_) {}
+  return { kind: 'ignore', url: null };
+}
 
 const PROJECT_COLORS = [
   '#5E6AD2', '#10B981', '#D97757', '#3B82F6', '#8B5CF6',
@@ -68,7 +89,9 @@ function createEmptyContextRecord({
     lastInterruptedTurn: null,
     pendingHandoff: null,
     syncedViews: {},
-    pendingAttachmentsByView: {}
+    pendingAttachmentsByView: {},
+    lastView: null,
+    viewUrls: {}
   };
 }
 
@@ -144,6 +167,24 @@ class ContextEngine {
       ? { ...rec.pendingAttachmentsByView }
       : {};
 
+    let lastView = null;
+    if (resolvedType === 'project' && rec?.lastView && typeof rec.lastView === 'object') {
+      const pid = typeof rec.lastView.providerId === 'string' ? rec.lastView.providerId.trim() : '';
+      const aid = typeof rec.lastView.accountId === 'string' ? rec.lastView.accountId.trim() : '';
+      if (pid && aid) lastView = { providerId: pid, accountId: aid };
+    }
+
+    const viewUrls = {};
+    if (resolvedType === 'project' && rec?.viewUrls && typeof rec.viewUrls === 'object') {
+      for (const [k, v] of Object.entries(rec.viewUrls)) {
+        const [pid] = String(k).split('::');
+        const classified = classifyProjectViewUrl(pid, v);
+        if (classified.kind === 'conversation' && classified.url) {
+          viewUrls[k] = classified.url;
+        }
+      }
+    }
+
     // Interrupted handoffs only survive app restarts for Projects, never ephemeral sessions
     let lastInterruptedTurn = resolvedType === 'project' ? (rec?.lastInterruptedTurn || null) : null;
     let pendingHandoff = null;
@@ -176,7 +217,9 @@ class ContextEngine {
       lastInterruptedTurn,
       pendingHandoff,
       syncedViews,
-      pendingAttachmentsByView
+      pendingAttachmentsByView,
+      lastView,
+      viewUrls
     };
   }
 
@@ -318,7 +361,9 @@ class ContextEngine {
         objective: String(objective || eph.objective || '').trim(),
         color: chosenColor,
         createdAt: now,
-        updatedAt: now
+        updatedAt: now,
+        lastView: null,
+        viewUrls: {}
       };
       // Reset ephemeral session now that its data was promoted safely to a permanent Project
       this.state.ephemeralSession = createEmptyContextRecord({
@@ -742,6 +787,94 @@ class ContextEngine {
       delete ctx.syncedViews[key];
       this.save();
     }
+  }
+
+  _resolveProjectTarget(contextId = null) {
+    const ctx = contextId ? this.getProjectById(contextId) : this.getActiveContext();
+    return ctx && ctx.type === 'project' ? ctx : null;
+  }
+
+  /** Remember which AI provider and account the user was actively using in a project. */
+  setProjectLastView(providerId, accountId, contextId = null) {
+    const ctx = this._resolveProjectTarget(contextId);
+    if (!ctx || !providerId || !accountId) return false;
+    if (ctx.lastView && ctx.lastView.providerId === providerId && ctx.lastView.accountId === accountId) {
+      return false;
+    }
+    ctx.lastView = { providerId, accountId };
+    this.save();
+    return true;
+  }
+
+  getProjectLastView(contextId = null) {
+    const ctx = this._resolveProjectTarget(contextId);
+    return ctx && ctx.lastView ? { ...ctx.lastView } : null;
+  }
+
+  /**
+   * Record the active conversation URL for a `(providerId, accountId)` view inside a project.
+   * Non-conversation URLs (login pages, error pages, etc.) are ignored; blank chat pages only
+   * clear an existing saved URL when `clearOnBlankChat` is true.
+   */
+  setProjectViewUrl(providerId, accountId, rawUrl, { contextId = null, clearOnBlankChat = false } = {}) {
+    const ctx = this._resolveProjectTarget(contextId);
+    if (!ctx || !providerId || !accountId) return false;
+    if (!ctx.viewUrls || typeof ctx.viewUrls !== 'object') {
+      ctx.viewUrls = {};
+    }
+    const key = `${providerId}::${accountId}`;
+    const classified = classifyProjectViewUrl(providerId, rawUrl);
+    if (classified.kind === 'conversation' && classified.url) {
+      if (ctx.viewUrls[key] === classified.url) return false;
+      ctx.viewUrls[key] = classified.url;
+      this.save();
+      return true;
+    }
+    if (classified.kind === 'blank-chat' && clearOnBlankChat && key in ctx.viewUrls) {
+      delete ctx.viewUrls[key];
+      this.save();
+      return true;
+    }
+    return false;
+  }
+
+  clearProjectViewUrl(providerId, accountId, contextId = null) {
+    const ctx = this._resolveProjectTarget(contextId);
+    if (!ctx || !providerId || !accountId || !ctx.viewUrls) return false;
+    const key = `${providerId}::${accountId}`;
+    if (!(key in ctx.viewUrls)) return false;
+    delete ctx.viewUrls[key];
+    this.save();
+    return true;
+  }
+
+  getProjectViewUrl(providerId, accountId, contextId = null) {
+    const ctx = this._resolveProjectTarget(contextId);
+    if (!ctx || !providerId || !accountId || !ctx.viewUrls) return null;
+    const key = `${providerId}::${accountId}`;
+    return ctx.viewUrls[key] || null;
+  }
+
+  /** Drop saved view pointers referencing a deleted account. */
+  purgeAccountReferences(accountId) {
+    if (!accountId) return false;
+    let dirty = false;
+    for (const proj of this.state.projects || []) {
+      if (proj.lastView && proj.lastView.accountId === accountId) {
+        proj.lastView = null;
+        dirty = true;
+      }
+      if (proj.viewUrls && typeof proj.viewUrls === 'object') {
+        for (const key of Object.keys(proj.viewUrls)) {
+          if (key.endsWith(`::${accountId}`)) {
+            delete proj.viewUrls[key];
+            dirty = true;
+          }
+        }
+      }
+    }
+    if (dirty) this.save();
+    return dirty;
   }
 
   upsertArtifactOnContext(ctx, {
@@ -2034,7 +2167,9 @@ class ContextEngine {
       lastInterruptedTurn: this.liveSubmittedHandoffs.has(ctx.id) ? null : (ctx.lastInterruptedTurn || null),
       pendingHandoff: this.liveSubmittedHandoffs.has(ctx.id) ? null : (ctx.pendingHandoff || null),
       handoffAwaitingReply: this.liveSubmittedHandoffs.has(ctx.id),
-      syncedViews: { ...(ctx.syncedViews || {}) }
+      syncedViews: { ...(ctx.syncedViews || {}) },
+      lastView: ctx.lastView ? { ...ctx.lastView } : null,
+      viewUrls: { ...(ctx.viewUrls || {}) }
     };
   }
 
@@ -2069,6 +2204,7 @@ module.exports = {
   PROJECT_COLORS,
   FRESH_SESSION_PROMPT_PREFIX,
   ContextEngine,
+  classifyProjectViewUrl,
   classifyUploadedAssetIntent,
   compileSmartHandoff,
   extractCodeBlocksFromMarkdown,

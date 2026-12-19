@@ -42,8 +42,11 @@ if [[ ! -x "$ELECTRON_BIN" ]]; then
 fi
 
 # Build the sandbox-ready AI-view preload when running from a source checkout
+PRELOAD_OUT="$APP_DIR/src/generated/preload-ai.js"
 if [[ -f "$APP_DIR/scripts/build-preload.js" && -d "$APP_DIR/node_modules/esbuild" ]] && command -v node >/dev/null 2>&1; then
-  node "$APP_DIR/scripts/build-preload.js" >/dev/null || echo "Warning: could not build the AI-view preload; AI views will run without the Chromium sandbox." >&2
+  if [[ ! -f "$PRELOAD_OUT" || "$APP_DIR/src/preload-ai.js" -nt "$PRELOAD_OUT" || "$APP_DIR/src/stream-parsing.js" -nt "$PRELOAD_OUT" || "$APP_DIR/src/sso-helper.js" -nt "$PRELOAD_OUT" || "$APP_DIR/src/connectivity-helper.js" -nt "$PRELOAD_OUT" || "$APP_DIR/src/providers/selectors.js" -nt "$PRELOAD_OUT" || "$APP_DIR/scripts/build-preload.js" -nt "$PRELOAD_OUT" ]]; then
+    node "$APP_DIR/scripts/build-preload.js" >/dev/null || echo "Warning: could not build the AI-view preload; AI views will run without the Chromium sandbox." >&2
+  fi
 fi
 
 EXTRA_FLAGS=()
