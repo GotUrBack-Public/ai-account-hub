@@ -96,7 +96,13 @@ class AgentController {
     this._directProcessing = false;
 
     if (this.config.workspaceDir && fs.existsSync(this.config.workspaceDir)) {
-      this._refreshSummaryOnly();
+      // Defer the folder scan so app startup does not stall before the window opens.
+      setImmediate(() => {
+        if (this.config.workspaceDir && this.workspaceSummary === null) {
+          this._refreshSummaryOnly();
+          this._emitState();
+        }
+      });
     } else if (this.config.workspaceDir) {
       this.config.workspaceDir = null;
       this._saveConfig();
@@ -323,6 +329,14 @@ class AgentController {
   }
 
   getState() {
+    if (this.config.workspaceDir && this.workspaceSummary === null) {
+      if (fs.existsSync(this.config.workspaceDir)) {
+        this._refreshSummaryOnly();
+      } else {
+        this.config.workspaceDir = null;
+        this._saveConfig();
+      }
+    }
     const recentTx = this.journalStore.loadRecent(12).map((tx) => ({
       id: tx.id,
       createdAt: tx.createdAt,

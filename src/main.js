@@ -5,6 +5,7 @@ const {
   BrowserWindow,
   WebContentsView,
   ipcMain,
+  nativeImage,
   net,
   session,
   shell,
@@ -38,7 +39,8 @@ const {
   shouldHandOffGoogleAuthToFirefox
 } = require('./browser-auth');
 const {
-  ContextEngine
+  ContextEngine,
+  classifyProjectViewUrl
 } = require('./context-engine');
 const {
   isLayoutReadyForActiveView,
@@ -274,6 +276,77 @@ function getProviderUrlForAccount(providerId, account = null) {
   return buildProviderAppUrl(providerId, PROVIDERS[providerId].url, acct, {
     disableAiMemory: isMemoryIsolationEnabled()
   });
+}
+
+function resolveProjectSavedUrl(providerId, account, contextId = null) {
+  if (!contextEngine || !providerId || !account) return null;
+  const ctx = contextId ? contextEngine.getProjectById(contextId) : contextEngine.getActiveContext();
+  if (!ctx || ctx.type !== 'project') return null;
+  const saved = contextEngine.getProjectViewUrl(providerId, account.id, ctx.id);
+  if (!saved) return null;
+  if (providerId === 'gemini' && account.email && String(account.email).includes('@')) {
+    try {
+      const u = new URL(saved);
+      if (!u.searchParams.has('authuser') && !/^\/u\/\d+\//.test(u.pathname)) {
+        u.searchParams.set('authuser', String(account.email).trim());
+        return u.toString();
+      }
+    } catch (_) {}
+  }
+  return saved;
+}
+
+function isSameConversationUrl(urlA, urlB) {
+  if (!urlA || !urlB) return false;
+  if (urlA === urlB) return true;
+  try {
+    const a = new URL(urlA);
+    const b = new URL(urlB);
+    return a.origin === b.origin && a.pathname === b.pathname;
+  } catch (_) {
+    return false;
+  }
+}
+
+function syncStoreToProjectLastView(project = null) {
+  if (!contextEngine || !store) return false;
+  const ctx = project || contextEngine.getActiveContext();
+  if (!ctx || ctx.type !== 'project' || !ctx.lastView) return false;
+  const { providerId, accountId } = ctx.lastView;
+  if (!PROVIDER_IDS.includes(providerId)) return false;
+  const acct = store.getAccountById(accountId);
+  if (!acct || acct.enabledProviders[providerId] === false) return false;
+  let changed = false;
+  if (store.getActiveProvider() !== providerId) {
+    store.setActiveProvider(providerId);
+    changed = true;
+  }
+  const curAcct = store.getActiveAccount(providerId);
+  if (!curAcct || curAcct.id !== acct.id) {
+    store.setActiveAccount(acct.id, providerId);
+    changed = true;
+  }
+  return changed;
+}
+
+function recordActiveProjectStateFromViews({ includeAllPoolViews = false } = {}) {
+  if (!contextEngine || !store || contextEngine.state.activeMode !== 'project') return;
+  const pid = store.getActiveProvider();
+  const acct = store.getActiveAccount(pid);
+  if (pid && acct) {
+    contextEngine.setProjectLastView(pid, acct.id);
+  }
+  const entries = includeAllPoolViews
+    ? [...viewPool.entries()]
+    : (activeViewKey && viewPool.has(activeViewKey) ? [[activeViewKey, viewPool.get(activeViewKey)]] : []);
+  for (const [k, entry] of entries) {
+    if (!entry || !entry.view || entry.view.webContents.isDestroyed()) continue;
+    const curUrl = entry.view.webContents.getURL() || '';
+    const isActive = k === activeViewKey;
+    contextEngine.setProjectViewUrl(entry.providerId, entry.accountId, curUrl, {
+      clearOnBlankChat: isActive && !entry.view.webContents.isLoading()
+    });
+  }
 }
 
 function buildDarkAuthWaitingDataUrl(providerName, accountLabel) {
@@ -651,7 +724,7 @@ async function reconcileAfterOAuthPopup({ accountId, providerId, view, completed
     if (live && live.authStatus && live.authStatus[providerId]) {
       const wc = view && view.webContents;
       if (wc && !wc.isDestroyed() && shouldReloadProviderViewAfterOAuth(providerId, wc.getURL())) {
-        wc.loadURL(getProviderUrlForAccount(providerId, live));
+        wc.loadURL(resolveProjectSavedUrl(providerId, live) || getProviderUrlForAccount(providerId, live));
       }
       return;
     }
@@ -683,7 +756,9 @@ function reloadAuthenticatedViewsForAccount(accountId, { newlyAuthedProviders = 
       newlyAuthedProviders.includes(entry.providerId) ||
       (forceActive && activeViewKey === `${entry.providerId}::${entry.accountId}`);
     if (shouldReload && !entry.view.webContents.isDestroyed()) {
-      entry.view.webContents.loadURL(getProviderUrlForAccount(entry.providerId, liveAcct));
+      entry.view.webContents.loadURL(
+        resolveProjectSavedUrl(entry.providerId, liveAcct) || getProviderUrlForAccount(entry.providerId, liveAcct)
+      );
     }
   }
 }
@@ -1106,7 +1181,10 @@ function getOrCreateView(providerId, account, initialUrl = null) {
     }
   });
 
-  const targetUrl = initialUrl || getProviderUrlForAccount(providerId, account);
+  const targetUrl =
+    initialUrl ||
+    resolveProjectSavedUrl(providerId, account) ||
+    getProviderUrlForAccount(providerId, account);
 
   // Dark background so a page that is still loading never flashes white
   try {
@@ -1288,8 +1366,20 @@ function getOrCreateView(providerId, account, initialUrl = null) {
     }
   });
 
-  view.webContents.on('did-navigate', () => {
+  const recordViewNavigationUrl = (navUrl, { clearOnBlankChat = false } = {}) => {
+    if (!contextEngine || contextEngine.state.activeMode !== 'project') return;
+    contextEngine.setProjectViewUrl(providerId, account.id, navUrl, { clearOnBlankChat });
+  };
+
+  view.webContents.on('did-navigate', (_e, navUrl) => {
+    recordViewNavigationUrl(navUrl, { clearOnBlankChat: false });
     ensureActiveSurfaceFocused();
+  });
+
+  view.webContents.on('did-navigate-in-page', (_e, navUrl, isMainFrame) => {
+    if (isMainFrame) {
+      recordViewNavigationUrl(navUrl, { clearOnBlankChat: activeViewKey === key });
+    }
   });
 
   view.webContents.on('dom-ready', () => {
@@ -1297,6 +1387,8 @@ function getOrCreateView(providerId, account, initialUrl = null) {
   });
 
   view.webContents.on('did-stop-loading', () => {
+    const curUrl = !view.webContents.isDestroyed() ? view.webContents.getURL() : '';
+    recordViewNavigationUrl(curUrl, { clearOnBlankChat: activeViewKey === key });
     ensureActiveSurfaceFocused();
     sendAccountConfigToView(view.webContents, account, providerId);
     syncViewContextMeta(view.webContents, providerId, account.id);
@@ -1304,7 +1396,7 @@ function getOrCreateView(providerId, account, initialUrl = null) {
     if (activeViewKey === key) {
       broadcast('hub:view-loading', {
         loading: false,
-        url: view.webContents.getURL(),
+        url: curUrl,
         canGoBack: view.webContents.navigationHistory
           ? view.webContents.navigationHistory.canGoBack()
           : view.webContents.canGoBack(),
@@ -1441,11 +1533,37 @@ function showActiveProviderAccount({ initialUrl = null } = {}) {
   const entry = getOrCreateView(providerId, account, initialUrl);
   activeViewKey = nextKey;
 
+  if (contextEngine && contextEngine.state.activeMode === 'project') {
+    contextEngine.setProjectLastView(providerId, account.id);
+  }
+
+  const rawSavedProjectUrl =
+    !initialUrl && contextEngine && contextEngine.state.activeMode === 'project'
+      ? contextEngine.getProjectViewUrl(providerId, account.id)
+      : null;
+
+  if (wasAlreadyWarm && rawSavedProjectUrl) {
+    const curUrl = entry.view.webContents.getURL() || '';
+    const classifiedCur = classifyProjectViewUrl(providerId, curUrl);
+    if (classifiedCur.kind !== 'ignore' && !isSameConversationUrl(curUrl, rawSavedProjectUrl)) {
+      const activeCtx = contextEngine.getActiveContext();
+      const hasJoinedCurrentCtx = Boolean(
+        activeCtx &&
+        activeCtx.syncedViews &&
+        Object.prototype.hasOwnProperty.call(activeCtx.syncedViews, nextKey)
+      );
+      if (!hasJoinedCurrentCtx || classifiedCur.kind === 'blank-chat') {
+        entry.view.webContents.loadURL(resolveProjectSavedUrl(providerId, account) || rawSavedProjectUrl);
+      }
+    }
+  }
+
   // When Fresh/No-Memory mode is active and we switch into a warm view that has not participated in
   // the current session/project yet, never leave it sitting inside an old unrelated conversation.
   if (
     wasAlreadyWarm &&
     !initialUrl &&
+    !rawSavedProjectUrl &&
     isMemoryIsolationEnabled() &&
     contextEngine &&
     !autoContinueInFlightKeys.has(nextKey) &&
@@ -2068,7 +2186,10 @@ function registerIpcHandlers() {
     const { added, skippedCount } = store.addBulkAccounts(rawText, { source: 'bulk' });
     // The empty starter "Account 1" is dropped when real accounts come in: close its page too
     for (const id of idsBefore) {
-      if (!store.getAccountById(id)) destroyAllViewsForAccount(id);
+      if (!store.getAccountById(id)) {
+        destroyAllViewsForAccount(id);
+        if (contextEngine) contextEngine.purgeAccountReferences(id);
+      }
     }
     if (added.length > 0) {
       store.setActiveAccount(added[0].id, store.getActiveProvider());
@@ -2107,6 +2228,7 @@ function registerIpcHandlers() {
       browserAuth.removeAccountProfile(accountId);
     }
     store.removeAccount(accountId);
+    if (contextEngine) contextEngine.purgeAccountReferences(accountId);
     liveVerifiedAuthByAccount.delete(accountId);
     showActiveProviderAccount();
     broadcastSnapshot();
@@ -2173,6 +2295,7 @@ function registerIpcHandlers() {
       const { view, providerId, accountId } = viewPool.get(activeViewKey);
       if (contextEngine && contextEngine.state.activeMode === 'project') {
         contextEngine.resetViewSync(providerId, accountId);
+        contextEngine.clearProjectViewUrl(providerId, accountId);
       }
       view.webContents.loadURL(getProviderUrlForAccount(providerId, store.getAccountById(accountId)));
     }
@@ -2424,6 +2547,9 @@ function registerIpcHandlers() {
         wc.reload();
       }
     } else if (action === 'home' || action === 'new-chat') {
+      if (contextEngine && contextEngine.state.activeMode === 'project') {
+        contextEngine.clearProjectViewUrl(providerId, accountId);
+      }
       wc.loadURL(getProviderUrlForAccount(providerId, store.getAccountById(accountId)));
     } else if (action === 'google-sso') {
       startBrowserSignIn({ accountId, targetProvider: providerId, mode: 'all' });
@@ -2726,6 +2852,7 @@ function registerIpcHandlers() {
         broadcastSnapshot();
       } else if (payload && payload.providerId && payload.accountId) {
         contextEngine.resetViewSync(payload.providerId, payload.accountId);
+        contextEngine.clearProjectViewUrl(payload.providerId, payload.accountId);
         broadcastSnapshot();
       }
     }
@@ -2806,25 +2933,64 @@ function registerIpcHandlers() {
       adoptCurrentEphemeral,
       activate: true
     });
-    if (startNewChat && activeViewKey && viewPool.has(activeViewKey)) {
-      const { view, providerId, accountId } = viewPool.get(activeViewKey);
-      view.webContents.loadURL(getProviderUrlForAccount(providerId, store.getAccountById(accountId)));
+    if (startNewChat) {
+      if (activeViewKey && viewPool.has(activeViewKey)) {
+        const { view, providerId, accountId } = viewPool.get(activeViewKey);
+        view.webContents.loadURL(getProviderUrlForAccount(providerId, store.getAccountById(accountId)));
+        contextEngine.setProjectLastView(providerId, accountId, project.id);
+      } else {
+        const pid = store.getActiveProvider();
+        const acct = store.getActiveAccount(pid);
+        if (pid && acct) contextEngine.setProjectLastView(pid, acct.id, project.id);
+      }
+    } else {
+      recordActiveProjectStateFromViews({ includeAllPoolViews: false });
     }
     broadcastSnapshot();
     return { project, snapshot: store.getSnapshot() };
   });
 
   ipc.handle('hub:select-project', (_e, { projectId, startNewChat = false } = {}) => {
+    const prevMode = contextEngine.state.activeMode;
+    const prevProjectId = contextEngine.state.activeProjectId;
+    if (prevMode === 'project' && prevProjectId && prevProjectId !== projectId) {
+      recordActiveProjectStateFromViews({ includeAllPoolViews: false });
+    }
     const project = contextEngine.selectProject(projectId);
-    if (startNewChat && activeViewKey && viewPool.has(activeViewKey)) {
-      const { view, providerId, accountId } = viewPool.get(activeViewKey);
-      view.webContents.loadURL(getProviderUrlForAccount(providerId, store.getAccountById(accountId)));
+    if (!project) {
+      broadcastSnapshot();
+      return { project: null, snapshot: store.getSnapshot() };
+    }
+    const switchingContext = prevMode !== 'project' || prevProjectId !== project.id;
+    if (switchingContext) {
+      syncStoreToProjectLastView(project);
+      const pid = store.getActiveProvider();
+      const acct = store.getActiveAccount(pid);
+      const savedUrl = acct ? resolveProjectSavedUrl(pid, acct, project.id) : null;
+      const rawSavedUrl = acct ? contextEngine.getProjectViewUrl(pid, acct.id, project.id) : null;
+      const existingEntry = acct ? viewPool.get(`${pid}::${acct.id}`) : null;
+      const existingUrl = existingEntry && !existingEntry.view.webContents.isDestroyed()
+        ? existingEntry.view.webContents.getURL()
+        : '';
+      if (savedUrl) {
+        const alreadyThere = existingUrl && rawSavedUrl && isSameConversationUrl(existingUrl, rawSavedUrl);
+        showActiveProviderAccount({ initialUrl: alreadyThere ? null : savedUrl });
+      } else if (startNewChat) {
+        showActiveProviderAccount({ initialUrl: acct ? getProviderUrlForAccount(pid, acct) : null });
+      } else {
+        showActiveProviderAccount();
+      }
+    } else {
+      showActiveProviderAccount();
     }
     broadcastSnapshot();
     return { project, snapshot: store.getSnapshot() };
   });
 
   ipc.handle('hub:start-ephemeral-session', (_e, { resetEphemeral = false, startNewChat = true } = {}) => {
+    if (contextEngine.state.activeMode === 'project') {
+      recordActiveProjectStateFromViews({ includeAllPoolViews: false });
+    }
     contextEngine.activateEphemeralSession({ resetEphemeral });
     if (startNewChat && activeViewKey && viewPool.has(activeViewKey)) {
       const { view, providerId, accountId } = viewPool.get(activeViewKey);
@@ -2949,6 +3115,9 @@ function registerIpcHandlers() {
     const acct = store.getActiveAccount(providerId);
     if (!acct) return { ok: false, error: 'Select an account first' };
     contextEngine.resetViewSync(providerId, acct.id, contextId);
+    if (isMemoryIsolationEnabled()) {
+      contextEngine.clearProjectViewUrl(providerId, acct.id, contextId);
+    }
     showActiveProviderAccount({
       initialUrl: isMemoryIsolationEnabled() ? getProviderUrlForAccount(providerId, acct) : null
     });
@@ -3423,6 +3592,23 @@ function registerIpcHandlers() {
   });
 }
 
+function createWindowIcon() {
+  const iconPath = path.join(__dirname, '..', 'icon.png');
+  try {
+    const img = nativeImage.createFromPath(iconPath);
+    if (img.isEmpty()) return iconPath;
+    const { width, height } = img.getSize();
+    // Large icons (e.g. 1024x1024) become multi-megabyte _NET_WM_ICON properties on X11 and
+    // stall the desktop compositor when the window maps.
+    if (width > 128 || height > 128) {
+      return img.resize({ width: 128, height: 128 });
+    }
+    return img;
+  } catch (_) {
+    return iconPath;
+  }
+}
+
 function createMainWindow() {
   isMainWindowClosing = false;
   mainWindow = new BrowserWindow({
@@ -3431,10 +3617,11 @@ function createMainWindow() {
     height: 900,
     minWidth: 900,
     minHeight: 600,
+    show: false,
     fullscreen: !IS_TEST_SMOKE,
     autoHideMenuBar: true,
     backgroundColor: '#111113',
-    icon: path.join(__dirname, '..', 'icon.png'),
+    icon: createWindowIcon(),
     webPreferences: {
       preload: path.join(__dirname, 'preload-shell.js'),
       contextIsolation: true,
@@ -3459,20 +3646,43 @@ function createMainWindow() {
   });
   attachShortcutHandler(mainWindow.webContents);
 
+  let windowShown = false;
+  let shellLoaded = false;
+  let initialAiStarted = false;
+  const startInitialAiViewAndAuth = () => {
+    if (initialAiStarted || !windowShown || !shellLoaded || !mainWindow || mainWindow.isDestroyed()) return;
+    initialAiStarted = true;
+    setImmediate(async () => {
+      if (!mainWindow || mainWindow.isDestroyed()) return;
+      showActiveProviderAccount();
+      await Promise.all(store.getAccounts().map((acct) => refreshAccountAuthStatus(acct.id)));
+      // Clean up any old "out of messages" timers on accounts that were never signed in
+      if (store.clearCooldownsForSignedOutAccounts()) {
+        broadcastSnapshot();
+      }
+    });
+  };
+  const showMainWindowOnceReady = () => {
+    if (windowShown || !mainWindow || mainWindow.isDestroyed()) return;
+    windowShown = true;
+    clearTimeout(showFallbackTimer);
+    mainWindow.show();
+    startInitialAiViewAndAuth();
+  };
+  const showFallbackTimer = setTimeout(showMainWindowOnceReady, 1500);
+  if (typeof showFallbackTimer.unref === 'function') showFallbackTimer.unref();
+  mainWindow.once('ready-to-show', showMainWindowOnceReady);
+
   mainWindow.loadFile(path.join(__dirname, 'ui', 'index.html'));
 
-  mainWindow.webContents.on('did-finish-load', async () => {
+  mainWindow.webContents.on('did-finish-load', () => {
+    shellLoaded = true;
+    if (contextEngine && contextEngine.state.activeMode === 'project') {
+      syncStoreToProjectLastView();
+    }
     broadcastSnapshot();
     broadcastConnectivityState();
-    showActiveProviderAccount();
-
-    for (const acct of store.getAccounts()) {
-      await refreshAccountAuthStatus(acct.id);
-    }
-    // Clean up any old "out of messages" timers on accounts that were never signed in
-    if (store.clearCooldownsForSignedOutAccounts()) {
-      broadcastSnapshot();
-    }
+    startInitialAiViewAndAuth();
   });
 
   // Keep the full-screen button in step with the real window (F11, Esc, sign-in all change it).
@@ -3493,6 +3703,7 @@ function createMainWindow() {
   });
   mainWindow.on('close', () => {
     isMainWindowClosing = true;
+    recordActiveProjectStateFromViews({ includeAllPoolViews: true });
     if (contextEngine) {
       contextEngine.flushPendingHandoffsOnClose();
     }
@@ -3906,6 +4117,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   isAppQuitting = true;
+  recordActiveProjectStateFromViews({ includeAllPoolViews: true });
   if (contextEngine) {
     contextEngine.flushPendingHandoffsOnClose();
   }
