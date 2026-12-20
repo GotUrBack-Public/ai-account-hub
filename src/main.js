@@ -97,6 +97,7 @@ const {
 const { isSameOrInside } = require('./agent/workspace-tools');
 const { inferMimeTypeFromFilename } = require('./stream-parsing');
 const { matchProviderMessageRequest } = require('./providers/requests');
+const { checkSourceUpdate, updateSourceCheckout } = require('./update-service');
 const { usesPageAuth, hasPageVerdict, isConversationPath } = require('./providers/selectors');
 const {
   resolvePreloadPath,
@@ -144,6 +145,11 @@ const viewPool = new Map();
 // guard so only these pages may use ai-view:* channels, and only for their own account.
 const aiViewBindings = new Map();
 const SHELL_PAGE_PATH = path.join(__dirname, 'ui', 'index.html');
+const GITHUB_RELEASES_URL = 'https://github.com/hubforge-labs/ai-account-hub/releases/latest';
+let appUpdateStatus = { available: false, state: 'hidden' };
+let packagedUpdater = null;
+let packagedUpdateInfo = null;
+let appUpdateCheckInFlight = false;
 
 function bindAiWebContents(webContents, accountId, providerId) {
   if (!webContents || webContents.isDestroyed()) return;
@@ -152,6 +158,142 @@ function bindAiWebContents(webContents, accountId, providerId) {
   webContents.once('destroyed', () => {
     aiViewBindings.delete(id);
   });
+}
+
+function publishAppUpdateStatus(status) {
+  appUpdateStatus = { ...appUpdateStatus, ...status };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('hub:app-update-status', appUpdateStatus);
+  }
+}
+
+function getPackagedUpdater() {
+  if (packagedUpdater) return packagedUpdater;
+  const { autoUpdater } = require('electron-updater');
+  packagedUpdater = autoUpdater;
+  packagedUpdater.autoDownload = true;
+  packagedUpdater.autoInstallOnAppQuit = false;
+  packagedUpdater.allowPrerelease = false;
+  packagedUpdater.on('update-available', (info) => {
+    packagedUpdateInfo = info;
+    publishAppUpdateStatus({
+      available: false,
+      mode: 'packaged',
+      state: 'downloading',
+      percent: 0,
+      version: info && info.version ? info.version : null
+    });
+  });
+  packagedUpdater.on('update-not-available', () => {
+    packagedUpdateInfo = null;
+    publishAppUpdateStatus({ available: false, mode: 'packaged', state: 'hidden' });
+  });
+  packagedUpdater.on('download-progress', (progress) => {
+    publishAppUpdateStatus({
+      available: false,
+      mode: 'packaged',
+      state: 'downloading',
+      percent: Math.round(Number(progress && progress.percent) || 0)
+    });
+  });
+  packagedUpdater.on('update-downloaded', (info) => {
+    publishAppUpdateStatus({
+      available: true,
+      mode: 'packaged',
+      state: 'downloaded',
+      version: info && info.version ? info.version : null
+    });
+  });
+  packagedUpdater.on('error', (err) => {
+    console.warn('[updates] Packaged update failed:', err && err.message ? err.message : err);
+    publishAppUpdateStatus({
+      available: Boolean(packagedUpdateInfo),
+      mode: 'packaged',
+      state: packagedUpdateInfo ? 'error' : 'hidden',
+      message: err && err.message ? err.message : 'Update check failed.'
+    });
+  });
+  return packagedUpdater;
+}
+
+function supportsPackagedUpdates() {
+  if (process.platform === 'win32') {
+    return !process.env.PORTABLE_EXECUTABLE_DIR && !process.env.PORTABLE_EXECUTABLE_FILE;
+  }
+  return process.platform === 'linux' && Boolean(process.env.APPIMAGE);
+}
+
+async function checkForAppUpdates() {
+  if (appUpdateCheckInFlight) return;
+  appUpdateCheckInFlight = true;
+  try {
+    if (!app.isPackaged) {
+      const result = await checkSourceUpdate(app.getAppPath());
+      publishAppUpdateStatus({
+        available: Boolean(result.ok && result.available),
+        mode: 'source',
+        state: result.ok && result.available ? 'available' : 'hidden'
+      });
+      return;
+    }
+    if (!supportsPackagedUpdates()) {
+      publishAppUpdateStatus({ available: false, mode: 'packaged', state: 'hidden' });
+      return;
+    }
+    await getPackagedUpdater().checkForUpdates();
+  } catch (err) {
+    console.warn('[updates] Could not check for app updates:', err && err.message ? err.message : err);
+    publishAppUpdateStatus({ available: false, state: 'hidden' });
+  } finally {
+    appUpdateCheckInFlight = false;
+  }
+}
+
+async function runAppUpdate() {
+  if (!app.isPackaged) {
+    publishAppUpdateStatus({ available: true, mode: 'source', state: 'updating' });
+    const result = await updateSourceCheckout(app.getAppPath());
+    if (!result.ok) {
+      publishAppUpdateStatus({ available: true, mode: 'source', state: 'available' });
+      return result;
+    }
+    if (!result.updated) {
+      publishAppUpdateStatus({ available: false, mode: 'source', state: 'hidden' });
+      return { ok: true, updated: false };
+    }
+    publishAppUpdateStatus({ available: true, mode: 'source', state: 'restarting', commit: result.commit });
+    setTimeout(() => {
+      app.relaunch();
+      app.exit(0);
+    }, 700);
+    return { ok: true, updated: true, restarting: true };
+  }
+
+  if (!supportsPackagedUpdates()) {
+    return {
+      ok: false,
+      error: `This portable build cannot install updates in place. Download the latest installer from ${GITHUB_RELEASES_URL}.`
+    };
+  }
+
+  const updater = getPackagedUpdater();
+  if (appUpdateStatus.state === 'downloaded') {
+    publishAppUpdateStatus({ state: 'installing' });
+    updater.quitAndInstall(false, true);
+    return { ok: true, installing: true };
+  }
+  if (appUpdateStatus.state === 'downloading' || appUpdateStatus.state === 'checking') {
+    return { ok: true, state: appUpdateStatus.state };
+  }
+  if (packagedUpdateInfo) {
+    publishAppUpdateStatus({ available: true, mode: 'packaged', state: 'downloading', percent: 0 });
+    await updater.downloadUpdate();
+    return { ok: true, downloading: true };
+  }
+
+  publishAppUpdateStatus({ available: false, mode: 'packaged', state: 'checking' });
+  await updater.checkForUpdates();
+  return { ok: true, checking: true };
 }
 
 // AI views and sign-in popups may only navigate to https pages (no file://, no custom protocols)
@@ -2145,6 +2287,8 @@ function registerIpcHandlers() {
   });
 
   ipc.handle('hub:get-snapshot', () => store.getSnapshot());
+  ipc.handle('hub:get-app-update-status', () => appUpdateStatus);
+  ipc.handle('hub:run-app-update', () => runAppUpdate());
 
   ipc.handle('hub:get-page-health', () => getPageHealthSnapshot());
 
@@ -2858,11 +3002,12 @@ function registerIpcHandlers() {
     });
   });
 
-  ipc.on('ai-view:direct-user-sent', (_e, { accountId, providerId, userPrompt }) => {
+  ipc.on('ai-view:direct-user-sent', (_e, { accountId, providerId, userPrompt, threadPrompt }) => {
     if (!agentController || !accountId || !providerId) return;
     agentController.markDirectUserSent({
       viewKey: `${providerId}::${accountId}`,
-      userPrompt
+      userPrompt,
+      threadPrompt
     });
   });
 
@@ -4285,6 +4430,15 @@ app.whenReady().then(() => {
   initAgentController();
   registerIpcHandlers();
   createMainWindow();
+
+  const initialUpdateCheck = setTimeout(() => {
+    checkForAppUpdates();
+  }, 8_000);
+  initialUpdateCheck.unref();
+  const updateCheckTicker = setInterval(() => {
+    checkForAppUpdates();
+  }, 6 * 60 * 60 * 1000);
+  updateCheckTicker.unref();
 
   const ticker = setInterval(() => {
     broadcastSnapshot();

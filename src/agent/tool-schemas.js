@@ -12,6 +12,7 @@ const TOOLS = {
   ATTACH_FILES: 'attach_files',
   EXPORT_DOCX: 'export_docx',
   SEARCH_TEXT: 'search_text',
+  SEARCH_CODE: 'search_code',
   PROPOSE_PLAN: 'propose_plan',
   GENERATE_IMAGE: 'generate_image',
   ASK_PROVIDER: 'ask_provider',
@@ -89,6 +90,18 @@ const TOOL_DEFINITIONS = [
         dir: { type: 'string', description: 'Optional project subfolder (default ".").' },
         file_pattern: { type: 'string', description: 'Optional filename wildcard (e.g. "*.js").' },
         max_matches: { type: 'integer', description: 'Default 40, max 100.' }
+      },
+      required: ['query']
+    }
+  ),
+  defineTool(
+    TOOLS.SEARCH_CODE,
+    'Ranked keyword (BM25) search over code chunks; returns path:line snippets. Use identifiers or short terms; try synonyms if empty.',
+    {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: 'Identifiers or keywords, e.g. "seededViewKey" or "rotate account rate limit".' },
+        max_results: { type: 'integer', description: 'Default 6, max 8.' }
       },
       required: ['query']
     }

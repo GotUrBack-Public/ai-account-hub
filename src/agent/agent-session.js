@@ -21,6 +21,7 @@ const { TOOLS, TOOL_DEFINITIONS } = require('./tool-schemas');
 const { formatRosterForPrompt, extractFileOperationsFromReply } = require('./multi-ai-router');
 const { buildSafeCommandEnv } = require('./command-safety');
 const { compactToolResultForWeb, shouldStopAfterCleanPlan, isBridgeRefusalReply } = require('./token-saver');
+const { searchCode } = require('./context-index');
 
 const MAX_ATTACH_TOTAL_BYTES = 25 * 1024 * 1024; // 25 MB total upload cap per turn
 const MAX_ATTACH_FILES = 8;
@@ -33,10 +34,13 @@ const WIN_UTF8_PREAMBLE = "[Console]::OutputEncoding = [System.Text.UTF8Encoding
 const SYSTEM_PROMPT = [
   'You are the local Multi-AI Coding Agent inside AI Account Hub (similar to Claude Code / Antigravity).',
   'Each user message includes a [Workspace] block with the project root, file list, and live availability of teammate AIs (Claude, ChatGPT, Gemini, and in beta DeepSeek, Qwen and Grok).',
+  'You have native local tools supplied with each request. Call them using function/tool calls; the desktop app executes them and returns their results automatically.',
   '',
   'Rules:',
   '- Minimize tool rounds and tokens. Batch read/image calls together when possible.',
   '- Use project-relative paths (e.g. "index.html", "assets/hero.png") strictly inside the project root.',
+  '- When a request requires inspecting or changing workspace files, use the relevant tools (read/search first as needed, then propose_plan for changes). Do not substitute general instructions or code snippets for doing the requested work, and do not claim you cannot access or modify files when the tools can do it.',
+  '- For questions that do not require workspace actions, answer directly without calling tools.',
   '- When images are needed (or when the user asks Gemini/ChatGPT to create images), call generate_image FIRST so the image is saved into the project folder, then reference its saved relative_path in your code.',
   '- Use ask_provider to delegate specialized sub-tasks to another ready AI in the hub when requested or helpful.',
   '- Never edit files directly — propose all file creates/edits/moves/renames/deletes through propose_plan so they are simulated, previewed (or auto-applied safely), and backed up for Undo.',
@@ -45,6 +49,18 @@ const SYSTEM_PROMPT = [
   '- If propose_plan returns validation_failed, fix the error and retry; if rejected_by_user, acknowledge and stop.',
   '- Keep final replies concise and direct.'
 ].join('\n');
+
+const READ_ONLY_TOOL_NAMES = new Set([
+  TOOLS.SUMMARIZE_FOLDER,
+  TOOLS.LIST_DIRECTORY,
+  TOOLS.GET_INFO,
+  TOOLS.FIND_FILES,
+  TOOLS.READ_TEXT_FILE,
+  TOOLS.READ_DOCUMENT,
+  TOOLS.SEARCH_TEXT,
+  TOOLS.SEARCH_CODE
+]);
+const READ_ONLY_TOOL_DEFINITIONS = TOOL_DEFINITIONS.filter((tool) => READ_ONLY_TOOL_NAMES.has(tool.function.name));
 
 function estimateConversationBytes(messages) {
   let bytes = 0;
@@ -293,7 +309,7 @@ class AgentSession {
     return lines.join('\n');
   }
 
-  async send(userInput, { workspaceSummary = null, roster = null, fileList = [], signal = null } = {}) {
+  async send(userInput, { workspaceSummary = null, roster = null, fileList = [], signal = null, readOnly = false } = {}) {
     const cleanInput = String(userInput || '').trim();
     if (!cleanInput) throw new Error('Prompt is empty.');
 
@@ -349,7 +365,8 @@ class AgentSession {
         }
 
         let streamedAny = false;
-        const completion = await this.client.completeStreaming(this.messages, TOOL_DEFINITIONS, {
+        const availableTools = readOnly ? READ_ONLY_TOOL_DEFINITIONS : TOOL_DEFINITIONS;
+        const completion = await this.client.completeStreaming(this.messages, availableTools, {
           attachments: roundAttachments,
           onTextDelta: (delta) => {
             streamedAny = true;
@@ -381,7 +398,9 @@ class AgentSession {
 
           // Smart recovery: if the AI replied with plain code blocks (e.g. index.html / styles.css)
           // instead of calling propose_plan, validate and offer/apply them automatically!
-          const recoveredOps = extractFileOperationsFromReply(assistant.content || '', completion.domArtifacts || []);
+          const recoveredOps = readOnly
+            ? []
+            : extractFileOperationsFromReply(assistant.content || '', completion.domArtifacts || []);
           if (recoveredOps.length > 0) {
             const summary = `Apply ${recoveredOps.length} generated file${recoveredOps.length === 1 ? '' : 's'} from response`;
             await this._handleProposePlan({ summary, operations: recoveredOps }, signal);
@@ -404,7 +423,7 @@ class AgentSession {
         for (const call of assistant.tool_calls) {
           if (signal && signal.aborted) throw Object.assign(new Error('Cancelled'), { name: 'AbortError' });
           totalToolCalls++;
-          const { resultJson, outgoingItem, rejected } = await this._dispatchTool(call, signal);
+          const { resultJson, outgoingItem, rejected } = await this._dispatchTool(call, signal, { readOnly });
           const wireContent = this.tokenSaver
             ? compactToolResultForWeb(call.function?.name, resultJson, { tokenSaver: true })
             : resultJson;
@@ -494,7 +513,7 @@ class AgentSession {
     }
   }
 
-  async _dispatchTool(call, signal) {
+  async _dispatchTool(call, signal, { readOnly = false } = {}) {
     const name = call.function?.name || '';
     let args;
     try {
@@ -511,6 +530,14 @@ class AgentSession {
     if (name === '__invalid_tool_json__') {
       return {
         resultJson: toolError(`Your previous \`\`\`agent_tool JSON block was malformed (${args.error}). Output valid JSON matching the schema.`),
+        outgoingItem: null,
+        rejected: false
+      };
+    }
+
+    if (readOnly && !READ_ONLY_TOOL_NAMES.has(name)) {
+      return {
+        resultJson: toolError(`Tool "${name}" is not available in read-only mode.`),
         outgoingItem: null,
         rejected: false
       };
@@ -577,6 +604,17 @@ class AgentSession {
       return {
         resultJson: res.json,
         outgoingItem: { kind: 'search', description: `Grep "${query}"`, bytes: Buffer.byteLength(res.json, 'utf8') },
+        rejected: false
+      };
+    }
+
+    if (name === TOOLS.SEARCH_CODE) {
+      const query = args.query || '';
+      if (this.host.onActivity) this.host.onActivity(`Searching code for "${query}"...`);
+      const resultJson = searchCode(this.workspaceRoot, query, { maxResults: args.max_results });
+      return {
+        resultJson,
+        outgoingItem: { kind: 'search', description: `Code search "${query}"`, bytes: Buffer.byteLength(resultJson, 'utf8') },
         rejected: false
       };
     }

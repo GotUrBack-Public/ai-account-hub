@@ -2,6 +2,13 @@
 
 const crypto = require('crypto');
 const { buildWebToolProtocolPrompt } = require('./tool-schemas');
+const { buildMissionState } = require('./mission-state');
+
+function formatCurrentUserRequest(text = '') {
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+  return `CURRENT USER REQUEST (the task to handle now):\n${clean}`;
+}
 
 class LlmError extends Error {
   constructor(message, { status = null, retryAfterSec = null, isRateLimit = false } = {}) {
@@ -520,10 +527,18 @@ class WebViewChatClient {
           : `[Local Tool Result]\n${blocks}\n\nContinue with the next \`\`\`agent_tool JSON block if needed, or reply briefly if done.`;
       }
       const lastUser = [...messages].reverse().find((m) => m.role === 'user');
-      return lastUser ? this._stripWorkspaceEnvelope(lastUser.content || '') : '';
+      return lastUser ? formatCurrentUserRequest(this._stripWorkspaceEnvelope(lastUser.content || '')) : '';
     }
 
-    const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
+    const nonSystem = messages.filter((m) => m.role !== 'system');
+    let lastUserIdx = -1;
+    for (let i = nonSystem.length - 1; i >= 0; i--) {
+      if (nonSystem[i].role === 'user') {
+        lastUserIdx = i;
+        break;
+      }
+    }
+    const lastUserMsg = lastUserIdx >= 0 ? nonSystem[lastUserIdx] : null;
     const lastUserText = lastUserMsg ? this._stripWorkspaceEnvelope(lastUserMsg.content || '') : '';
     const meta = this.getContextMeta(lastUserText) || {};
     const header = buildWebToolProtocolPrompt({
@@ -533,8 +548,10 @@ class WebViewChatClient {
       prepackedContext: meta.prepackedContext || '',
       tokenSaver: meta.tokenSaver !== false
     });
-    const transcript = messages
-      .filter((m) => m.role !== 'system')
+    const currentRequestBlock = formatCurrentUserRequest(lastUserText);
+    const priorMessages = lastUserIdx > 0 ? nonSystem.slice(0, lastUserIdx) : nonSystem.filter((m) => m !== lastUserMsg);
+    const missionSummary = buildMissionState(messages);
+    const transcript = priorMessages
       .slice(-10)
       .map((m) => {
         if (m.role === 'user') return `User:\n${this._stripWorkspaceEnvelope(m.content || '')}`;
@@ -550,7 +567,11 @@ class WebViewChatClient {
       .filter(Boolean)
       .join('\n\n---\n\n');
 
-    return `${header}\n\n---\nMission & conversation state:\n${transcript}`;
+    const sections = [header];
+    if (currentRequestBlock) sections.push(currentRequestBlock);
+    if (missionSummary) sections.push(`PRIOR MISSION SUMMARY (context only):\n${missionSummary}`);
+    if (transcript) sections.push(`PRIOR CONVERSATION EXCERPTS (context only):\n${transcript}`);
+    return sections.join('\n\n---\n');
   }
 
   async completeStreaming(messages, _tools, { attachments = [], onTextDelta = null, onStatus = null, signal = null } = {}) {
@@ -704,6 +725,7 @@ module.exports = {
   LlmError,
   parseOpenAiSseStream,
   parseWebAgentResponse,
+  formatCurrentUserRequest,
   OpenAiCompatibleClient,
   WebViewChatClient,
   RotatingApiClient

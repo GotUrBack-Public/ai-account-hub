@@ -1220,19 +1220,21 @@ test('UI contract: Agent sidebar tab selection does not depend on project contex
   assert.ok(tabSync >= 0 && tabSync < contextGuard);
 });
 
-test('UI contract: Agent controls sit by account switching and toggle direct-chat Agent mode', () => {
+test('UI contract: Agent controls sit before the conditional update action and toggle direct-chat Agent mode', () => {
   const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'index.html'), 'utf8');
   const renderer = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'renderer.js'), 'utf8');
   const handlerStart = renderer.indexOf("agentChatModeToggleBtn.addEventListener('click'");
   const topbarRightStart = html.indexOf('<div class="topbar-right">');
-  const accountSwitchIndex = html.indexOf('id="top-next-unused"', topbarRightStart);
+  const updateButtonIndex = html.indexOf('id="top-app-update"', topbarRightStart);
   const windowControlsIndex = html.indexOf('<div class="window-controls">', topbarRightStart);
   const topbarRight = html.slice(topbarRightStart, windowControlsIndex);
 
   assert.ok(topbarRightStart >= 0 && windowControlsIndex > topbarRightStart);
   assert.ok(topbarRight.indexOf('id="btn-agent-top-toggle"') >= 0);
   assert.ok(topbarRight.indexOf('id="btn-agent-chat-mode-toggle"') >= 0);
-  assert.ok(topbarRight.indexOf('id="btn-agent-chat-mode-toggle"') < accountSwitchIndex - topbarRightStart);
+  assert.ok(updateButtonIndex >= topbarRightStart);
+  assert.ok(topbarRight.indexOf('id="btn-agent-chat-mode-toggle"') < updateButtonIndex - topbarRightStart);
+  assert.match(html, /id="top-app-update"[^>]*class="[^"]*hidden/);
   assert.match(html, /id="btn-agent-chat-mode-toggle"[^>]*aria-label="Switch to Agent chat"/);
   assert.match(renderer, /const showDirectModeControls = Boolean\(agentState\)[\s\S]*activeSidebarTab === 'agent'[\s\S]*agentState\.transport !== 'api'[\s\S]*!vis\.showWorkspace/);
   assert.match(renderer, /btnAgentTopToggle\.setAttribute\('aria-pressed', String\(isDirectAgentEnabled\)\)/);

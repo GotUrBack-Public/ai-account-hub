@@ -7,8 +7,15 @@ const { readJsonFileSafely } = require('../safe-json');
 
 const { summarizeFolder, findFiles, normalizeWorkspacePath, getDefaultProtectedRoots } = require('./workspace-tools');
 const { JournalStore, PlanExecutor, validatePlan, buildUnifiedDiffRows } = require('./plan-engine');
-const { API_PRESETS, OpenAiCompatibleClient, WebViewChatClient, parseWebAgentResponse } = require('./chat-client');
+const {
+  API_PRESETS,
+  OpenAiCompatibleClient,
+  WebViewChatClient,
+  parseWebAgentResponse,
+  formatCurrentUserRequest
+} = require('./chat-client');
 const { buildWebToolProtocolPrompt } = require('./tool-schemas');
+const { expandCodeAssist } = require('./code-assist');
 const { MAX_ATTACH_FILES, MAX_ATTACH_TOTAL_BYTES, AgentSession } = require('./agent-session');
 const { guessMimeType } = require('./document-tools');
 const { assessCommandRisk, CommandAuditLog, decideCommandPolicy, normalizePermissionMode, PERMISSION_MODES } = require('./command-safety');
@@ -19,6 +26,8 @@ const {
 } = require('./multi-ai-router');
 const {
   HEAVY_THREAD_BYTES,
+  AUTO_FRESH_THREAD_BYTES,
+  shouldAutoFreshChat,
   prepackWorkspaceContextForPrompt,
   compactToolResultForWeb,
   shouldStopAfterCleanPlan,
@@ -98,6 +107,7 @@ class AgentController {
     this._directRoundByView = new Map();
     this._directRefusalRetriedByView = new Set();
     this._threadBytesByView = new Map();
+    this._turnsSinceAutoFresh = Infinity;
     this.messageQueue = []; // [{ id, text, queuedAt }] prompts typed while the agent was busy
     this._lastActiveViewKey = null;
     this._activeDirectTurnViewKey = null;
@@ -1197,11 +1207,11 @@ class AgentController {
     }
 
     return new WebViewChatClient({
-      getContextMeta: (userText = '') => {
+      getContextMeta: (userText = '', retrievalHint = '') => {
         const fileList = this._getFileListPreview();
         const useTokenSaver = this.config.tokenSaver !== false;
         const prepacked = useTokenSaver && this.config.workspaceDir
-          ? prepackWorkspaceContextForPrompt(this.config.workspaceDir, userText, fileList)
+          ? prepackWorkspaceContextForPrompt(this.config.workspaceDir, userText, fileList, { retrievalHint })
           : { promptSection: '' };
         return {
           workspaceSummary: this.workspaceSummary,
@@ -1214,8 +1224,41 @@ class AgentController {
       getActiveLabel: this.getActiveWebViewLabel,
       rotateOnRateLimit: this.rotateActiveWebViewOnLimit,
       sendPromptToWebView: ({ buildPrompt, attachments = [], onStreamText, onStatus, signal }) =>
-        this._dispatchWebViewTurn({ buildPrompt, attachments, onStreamText, onStatus, signal, expectImage: false })
+        this._dispatchAutoFresh({ buildPrompt, attachments, onStreamText, onStatus, signal })
     });
+  }
+
+  _activeViewKey() {
+    let key = this._lastActiveViewKey;
+    if (this.selectProviderAccountForAgent) {
+      const cur = this.selectProviderAccountForAgent({ getCurrentOnly: true });
+      if (cur && cur.providerId && cur.accountId) key = `${cur.providerId}::${cur.accountId}`;
+    }
+    return key || null;
+  }
+
+  /**
+   * Normal agent turn, except that a heavy web thread is continued in a fresh chat: the seed prompt
+   * (header, mission state, last turns) is rebuilt because clearSeededView forgets the old seeding.
+   */
+  _dispatchAutoFresh({ buildPrompt, attachments = [], onStreamText, onStatus, signal }) {
+    const key = this._activeViewKey();
+    const fresh = Boolean(key) && Boolean(this.startFreshActiveChat) && this.config.transport === 'webview' &&
+      shouldAutoFreshChat({
+        enabled: this.config.tokenSaver !== false && this.config.autoFreshChat !== false,
+        threadBytes: this._threadBytesByView.get(key) || 0,
+        turnsSinceFresh: this._turnsSinceAutoFresh,
+        hasAttachments: Array.isArray(attachments) && attachments.length > 0,
+        thresholdBytes: Number(this.config.autoFreshThreadBytes) > 0 ? Number(this.config.autoFreshThreadBytes) : AUTO_FRESH_THREAD_BYTES
+      });
+    if (fresh) {
+      this.clearSeededView(key);
+      this._turnsSinceAutoFresh = 0;
+      if (onStatus) onStatus('Thread is getting long — continuing in a fresh chat with a compact mission summary...');
+    } else {
+      this._turnsSinceAutoFresh += 1;
+    }
+    return this._dispatchWebViewTurn({ buildPrompt, attachments, onStreamText, onStatus, signal, expectImage: false, startNewChat: fresh });
   }
 
   async _dispatchWebViewTurn({
@@ -1358,8 +1401,8 @@ class AgentController {
 
   /**
    * Direct-chat native agent mode: called right when the user sends a prompt directly in
-   * Claude, ChatGPT, or Gemini. On the first message of an unseeded chat, wraps the prompt with
-   * the local tool protocol & project tree; follow-up turns pass through raw with zero clutter.
+   * Claude, ChatGPT, or Gemini. The first message seeds the local tool protocol & project tree;
+   * follow-up turns get a compact current-request marker without repeating the full header.
    */
   prepareDirectPrompt({ viewKey, userPrompt }) {
     const clean = String(userPrompt || '').trim();
@@ -1376,17 +1419,17 @@ class AgentController {
     this.lastCommandOutput = null;
 
     if (this._seededDirectViews.has(viewKey)) {
-      this._addThreadBytes(viewKey, clean);
+      const currentTurnPrompt = formatCurrentUserRequest(clean);
       this.busy = true;
       this.activity = 'Watching reply...';
       this._emitState();
-      return { armed: true, needsWrap: false };
+      return { armed: true, needsWrap: true, currentTurnOnly: true, combinedPrompt: currentTurnPrompt };
     }
 
     const fileList = this._getFileListPreview();
     const useTokenSaver = this.config.tokenSaver !== false;
     const prepacked = useTokenSaver && this.config.workspaceDir
-      ? prepackWorkspaceContextForPrompt(this.config.workspaceDir, clean, fileList)
+      ? prepackWorkspaceContextForPrompt(this.config.workspaceDir, clean, fileList, { retrievalHint: this._directLastUserPrompt || '' })
       : { attachedFiles: [], promptSection: '' };
 
     const header = buildWebToolProtocolPrompt({
@@ -1413,13 +1456,13 @@ class AgentController {
     };
   }
 
-  markDirectUserSent({ viewKey, userPrompt }) {
+  markDirectUserSent({ viewKey, userPrompt, threadPrompt = userPrompt }) {
     if (!this.isDirectAgentArmed()) return;
     this._directRoundByView.set(viewKey, 0);
     this._activeDirectTurnViewKey = viewKey;
     if (userPrompt) {
       this._directLastUserPrompt = String(userPrompt).trim();
-      this._addThreadBytes(viewKey, userPrompt);
+      this._addThreadBytes(viewKey, threadPrompt || userPrompt);
     }
     this.detectedDirectDraft = null;
     this.busy = true;
@@ -2087,6 +2130,9 @@ class AgentController {
   async sendPrompt(userText) {
     const clean = String(userText || '').trim();
     if (!clean) return { ok: false, error: 'Type a message first.' };
+    const assist = expandCodeAssist(clean);
+    if (assist && assist.error) return { ok: false, error: assist.error };
+    const modelText = assist ? assist.prompt : clean;
     if (!this.config.workspaceDir || !fs.existsSync(this.config.workspaceDir)) {
       return { ok: false, error: 'Pick a project folder first.' };
     }
@@ -2148,18 +2194,19 @@ class AgentController {
     }
 
     this.busy = true;
-    this.activity = 'Starting...';
+    this.activity = assist ? `${assist.label}...` : 'Starting...';
     this._abortController = new AbortController();
     this._emitState();
 
     let outcome = null;
     try {
       const session = this._ensureSession();
-      const res = await session.send(clean, {
+      const res = await session.send(modelText, {
         workspaceSummary: this.workspaceSummary,
         roster: this.getRoster(),
         fileList: this._getFileListPreview(),
-        signal: this._abortController.signal
+        signal: this._abortController.signal,
+        readOnly: Boolean(assist && assist.readOnly)
       });
       this.messages.push({
         id: `msg_${crypto.randomBytes(4).toString('hex')}`,

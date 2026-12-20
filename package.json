@@ -9,7 +9,7 @@
     "prestart": "node scripts/build-preload.js",
     "start:linux": "./ai-hub",
     "build:preload": "node scripts/build-preload.js",
-    "test": "node --test test/permissions.test.js test/store.test.js test/agent.test.js test/security.test.js test/providers.test.js test/new-providers.test.js test/handoff-golden.test.js test/workspace-paths.test.js test/ipc-wiring.test.js",
+    "test": "node --test test/permissions.test.js test/store.test.js test/agent.test.js test/security.test.js test/providers.test.js test/new-providers.test.js test/handoff-golden.test.js test/workspace-paths.test.js test/ipc-wiring.test.js test/code-assist.test.js test/slash-menu.test.js test/context-index.test.js test/search-code.test.js test/mission-state.test.js test/auto-fresh.test.js test/activity-groups.test.js test/update.test.js",
     "coverage": "c8 npm test",
     "typecheck": "tsc -p tsconfig.json",
     "canary:selectors": "electron scripts/selector-canary.js",
@@ -19,6 +19,7 @@
     "dist:mac": "electron-builder --mac dmg"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "sql.js": "^1.17.0"
   },
   "devDependencies": {
@@ -33,6 +34,13 @@
     "appId": "com.aiaccounthub.app",
     "productName": "AI Account Hub",
     "copyright": "Copyright (C) 2026 Claire Jem Dedicatoria and Jerald Huerte",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "hubforge-labs",
+        "repo": "ai-account-hub"
+      }
+    ],
     "extraMetadata": {
       "author": {
         "name": "hubforge-labs"

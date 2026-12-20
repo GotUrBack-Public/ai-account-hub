@@ -107,6 +107,7 @@ The gear above the website chat has **Token-Saver** and the same choices as **As
 - **Token-Saver** (on by default) uses fewer of your free messages: it sends small files with your first message, stops after a change is saved instead of asking the AI again, and shortens long file and command output.
 - **Offer to save code from the website**: when the AI website writes code files, the app offers to save them into your folder.
 - **Use my own API key**: use an API key (Groq, Ollama on your computer, OpenAI, OpenRouter or the Gemini API) instead of the AI websites. Keys are encrypted with your system's password storage when it is available.
+  The API endpoint and selected model must support OpenAI-compatible function/tool calling for workspace actions; a plain chat-completions endpoint can answer questions but cannot run Agent tools.
 - The **⋯** menu shows **Sent**: everything the app sent to the AI, and how big it was.
 
 ### Several AIs in one job

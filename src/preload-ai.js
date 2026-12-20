@@ -2851,6 +2851,32 @@ async function applyHandoffToComposerAndSubmit({
   }
 }
 
+function sendOriginalPromptAfterWrapFailure(editor, userPrompt) {
+  handoffBypassUntil = Date.now() + 2500;
+  showSubtleBadge('AI Hub could not frame this request; sending the original message.', 4500, { isWarning: true });
+  writeComposerText(editor, userPrompt);
+  ipcRenderer.send('ai-view:direct-user-sent', {
+    accountId: ACCOUNT_ID,
+    providerId: PROVIDER_ID,
+    userPrompt,
+    threadPrompt: userPrompt
+  });
+  const sendBtn = findSendButton();
+  if (sendBtn && !sendBtn.disabled) {
+    sendBtn.click();
+  } else {
+    editor.focus();
+    editor.dispatchEvent(new KeyboardEvent('keydown', {
+      key: 'Enter',
+      code: 'Enter',
+      keyCode: 13,
+      which: 13,
+      bubbles: true,
+      cancelable: true
+    }));
+  }
+}
+
 async function interceptPromptSendForDirectAgent(event) {
   if (!directAgentMeta.enabled) return false;
   if (handoffInProgress || Date.now() < handoffBypassUntil) return false;
@@ -2887,24 +2913,7 @@ async function interceptPromptSendForDirectAgent(event) {
     return true;
   }
 
-  // If this chat is already seeded with local tools AND no shared context handoff is pending, send raw!
-  if (directAgentMeta.seeded && !contextSyncMeta.needsHandoff) {
-    ipcRenderer.send('ai-view:direct-user-sent', {
-      accountId: ACCOUNT_ID,
-      providerId: PROVIDER_ID,
-      userPrompt
-    });
-    startActiveAgentTurnWatcher({
-      requestId: reqId,
-      expectImage: false,
-      isDirectAgent: true,
-      beforeAssistantText: beforeTurns.lastAssistantText || '',
-      beforeImageUrls
-    });
-    return true;
-  }
-
-  // First turn in an unseeded chat OR pending shared-context handoff: wrap cleanly with context + tool protocol
+  // Frame every turn explicitly so stale history cannot replace the current user request.
   event.preventDefault();
   event.stopImmediatePropagation();
 
@@ -2927,13 +2936,11 @@ async function interceptPromptSendForDirectAgent(event) {
       });
     }
 
-    const prep = !directAgentMeta.seeded
-      ? await ipcRenderer.invoke('ai-view:prepare-direct-agent-prompt', {
-          accountId: ACCOUNT_ID,
-          providerId: PROVIDER_ID,
-          userPrompt
-        })
-      : { armed: true, needsWrap: false };
+    const prep = await ipcRenderer.invoke('ai-view:prepare-direct-agent-prompt', {
+      accountId: ACCOUNT_ID,
+      providerId: PROVIDER_ID,
+      userPrompt
+    });
 
     if ((!prep || !prep.armed) && (!compiled || !compiled.needed)) {
       hideHandoffOverlay();
@@ -2950,10 +2957,14 @@ async function interceptPromptSendForDirectAgent(event) {
     if (compiled && compiled.needed && compiled.combinedPrompt) {
       attachments = compiled.attachments || [];
       if (prep && prep.needsWrap && prep.combinedPrompt) {
-        const marker = '\n\n---\nUser request:\n';
-        const markerIdx = prep.combinedPrompt.indexOf(marker);
-        const headerPart = markerIdx !== -1 ? prep.combinedPrompt.slice(0, markerIdx) : prep.combinedPrompt;
-        finalCombined = `${headerPart}\n\n---\n${compiled.combinedPrompt}`;
+        if (prep.currentTurnOnly) {
+          finalCombined = `${prep.combinedPrompt}\n\n---\n${compiled.combinedPrompt}`;
+        } else {
+          const marker = '\n\n---\nUser request:\n';
+          const markerIdx = prep.combinedPrompt.indexOf(marker);
+          const headerPart = markerIdx !== -1 ? prep.combinedPrompt.slice(0, markerIdx) : prep.combinedPrompt;
+          finalCombined = `${headerPart}\n\n---\n${compiled.combinedPrompt}`;
+        }
       } else {
         finalCombined = compiled.combinedPrompt;
       }
@@ -2962,7 +2973,9 @@ async function interceptPromptSendForDirectAgent(event) {
     }
 
     directAgentMeta.seeded = true;
-    const badge = compiled && compiled.needed
+    const badge = prep && prep.currentTurnOnly
+      ? 'AI Hub Agent: current request framed'
+      : compiled && compiled.needed
       ? `AI Hub: synced ${contextSyncMeta.contextName}`
       : (directAgentMeta.workspaceName
         ? `AI Hub Agent: linked to ${directAgentMeta.workspaceName}`
@@ -2971,6 +2984,7 @@ async function interceptPromptSendForDirectAgent(event) {
       combinedPrompt: finalCombined,
       attachments,
       badgeLabel: badge,
+      showOverlay: !(prep && prep.currentTurnOnly),
       overlayTitle
     });
 
@@ -2993,6 +3007,14 @@ async function interceptPromptSendForDirectAgent(event) {
         contextSyncMeta.needsHandoff = false;
         contextSyncMeta.syncedRevision = compiled.toRevision || contextSyncMeta.revision;
       }
+      if (prep && prep.currentTurnOnly) {
+        ipcRenderer.send('ai-view:direct-user-sent', {
+          accountId: ACCOUNT_ID,
+          providerId: PROVIDER_ID,
+          userPrompt,
+          threadPrompt: finalCombined
+        });
+      }
       startActiveAgentTurnWatcher({
         requestId: reqId,
         expectImage: false,
@@ -3002,9 +3024,11 @@ async function interceptPromptSendForDirectAgent(event) {
       });
     } else if (compiled && compiled.needed) {
       contextSyncMeta.needsHandoff = true;
+    } else if (prep && prep.currentTurnOnly) {
+      sendOriginalPromptAfterWrapFailure(editor, userPrompt);
     }
   } catch (_) {
-    handoffBypassUntil = Date.now() + 2500;
+    sendOriginalPromptAfterWrapFailure(editor, userPrompt);
   } finally {
     hideHandoffOverlay();
     handoffInProgress = false;

@@ -15,7 +15,9 @@ const PROVIDER_ORDER_IMAGE = ['gemini', 'gpt'];
  * "create a landing page, use gemini for image creation or chatgpt and let claude do the coding"
  */
 function parseProviderPreferencesFromPrompt(prompt = '') {
-  const text = String(prompt || '').toLowerCase();
+  const text = String(prompt || '')
+    .toLowerCase()
+    .replace(/\b(?:chat)?gpt[-\s]?(?:\d+(?:\.\d+)?[a-z0-9.-]*|o\d+[a-z0-9.-]*)\b/gi, ' ');
   const codingPrefs = [];
   const imagePrefs = [];
 
@@ -105,11 +107,11 @@ function parseProviderPreferencesFromPrompt(prompt = '') {
     for (const p of providers) pushUnique(genericMentions, p);
   }
 
+  const explicitCoding = codingPrefs.length > 0 ? codingPrefs[0] : null;
+
   if (codingPrefs.length === 0 && genericMentions.length > 0) {
     for (const p of genericMentions) pushUnique(codingPrefs, p);
   }
-
-  const explicitCoding = codingPrefs.length > 0 ? codingPrefs[0] : null;
 
   // Fill defaults behind explicit preferences
   for (const p of PROVIDER_ORDER_IMAGE) pushUnique(imagePrefs, p);
@@ -191,11 +193,14 @@ function extractFileOperationsFromReply(replyText = '', domArtifacts = []) {
   const { blocks } = extractCodeBlocksFromMarkdown(String(replyText || ''));
   const byFile = new Map();
 
-  const skipLangs = new Set(['agent_tool', 'bash', 'sh', 'shell', 'powershell', 'ps1', 'cmd', 'console', 'text', 'txt', '']);
+  const alwaysSkipLangs = new Set(['agent_tool', 'bash', 'sh', 'shell', 'powershell', 'ps1', 'cmd', 'console', 'zsh', 'fish', 'bat']);
+  const skipUnnamedLangs = new Set(['text', 'txt', '']);
 
   for (const blk of blocks) {
     if (!blk || !blk.code || blk.lineCount < 3) continue;
-    if (skipLangs.has(String(blk.language || '').toLowerCase()) && blk.filename.startsWith('snippet.')) continue;
+    const lang = String(blk.language || '').toLowerCase();
+    if (alwaysSkipLangs.has(lang)) continue;
+    if (skipUnnamedLangs.has(lang) && blk.filename.startsWith('snippet.')) continue;
     if (blk.code.includes('"tool_calls"') && blk.code.includes('"arguments"')) continue;
     byFile.set(blk.filename.toLowerCase(), {
       op: 'write_text_file',

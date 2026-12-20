@@ -87,6 +87,7 @@
   const agentChatModeToggleBtn = $('btn-agent-chat-mode-toggle');
   const topUsageBadgeEl = $('top-usage-badge');
   const topSignInBtn = $('top-google-sso');
+  const appUpdateBtn = $('top-app-update');
   const topProjectPillBtn = $('top-project-pill');
   const topProjectNameEl = $('top-project-name');
   const topProjectBadgeEl = $('top-project-badge');
@@ -1397,7 +1398,6 @@ function escapeHtml(str) {
   });
 
   $('btn-smart-next').addEventListener('click', () => window.aiHub.switchNextAvailable({ markCurrentLimitHit: false }));
-  $('top-next-unused').addEventListener('click', () => window.aiHub.switchNextAvailable({ markCurrentLimitHit: false }));
   limitHitBtn.addEventListener('click', () => {
     window.aiHub.switchNextAvailable({ markCurrentLimitHit: true, reason: 'Out of messages (marked by you)' });
   });
@@ -1424,6 +1424,51 @@ function escapeHtml(str) {
   topSignInBtn.addEventListener('click', () => {
     const acct = getActiveAccount();
     if (acct) startSignIn(acct.id);
+  });
+  function renderAppUpdateStatus(status = {}) {
+    const show = Boolean(status.available) && status.state !== 'hidden' && status.state !== 'downloading';
+    appUpdateBtn.classList.toggle('hidden', !show);
+    appUpdateBtn.disabled = ['checking', 'downloading', 'installing', 'restarting', 'updating'].includes(status.state);
+    const labels = {
+      available: 'Restart to update',
+      downloaded: 'Restart to update',
+      installing: 'Restarting…',
+      restarting: 'Restarting…',
+      updating: 'Restarting…',
+      error: 'Retry update'
+    };
+    const label = labels[status.state] || 'Restart to update';
+    const version = status.version ? ` to v${status.version}` : '';
+    const span = appUpdateBtn.querySelector('span');
+    if (span) span.textContent = label;
+    appUpdateBtn.setAttribute('aria-label', label);
+    appUpdateBtn.title = status.state === 'error'
+      ? `Update failed${version}. Click to retry.`
+      : `Restart AI Account Hub to update${version}`;
+  }
+  appUpdateBtn.addEventListener('click', async () => {
+    appUpdateBtn.disabled = true;
+    try {
+      const result = await window.aiHub.runAppUpdate();
+      if (!result || !result.ok) {
+        showToast((result && result.error) || 'Could not update AI Account Hub.', 'warning');
+        return;
+      }
+      if (result.updated) showToast('Update applied. Restarting AI Account Hub…', 'success');
+      else if (!result.downloading && !result.installing && !result.checking && result.updated === false) {
+        showToast('AI Account Hub is already up to date.', 'info');
+      }
+    } catch (err) {
+      showToast(`Could not update AI Account Hub: ${err instanceof Error ? err.message : String(err)}`, 'warning');
+    } finally {
+      const status = await window.aiHub.getAppUpdateStatus().catch(() => null);
+      if (status) renderAppUpdateStatus(status);
+      else appUpdateBtn.disabled = false;
+    }
+  });
+  window.aiHub.onAppUpdateStatus(renderAppUpdateStatus);
+  window.aiHub.getAppUpdateStatus().then(renderAppUpdateStatus).catch((err) => {
+    console.warn('Could not read app update status:', err);
   });
 
   // Full-screen button: icon and tooltip follow the real window state.
@@ -2151,13 +2196,19 @@ function escapeHtml(str) {
     const busy = Boolean(st.busy);
     const hasActivity = log.some((entry) => !['Ready', 'Fresh chat ready'].includes(entry.text));
     if (!busy && !hasActivity) return '';
-    const isRunStart = (text) => /^(?:Starting\.\.\.|Sending with local tools\.\.\.|Pre-loaded \d+ files? \(Token-Saver\)\.\.\.)/i.test(text);
-    let startIndex = -1;
-    for (let i = 0; i < log.length; i++) {
-      if (isRunStart(String(log[i].text || ''))) startIndex = i;
+    const messages = Array.isArray(st.messages) ? st.messages : [];
+    let taskMessage = null;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i] && messages[i].role === 'user' && messages[i].text) {
+        taskMessage = messages[i];
+        break;
+      }
     }
-    const runLog = startIndex >= 0 ? log.slice(startIndex) : log.slice(-8);
-    const visibleLog = runLog.slice(-8);
+    let runLog = taskMessage && Number.isFinite(Number(taskMessage.timestamp))
+      ? log.filter((entry) => Number(entry.t) >= Number(taskMessage.timestamp))
+      : [];
+    if (runLog.length === 0) runLog = log.slice(-40);
+    const visibleLog = runLog;
     const startedAt = Number((runLog[0] && runLog[0].t) || Date.now());
     const endedAt = busy ? Date.now() : Number((log[log.length - 1] && log[log.length - 1].t) || startedAt);
     const seconds = (Math.max(0, endedAt - startedAt) / 1000).toFixed(1);
@@ -2179,34 +2230,51 @@ function escapeHtml(str) {
     }
     const activeProvider = snapshot && snapshot.activeProvider;
     const account = getActiveAccount();
-    const providerLabel = activeProvider ? providerName(activeProvider) : (st.activeWebLabel || 'AI');
-    const accountLabel = account ? (account.label || account.email || '') : '';
-    const messages = Array.isArray(st.messages) ? st.messages : [];
-    let taskSummary = '';
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i] && messages[i].role === 'user' && messages[i].text) {
-        taskSummary = messages[i].text;
-        break;
-      }
-    }
-    const rows = visibleLog.map((entry, idx) => {
+    const isApiTransport = st.transport === 'api';
+    const apiInfo = st.api || {};
+    const apiPreset = (st.presets && st.presets[apiInfo.preset]) || null;
+    const providerLabel = isApiTransport
+      ? ((apiPreset && (apiPreset.label || apiPreset.name)) || apiInfo.preset || 'API')
+      : (activeProvider ? providerName(activeProvider) : (st.activeWebLabel || 'AI'));
+    const accountLabel = isApiTransport
+      ? (apiInfo.model || '')
+      : (account ? (account.label || account.email || '') : '');
+    const taskSummary = taskMessage ? taskMessage.text : '';
+    const renderActivityRow = (entry, idx) => {
       const live = busy && idx === visibleLog.length - 1;
       const text = idx === 0 && entry.text === 'Starting...' ? 'Started' : entry.text;
       const eventSeconds = (Math.max(0, Number(entry.t) - startedAt) / 1000).toFixed(1);
       return `<div class="agent-log-row ${entry.level || 'info'}${live ? ' live' : ''}"><span class="agent-log-glyph" aria-hidden="true">${entry.level === 'error' ? '!' : ''}</span><span class="agent-log-text">${escapeHtml(text)}</span><span class="agent-log-time">${eventSeconds}s</span></div>`;
+    };
+    const groups = window.AIHubActivityGroups.groupActivityEntries(visibleLog);
+    let rowOffset = 0;
+    const rows = groups.map((group) => {
+      const start = rowOffset;
+      const groupRows = group.entries.map((entry, index) => renderActivityRow(entry, start + index)).join('');
+      rowOffset += group.entries.length;
+      if (group.entries.length < 2) return groupRows;
+      const latest = group.entries[group.entries.length - 1];
+      const current = busy && start + group.entries.length === visibleLog.length;
+      return `<details class="agent-log-group"${current ? ' open' : ''}>
+        <summary><span>${escapeHtml(group.label)}</span><span class="agent-log-group-count">${plural(group.entries.length, 'step')}</span><span class="agent-log-group-latest">${escapeHtml(latest.text)}</span></summary>
+        <div class="agent-log-group-steps">${groupRows}</div>
+      </details>`;
     }).join('');
     const files = fileCount > 0 ? `<span class="agent-console-files">${plural(fileCount, 'file')}</span>` : '';
+    const displayStatus = status.replace(/\s*\.{3}$/, '');
+    const statusMarkup = `<span class="agent-console-status" title="${escapeHtml(status)}"><span class="agent-console-status-text">${escapeHtml(displayStatus)}</span>${busy ? '<span class="agent-console-status-dots" aria-hidden="true">...</span>' : ''}</span>`;
     return `<div class="agent-console ${agentConsoleOpen ? '' : 'collapsed'}">
       <div class="agent-console-head">
         <button class="agent-console-toggle" data-agent-console-toggle aria-expanded="${agentConsoleOpen}" aria-controls="agent-console-body" type="button">
           <span class="agent-thinking-mark ${busy ? 'active' : ''}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
           <span class="agent-console-collapsed-summary">
-            <span class="agent-console-status" title="${escapeHtml(status)}">${escapeHtml(status)}</span>
+            ${statusMarkup}
             ${files}
             <span class="agent-console-duration" ${durationAttrs}>${seconds}s</span>
             <span class="agent-console-chevron" aria-hidden="true">⌄</span>
           </span>
           <span class="agent-console-expanded-summary">
+            ${statusMarkup}
             <span class="agent-console-provider">${escapeHtml(providerLabel)}</span>
             ${accountLabel ? `<span class="agent-console-account">${escapeHtml(accountLabel)}</span>` : ''}
             <span class="agent-console-duration" ${durationAttrs}>${seconds}s</span>
@@ -3156,6 +3224,58 @@ function escapeHtml(str) {
     }).join(''));
   }
 
+  // Electron does not implement window.prompt(), so we render our own small dialog.
+  function promptDialog(title, initialValue = '') {
+    return new Promise((resolve) => {
+      const backdrop = document.createElement('div');
+      backdrop.className = 'hub-dialog-backdrop';
+      const box = document.createElement('div');
+      box.className = 'hub-dialog';
+      box.setAttribute('role', 'dialog');
+      box.setAttribute('aria-modal', 'true');
+      const heading = document.createElement('div');
+      heading.className = 'hub-dialog-title';
+      heading.textContent = title;
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'hub-dialog-input';
+      input.value = initialValue;
+      input.maxLength = 120;
+      const actions = document.createElement('div');
+      actions.className = 'hub-dialog-actions';
+      const cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.textContent = 'Cancel';
+      const okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.className = 'primary';
+      okBtn.textContent = 'Save';
+      actions.append(cancelBtn, okBtn);
+      box.append(heading, input, actions);
+      backdrop.append(box);
+      document.body.append(backdrop);
+
+      let done = false;
+      const finish = (value) => {
+        if (done) return;
+        done = true;
+        document.removeEventListener('keydown', onKey, true);
+        backdrop.remove();
+        resolve(value);
+      };
+      const onKey = (ev) => {
+        if (ev.key === 'Escape') { ev.preventDefault(); finish(null); }
+        else if (ev.key === 'Enter') { ev.preventDefault(); finish(input.value); }
+      };
+      document.addEventListener('keydown', onKey, true);
+      cancelBtn.addEventListener('click', () => finish(null));
+      okBtn.addEventListener('click', () => finish(input.value));
+      backdrop.addEventListener('mousedown', (ev) => { if (ev.target === backdrop) finish(null); });
+      input.focus();
+      input.select();
+    });
+  }
+
   async function handleProjectTreeClick(e) {
     const toggleEl = e.target.closest('[data-agent-toggle-project]');
     if (toggleEl) {
@@ -3194,7 +3314,7 @@ function escapeHtml(str) {
       closeAgentRowMenus();
       if (renameEl.disabled) return true;
       const currentTitle = renameEl.dataset.agentConversationTitle || '';
-      const title = window.prompt('Rename conversation', currentTitle);
+      const title = await promptDialog('Rename conversation', currentTitle);
       if (title === null) return true;
       const res = await window.aiHub.agentRenameConversation(
         renameEl.dataset.agentRenameConversation,
@@ -5245,7 +5365,7 @@ function escapeHtml(str) {
       const nextAct = nextAgentState && nextAgentState.activity;
       const prevBusy = Boolean(agentState && agentState.busy);
       const nextBusy = Boolean(nextAgentState && nextAgentState.busy);
-      if (prevBusy !== nextBusy) agentConsoleOpen = nextBusy;
+      if (!prevBusy && nextBusy) agentConsoleOpen = false;
       agentState = nextAgentState;
       if (
         !nextAgentState ||

@@ -282,8 +282,13 @@ test('AgentSession executes read -> propose_plan -> approve -> apply, short-circ
     const executedPlans = [];
     const mockClient = {
       label: 'MockLLM',
-      completeStreaming: async () => {
+      completeStreaming: async (messages, tools) => {
         round++;
+        if (round === 1) {
+          assert.match(messages[0].content, /native local tools supplied with each request/i);
+          assert.match(messages[0].content, /do not substitute general instructions or code snippets/i);
+          assert.ok(tools.some((tool) => tool.function.name === 'propose_plan'));
+        }
         if (round === 1) {
           return {
             message: {
@@ -631,6 +636,17 @@ test('multi-ai-router parses provider roles, falls back when Claude is resting, 
   assert.equal(imgPick.providerId, 'gemini');
   assert.equal(imgPick.fellBackFrom, null);
 
+  const modelMention = parseProviderPreferencesFromPrompt(
+    'I tried the custom endpoint with gpt-4o, but it does not seem agentic.'
+  );
+  assert.equal(modelMention.explicitCoding, null, 'a model identifier is not a request to switch providers');
+  const manuallySelectedClaude = selectReadyProvider(
+    { ...roster, claude: { id: 'claude', name: 'Claude', readyCount: 2, restingCount: 0 } },
+    ['claude', ...modelMention.codingOrder],
+    { activeProvider: 'claude' }
+  );
+  assert.equal(manuallySelectedClaude.providerId, 'claude');
+
   // Code-block fallback recovery extracts write_text_file operations
   const ops = extractFileOperationsFromReply([
     'Here is your landing page:',
@@ -851,7 +867,7 @@ test('Regression: parseWebAgentResponse handles bare fences, unclosed/raw JSON, 
   }
 });
 
-test('Direct-Chat Native Agent seeds turn 1 once, passes turn 2 raw, runs tools, injects compact follow-up, and resets on new chat', async () => {
+test('Direct-Chat Native Agent seeds the first turn, frames later requests, runs tools, and resets on new chat', async () => {
   const root = makeTempWorkspace();
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aihub-agent-direct-loop-'));
   try {
@@ -880,10 +896,12 @@ test('Direct-Chat Native Agent seeds turn 1 once, passes turn 2 raw, runs tools,
     assert.match(p1.combinedPrompt, /Pre-loaded project files/);
     assert.match(p1.combinedPrompt, /Create hero\.html/);
 
-    // Turn 2 in same seeded chat passes through raw without re-wrapping
+    // Turn 2 in the same seeded chat explicitly frames the current task without repeating the full protocol header
     const p2 = ctrl.prepareDirectPrompt({ viewKey: 'claude::a1', userPrompt: 'Change title color' });
     assert.equal(p2.armed, true);
-    assert.equal(p2.needsWrap, false);
+    assert.equal(p2.needsWrap, true);
+    assert.equal(p2.currentTurnOnly, true);
+    assert.match(p2.combinedPrompt, /CURRENT USER REQUEST \(the task to handle now\):\nChange title color/);
 
     // Claude replies with final ```agent_tool propose_plan (Token-Saver ON) -> writes file & SKIPS redundant follow-up!
     const r1 = await ctrl.handleDirectAgentResponse({
@@ -1792,6 +1810,77 @@ test('AgentSession covers read/list/search/info/find/unknown tools and plan reje
   }
 });
 
+test('read-only code-assist turns withhold mutating tools and block tool and code-block writes', async () => {
+  const root = makeTempWorkspace();
+  const journalDir = fs.mkdtempSync(path.join(os.tmpdir(), 'aihub-readonly-'));
+  const original = 'keep this file unchanged\n';
+  fs.writeFileSync(path.join(root, 'README.md'), original, 'utf8');
+  try {
+    const executor = new PlanExecutor(new JournalStore(journalDir));
+    let round = 0;
+    let approvalCalls = 0;
+    const session = new AgentSession({
+      client: {
+        label: 'ReadOnlyTest',
+        completeStreaming: async (messages, tools) => {
+          round++;
+          assert.ok(tools.some((tool) => tool.function.name === 'read_text_file'));
+          assert.ok(!tools.some((tool) => tool.function.name === 'propose_plan'));
+          assert.ok(!tools.some((tool) => tool.function.name === 'run_command'));
+          if (round === 1) {
+            return {
+              message: {
+                role: 'assistant',
+                content: null,
+                tool_calls: [{
+                  id: 'readonly_write',
+                  type: 'function',
+                  function: {
+                    name: 'propose_plan',
+                    arguments: JSON.stringify({
+                      summary: 'Change README',
+                      operations: [{ op: 'write_text_file', target: 'README.md', content: 'changed\n' }]
+                    })
+                  }
+                }]
+              }
+            };
+          }
+          assert.match(messages[messages.length - 1].content, /not available in read-only mode/i);
+          return { message: { role: 'assistant', content: 'Reviewed without changing files.' } };
+        }
+      },
+      workspaceRoot: root,
+      planExecutor: executor,
+      host: { reviewPlan: async () => { approvalCalls++; return true; } }
+    });
+
+    const result = await session.send('Review README.md', { readOnly: true });
+    assert.match(result.replyText, /Reviewed without changing files/);
+    assert.equal(approvalCalls, 0);
+    assert.equal(fs.readFileSync(path.join(root, 'README.md'), 'utf8'), original);
+
+    const recoverySession = new AgentSession({
+      client: {
+        label: 'ReadOnlyRecoveryTest',
+        completeStreaming: async () => ({
+          message: { role: 'assistant', content: 'Here is an example.' },
+          domArtifacts: [{ filename: 'generated.js', content: 'const generated = true;\n'.repeat(4) }]
+        })
+      },
+      workspaceRoot: root,
+      planExecutor: executor,
+      host: { reviewPlan: async () => { approvalCalls++; return true; } }
+    });
+    await recoverySession.send('Explain this project', { readOnly: true });
+    assert.equal(approvalCalls, 0);
+    assert.equal(fs.existsSync(path.join(root, 'generated.js')), false);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+    fs.rmSync(journalDir, { recursive: true, force: true });
+  }
+});
+
 test('OpenAiCompatibleClient lists models, streams SSE, and retries rate limits', async () => {
   const { OpenAiCompatibleClient } = require('../src/agent/chat-client');
   let calls = 0;
@@ -1868,6 +1957,50 @@ test('OpenAiCompatibleClient lists models, streams SSE, and retries rate limits'
   await assert.rejects(() => failClient.completeStreaming([{ role: 'user', content: 'hi' }], []));
 });
 
+test('OpenAiCompatibleClient sends tool definitions and parses streamed tool calls', async () => {
+  const { OpenAiCompatibleClient } = require('../src/agent/chat-client');
+  const tools = [{
+    type: 'function',
+    function: {
+      name: 'read_text_file',
+      description: 'Read a project file.',
+      parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] }
+    }
+  }];
+  const encoder = new TextEncoder();
+  const client = new OpenAiCompatibleClient({
+    baseUrl: 'https://example.test/v1',
+    apiKey: 'test-key',
+    model: 'gpt-4o',
+    fetchImpl: async (url, options) => {
+      assert.equal(url, 'https://example.test/v1/chat/completions');
+      const body = JSON.parse(options.body);
+      assert.deepEqual(body.tools, tools);
+      assert.equal(body.tool_choice, 'auto');
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: (name) => name.toLowerCase() === 'content-type' ? 'text/event-stream' : null },
+        text: async () => '',
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode(
+              'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_text_file","arguments":"{\\"path\\":\\"README.md\\"}"}}]}}]}\n\n' +
+              'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}\n\n' +
+              'data: [DONE]\n\n'
+            ));
+            controller.close();
+          }
+        })
+      };
+    }
+  });
+
+  const response = await client.completeStreaming([{ role: 'user', content: 'Read README.md' }], tools);
+  assert.equal(response.message.tool_calls[0].function.name, 'read_text_file');
+  assert.equal(response.message.tool_calls[0].function.arguments, '{"path":"README.md"}');
+});
+
 test('Commands on Windows return non-English text without garbling it', { skip: process.platform !== 'win32' }, async () => {
   const { executeShellCommand } = require('../src/agent/agent-session');
   const res = await executeShellCommand('Write-Output "café – ✓ 日本"', os.tmpdir());
@@ -1894,4 +2027,20 @@ test('Agent folders are ordered by the last real work, not by opening them', () 
   agent.selectDirectory(c);
   assert.equal(names()[0], 'b');
   fs.rmSync(root, { recursive: true, force: true });
+});
+
+test('extractFileOperationsFromReply never turns shell blocks into file overwrites and isBridgeRefusalReply catches repo refusals', () => {
+  const reply = [
+    'To check before pushing, run this:',
+    '```powershell',
+    'git status',
+    'git diff --stat',
+    'git diff src/ui/renderer.js',
+    '```'
+  ].join('\n');
+  assert.deepEqual(extractFileOperationsFromReply(reply), []);
+  assert.equal(
+    isBridgeRefusalReply('I can\'t see your repo or run commands from this chat. The pasted notice doesn\'t give me local access here.'),
+    true
+  );
 });
