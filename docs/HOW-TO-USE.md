@@ -6,6 +6,20 @@ The accounts in these pictures are examples. Yours will have your own names.
 
 Don't have the app yet? [Install it first, step by step with pictures](INSTALL-ON-WINDOWS.md).
 
+## Quick reference
+
+| Shortcut or status | What it means |
+| :--- | :--- |
+| `Ctrl+Tab` / `Ctrl+Shift+Tab` | Go to the next available account or back to the previous one. |
+| `Alt+L` | Mark the current account as out of messages and move to the next one. |
+| `Alt+1` / `Alt+2` / `Alt+3` | Open Claude, ChatGPT or Gemini, respectively. |
+| `Alt+4` / `Alt+5` / `Alt+6` | Open DeepSeek, Qwen or Grok, respectively. |
+| `Alt+B` / `F11` | Show or hide the sidebar, or toggle full screen. |
+| `Ready` | You can use this account now. |
+| `12 messages sent` | This counts messages sent, not messages left. |
+| `Back in 2h 14m` | Wait for the time shown before using this account again. |
+| `Not signed in` | Select **Sign in** to connect this account. |
+
 ## Step 1: Click "Add account"
 
 It is at the bottom left.
