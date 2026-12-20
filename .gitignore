@@ -6,3 +6,5 @@ AI-Account-Hub.desktop
 _site/
 src/generated/
 coverage/
+.idea/
+_color_backup/

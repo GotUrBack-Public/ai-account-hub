@@ -809,6 +809,16 @@ function isLoginHost(hostname, pathname) {
   if (hostname === 'chat.deepseek.com' && /^\/(sign_in|sign_up)/.test(pathname)) return true;
   if (hostname === 'chat.qwen.ai' && pathname.startsWith('/auth')) return true;
   if (hostname === 'accounts.x.ai') return true;
+  const providerId = providerForHostname(hostname);
+  if (
+    providerId === PROVIDER_ID &&
+    usesPageAuth(providerId) &&
+    decidePageAuthState({
+      providerId,
+      pathname,
+      hasSignInButton: Boolean(findClickableByText('button, a, [role="button"]', SIGN_IN_BUTTON_TEXT))
+    }) === 'signed-out'
+  ) return true;
   return false;
 }
 
@@ -1963,7 +1973,8 @@ function queryConversationDomTurns() {
 function serializeAssistantNodeWithCodeFences(rootEl) {
   if (!rootEl) return '';
   const clone = rootEl.cloneNode(true);
-  const pres = clone.querySelectorAll('pre');
+  const fences = [];
+ const pres = clone.querySelectorAll('pre');
   for (const pre of pres) {
     const codeEl = pre.querySelector('code');
     const codeText = (codeEl ? codeEl.textContent : pre.textContent || '').trimEnd();
@@ -1981,14 +1992,64 @@ function serializeAssistantNodeWithCodeFences(rootEl) {
       }
     }
     const fenced = `\n\`\`\`${lang}\n${codeText}\n\`\`\`\n`;
-    pre.replaceWith(document.createTextNode(fenced));
+    pre.replaceWith(document.createTextNode(`@@FENCE${fences.length}@@`));
+ fences.push(fenced);
+  }
+  // Re-add markdown markers that innerText drops (headings, list bullets/numbers, bold, inline code)
+ for (const h of clone.querySelectorAll('h1,h2,h3,h4,h5,h6')) {
+ h.insertBefore(document.createTextNode('#'.repeat(Math.min(4, Number(h.tagName[1]))) + ' '), h.firstChild);
+ }
+ for (const list of clone.querySelectorAll('ul,ol')) {
+ let n = 0;
+ for (const li of Array.from(list.children)) {
+ if (li.tagName !== 'LI') continue;
+ n++;
+ const host = li.firstElementChild && li.firstElementChild.tagName === 'P' ? li.firstElementChild : li;
+ host.insertBefore(document.createTextNode(list.tagName === 'OL' ? n + '. ' : '- '), host.firstChild);
+ }
+ }
+ for (const s of clone.querySelectorAll('strong, b')) {
+ s.insertBefore(document.createTextNode('**'), s.firstChild);
+ s.appendChild(document.createTextNode('**'));
+ }
+ for (const c of clone.querySelectorAll('code')) {
+ c.insertBefore(document.createTextNode('`'), c.firstChild);
+ c.appendChild(document.createTextNode('`'));
+ }
+ // Drop extended-thinking blocks so reasoning text never leaks into the captured reply
+  for (const tk of clone.querySelectorAll('[data-testid*="thinking" i], [class*="thinking" i], [aria-label*="thinking" i]')) {
+    tk.remove();
+  }
+  const thinkLabelRe = /^(?:thought for \d+\s*s|pondering|thinking)\W*$/i;
+  for (const lbl of Array.from(clone.querySelectorAll('span, div, p, button'))) {
+    if (!lbl.isConnected || lbl.children.length > 0) continue;
+    const labelText = (lbl.textContent || '').trim();
+    if (!thinkLabelRe.test(labelText)) continue;
+    let box = lbl;
+    for (let up = 0; up < 3; up++) {
+      const parent = box.parentElement;
+      if (!parent || parent === clone) break;
+      const t = (parent.textContent || '').trim();
+      if (t.length > 1500 || t.indexOf('```') !== -1 || !t.toLowerCase().startsWith(labelText.toLowerCase())) break;
+      box = parent;
+    }
+    box.remove();
   }
   // Strip screen-reader prefixes, action buttons, toolbars, and timestamps before reading text
   for (const junk of clone.querySelectorAll('.sr-only, button, [role="toolbar"], time, svg, [data-testid*="action"], [data-testid*="feedback"]')) {
     junk.remove();
   }
-  return (clone.innerText || clone.textContent || '')
+  // A detached clone has no layout, so innerText degrades to textContent and glues blocks together.
+  // Render it offscreen so line breaks between paragraphs/blocks are preserved.
+  const measureHost = document.createElement('div');
+  measureHost.style.cssText = 'position:fixed;left:-99999px;top:0;width:800px;pointer-events:none;';
+  measureHost.appendChild(clone);
+  document.body.appendChild(measureHost);
+  let rendered = '';
+  try { rendered = clone.innerText || ''; } finally { measureHost.remove(); }
+  return (rendered || clone.textContent || '')
     .replace(/^(?:Claude responded:|ChatGPT said:)\s*/i, '')
+ .replace(/@@FENCE(\d+)@@/g, (_, n) => fences[Number(n)] || '')
     .trim();
 }
 
@@ -3716,6 +3777,16 @@ function tryAutoConnectGoogleSso() {
    src/providers/selectors.js (usually after a redesign), so the user sees why handoff or the
    agent stopped working instead of a silent failure. Only checked on signed-in chat pages. */
 const selectorHealth = createSelectorHealthTracker({ failAfter: 4 });
+let selectorHealthHref = '';
+
+function reportSelectorHealth(healthy, missing = []) {
+  ipcRenderer.send('ai-view:selector-health', {
+    accountId: ACCOUNT_ID,
+    providerId: PROVIDER_ID,
+    healthy,
+    missing
+  });
+}
 
 function hasAnySelectorMatch(feature) {
   return getSelectors(feature, window.location.hostname).some((sel) => {
@@ -3730,6 +3801,12 @@ function hasAnySelectorMatch(feature) {
 function checkPageSelectorHealth() {
   if (!document || !document.body) return;
   const { hostname, pathname } = window.location;
+  const href = `${hostname}${pathname}`;
+  if (href !== selectorHealthHref) {
+    selectorHealthHref = href;
+    selectorHealth.reset();
+    reportSelectorHealth(true);
+  }
   const provider = providerForHostname(hostname);
   const applicable =
     provider === PROVIDER_ID &&
@@ -3738,7 +3815,11 @@ function checkPageSelectorHealth() {
     (liveAuthConfirmed || accountConfig.isProviderAuthed) &&
     isChatPagePath(provider, pathname) &&
     !hasHumanVerificationGate();
-  if (!applicable) return;
+  if (!applicable) {
+    const verdict = selectorHealth.reset();
+    if (verdict.changed) reportSelectorHealth(true);
+    return;
+  }
 
   const verdict = selectorHealth.update({
     composer: Boolean(findComposerElement()),
@@ -3746,14 +3827,7 @@ function checkPageSelectorHealth() {
       ? hasAnySelectorMatch('userMessage')
       : null
   });
-  if (verdict.changed) {
-    ipcRenderer.send('ai-view:selector-health', {
-      accountId: ACCOUNT_ID,
-      providerId: PROVIDER_ID,
-      healthy: verdict.healthy,
-      missing: verdict.missing
-    });
-  }
+  if (verdict.changed) reportSelectorHealth(verdict.healthy, verdict.missing);
 }
 
 /* Claude / ChatGPT: the app can think an account is signed in (a leftover or expired cookie)

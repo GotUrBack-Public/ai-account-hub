@@ -262,7 +262,7 @@ body.is-resizing * {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  /* Shows three AIs; the rest scroll. max-height is set by fitProviderListToThree() in renderer.js */
+  /* The model picker limits height and scrolls the provider menu. */
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -335,10 +335,6 @@ body.is-resizing * {
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
-  color: var(--text-secondary);
-}
-
-.provider-card.active .provider-icon {
   color: var(--provider-color);
 }
 
@@ -377,6 +373,11 @@ body.is-resizing * {
   font-size: 11px;
   color: var(--text-secondary);
   white-space: nowrap;
+}
+
+.provider-badge:not(.none):not(.muted):not(.warn) {
+  background: color-mix(in srgb, var(--provider-color) 16%, transparent);
+  color: var(--provider-color);
 }
 
 .provider-badge.warn {
@@ -767,7 +768,15 @@ body.is-resizing * {
   gap: 2px;
 }
 
-.account-card:hover .acct-actions {
+.acct-meta-actions {
+  display: flex;
+  align-items: center;
+  flex: 1;
+  min-width: 0;
+  gap: 2px;
+}
+
+.acct-meta-actions:hover .acct-actions {
   display: flex;
 }
 
@@ -1287,15 +1296,20 @@ input[type="checkbox"]:checked::after {
   z-index: 100;
   background: rgba(0, 0, 0, 0.65);
   display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
+  align-items: safe center;
+  justify-content: safe center;
+  padding: 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .modal-card {
-  width: 100%;
-  max-width: 620px;
-  max-height: 88vh;
+  flex: 0 1 auto;
+  width: min(620px, 100%);
+  min-width: 0;
+  max-width: min(620px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  max-height: min(88vh, calc(100dvh - 24px));
   background: var(--bg-base);
   border: 1px solid var(--border-default);
   border-radius: var(--radius-lg);
@@ -1306,15 +1320,18 @@ input[type="checkbox"]:checked::after {
 }
 
 .modal-card.modal-xl {
-  max-width: 1080px;
+  width: min(1080px, 100%);
+  max-width: min(1080px, calc(100vw - 24px));
 }
 
 .modal-card.modal-lg {
-  max-width: 720px;
+  width: min(720px, 100%);
+  max-width: min(720px, calc(100vw - 24px));
 }
 
 .modal-card.modal-sm {
-  max-width: 400px;
+  width: min(400px, 100%);
+  max-width: min(400px, calc(100vw - 24px));
 }
 
 .modal-header {
@@ -1339,6 +1356,7 @@ input[type="checkbox"]:checked::after {
 }
 
 .modal-body {
+  min-height: 0;
   padding: 16px 20px;
   overflow-y: auto;
   display: flex;
@@ -1775,6 +1793,65 @@ kbd {
   padding: 0 8px;
 }
 
+.provider-setup-actions {
+  flex-direction: column;
+}
+
+.provider-setup-actions .banner-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.provider-connect-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.provider-connect-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.provider-connect-icon {
+  display: flex;
+  flex: none;
+}
+
+.provider-connect-info {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.provider-connect-info strong {
+  color: var(--text-primary);
+  font-size: 12.5px;
+}
+
+.provider-connect-info span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.provider-connect-status {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.provider-connect-status.connected {
+  color: var(--status-ready-text);
+}
+
 .unsaved-warning-box {
   padding: 12px 14px;
   border-radius: var(--radius-md);
@@ -2061,10 +2138,6 @@ kbd {
 
 .inline-action-btn.attention:hover {
   background: #2563eb;
-}
-
-.account-card:hover .inline-action-btn {
-  display: none;
 }
 
 #sidebar.collapsed .inline-action-btn {
@@ -2690,7 +2763,7 @@ input[type="password"] {
 
 .stage-split.split-mode #webview-stage {
   flex: 0 0 var(--webview-split-pct, 48%);
-  min-width: 240px;
+  min-width: 320px;
 }
 
 .stage-split.split-mode .agent-workspace {
@@ -2712,32 +2785,6 @@ input[type="password"] {
   display: flex;
   flex-direction: column;
   background: var(--bg-viewport);
-}
-
-.agent-roster-bar {
-  padding: 5px 14px;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-recessed);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  flex-shrink: 0;
-}
-
-.agent-roster-pills {
-  display: flex;
-  align-items: baseline;
-  gap: 16px;
-  flex-wrap: wrap;
-  font-size: 11.5px;
-  color: var(--text-secondary);
-}
-
-.agent-roster-pills .roster-label {
-  color: var(--text-muted);
-  margin-right: 4px;
 }
 
 .agent-roster-toggles {
@@ -2806,15 +2853,6 @@ input[type="password"] {
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-
-.agent-cmd-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-family: var(--font-mono);
-  font-size: 11.5px;
 }
 
 .agent-header {
@@ -2968,8 +3006,8 @@ input[type="password"] {
 
 .agent-msg.assistant {
   align-self: flex-start;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  background: transparent;
+  border: none;
   color: var(--text-primary);
 }
 
@@ -3129,6 +3167,47 @@ input[type="password"] {
   line-height: 1.45;
 }
 
+.agent-attachment-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 70px;
+  overflow: auto;
+}
+
+.agent-attachment-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 220px;
+  padding: 3px 6px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+.agent-attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.agent-attachment-remove {
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font: inherit;
+  line-height: 1;
+  padding: 1px 2px;
+}
+
+.agent-attachment-remove:hover {
+  color: var(--text-primary);
+}
+
 /* The box itself shows focus, so the textarea doesn't need its own ring */
 .agent-composer textarea:focus-visible {
   outline: none;
@@ -3153,6 +3232,47 @@ input[type="password"] {
   transition: background 0.12s ease-out;
 }
 
+.agent-attach-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11.5px;
+}
+
+.agent-attach-btn:hover:not(:disabled) {
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.agent-attach-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.agent-attach-btn svg {
+  width: 16px;
+  height: 16px;
+}
+
+.agent-composer-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .agent-composer-btn:hover {
   background: #ffffff;
 }
@@ -3164,40 +3284,6 @@ input[type="password"] {
 
 .agent-composer-btn.stop:hover {
   background: var(--bg-surface-hover);
-}
-
-.agent-dir-path {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: var(--text-muted);
-  word-break: break-all;
-}
-
-.agent-transport-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px;
-  background: var(--bg-recessed);
-  padding: 2px;
-  border-radius: var(--radius-sm);
-}
-
-.agent-transport-btn {
-  height: 26px;
-  border: none;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-}
-
-.agent-transport-btn.active {
-  background: var(--bg-surface-active);
-  color: var(--text-primary);
-  font-weight: 600;
 }
 
 .agent-sidebar-section-title {
@@ -3229,13 +3315,6 @@ input[type="password"] {
 }
 
 /* Direct-Chat Native Agent Slim Top Bar & Drop-down Approval Dock */
-#agent-engine-card .agent-roster-toggles {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 6px;
-}
-
 .agent-top-bar {
   display: flex;
   align-items: center;

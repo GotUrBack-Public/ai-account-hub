@@ -2,6 +2,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { spawn } = require('child_process');
 const {
   normalizeWorkspacePath,
@@ -163,6 +164,7 @@ class AgentSession {
     maxToolRounds = MAX_TOOL_ROUNDS,
     maxHistoryBytes = MAX_HISTORY_BYTES,
     autoApplySafeEdits = false,
+    permissionMode = null,
     tokenSaver = false,
     runCommandImpl = executeShellCommand
   }) {
@@ -174,6 +176,7 @@ class AgentSession {
     this.maxToolRounds = maxToolRounds;
     this.maxHistoryBytes = maxHistoryBytes;
     this.autoApplySafeEdits = Boolean(autoApplySafeEdits);
+    this.permissionMode = permissionMode;
     this.tokenSaver = Boolean(tokenSaver);
     this.runCommandImpl = runCommandImpl;
     this.messages = [];
@@ -190,6 +193,77 @@ class AgentSession {
     const out = [...this._queuedWebAttachments];
     this._queuedWebAttachments = [];
     return out;
+  }
+
+  getQueuedAttachmentSummaries() {
+    return this._queuedWebAttachments.map(({ id, filename, mimeType, bytes, previewDataUrl }) => ({
+      id,
+      filename,
+      mimeType,
+      bytes,
+      previewDataUrl
+    }));
+  }
+
+  queueAttachments(items) {
+    if (!this.client?.isWebViewClient) {
+      return { ok: false, error: 'Manual file uploads are only supported in Web AI mode.' };
+    }
+    if (!Array.isArray(items) || items.length === 0) {
+      return { ok: false, error: 'Select at least one file to attach.' };
+    }
+    if (this._queuedWebAttachments.length + items.length > MAX_ATTACH_FILES) {
+      return { ok: false, error: `You can attach up to ${MAX_ATTACH_FILES} files per message.` };
+    }
+
+    const queuedBytes = this._queuedWebAttachments.reduce((sum, item) => sum + item.bytes, 0);
+    const additions = [];
+    let totalBytes = queuedBytes;
+    for (const item of items) {
+      const filename = path.basename(String(item && item.filename || '')).replace(/[\u0000-\u001f]/g, '').slice(0, 255);
+      const mimeType = String(item && item.mimeType || '').slice(0, 120);
+      const base64Data = item && item.base64Data;
+      if (!filename || typeof base64Data !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64Data)) {
+        return { ok: false, error: 'One or more attachments are invalid.' };
+      }
+      if (base64Data.length > Math.ceil(MAX_ATTACH_TOTAL_BYTES * 4 / 3)) {
+        return { ok: false, error: 'Attachments cannot exceed 25 MB total per message.' };
+      }
+
+      const buffer = Buffer.from(base64Data, 'base64');
+      if (buffer.length === 0 || buffer.toString('base64') !== base64Data) {
+        return { ok: false, error: `Attachment "${filename}" is empty or invalid.` };
+      }
+      const candidatePreview = item && item.previewDataUrl;
+      const previewDataUrl = /^image\//i.test(mimeType) &&
+        typeof candidatePreview === 'string' &&
+        candidatePreview.length <= 512 * 1024 &&
+        /^data:image\/(?:png|jpe?g|gif|webp);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/i.test(candidatePreview)
+        ? candidatePreview
+        : null;
+      totalBytes += buffer.length;
+      if (totalBytes > MAX_ATTACH_TOTAL_BYTES) {
+        return { ok: false, error: 'Attachments cannot exceed 25 MB total per message.' };
+      }
+      additions.push({
+        id: `att_${crypto.randomBytes(6).toString('hex')}`,
+        filename,
+        relativePath: null,
+        mimeType: mimeType || 'application/octet-stream',
+        base64Data,
+        bytes: buffer.length,
+        previewDataUrl
+      });
+    }
+
+    this._queuedWebAttachments.push(...additions);
+    return { ok: true, attachments: this.getQueuedAttachmentSummaries() };
+  }
+
+  removeQueuedAttachment(id) {
+    const before = this._queuedWebAttachments.length;
+    this._queuedWebAttachments = this._queuedWebAttachments.filter((item) => item.id !== id);
+    return this._queuedWebAttachments.length !== before;
   }
 
   _buildUserMessage(userText, { workspaceSummary = null, roster = null, fileList = [] } = {}) {
@@ -248,6 +322,11 @@ class AgentSession {
         checkpoint -= removed;
 
         const roundAttachments = this.consumeQueuedAttachments();
+        pendingOutgoing.push(...roundAttachments.map((attachment) => ({
+          kind: 'attachment',
+          description: `Attached file: ${attachment.filename}`,
+          bytes: attachment.bytes
+        })));
         const approxBytes = estimateConversationBytes(this.messages);
         if (this.host.onOutgoing) {
           this.host.onOutgoing({
@@ -356,7 +435,32 @@ class AgentSession {
         // Token-Saver: skip sending a redundant "[Local Tool Result]" turn when a final propose_plan applied cleanly
         if (shouldStopAfterCleanPlan(assistant.tool_calls, toolReplies, { tokenSaver: this.tokenSaver })) {
           const secs = ((Date.now() - startedAt) / 1000).toFixed(1);
-          const doneReply = 'Changes applied (Token-Saver skipped the extra confirmation turn).';
+          const doneReply = (() => {
+          const verbs = { write_text_file: 'written', patch_text_file: 'edited', export_docx: 'exported', delete_path: 'deleted', delete_file: 'deleted', move_path: 'moved' };
+          const perFile = new Map();
+          let title = '';
+          for (const call of assistant.tool_calls) {
+            let args = {};
+            try {
+              const raw = call?.function?.arguments ?? '{}';
+              args = typeof raw === 'string' ? JSON.parse(raw) : (raw || {});
+            } catch (_) {}
+            if (!title && args.summary) title = String(args.summary);
+            for (const o of (Array.isArray(args.operations) ? args.operations : [])) {
+              const key = String(o.target || o.path || 'file');
+              const entry = perFile.get(key) || { n: 0, kind: verbs[o.op] || 'changed' };
+              entry.n++;
+              perFile.set(key, entry);
+            }
+          }
+          const lines = [`Done in ${secs}s${title ? ' — ' + title : ''}`];
+          if (perFile.size) {
+            lines.push('', `${perFile.size} file${perFile.size === 1 ? '' : 's'} touched:`);
+            for (const [f, e] of perFile) lines.push(`• ${f} — ${e.kind}${e.n > 1 ? ` (${e.n} edits)` : ''}`);
+          }
+          lines.push('', 'Backed up automatically — use Undo to revert.');
+          return lines.join('\n');
+        })();
           this.messages.push({ role: 'assistant', content: doneReply });
           if (this.host.onActivity) this.host.onActivity(`Applied in ${secs}s · saved 1 turn`);
           return {
@@ -560,6 +664,7 @@ class AgentSession {
         const filename = path.basename(norm.path);
         const mimeType = guessMimeType(norm.path);
         this._queuedWebAttachments.push({
+          id: `att_${crypto.randomBytes(6).toString('hex')}`,
           filename,
           relativePath: norm.relativePath,
           mimeType,
@@ -692,7 +797,8 @@ class AgentSession {
     }
 
     const hasDelete = validated.operations.some((op) => op.op === 'delete_file');
-    const canAutoApply = this.autoApplySafeEdits && !hasDelete;
+    // turbo applies everything (deletes go through the undoable journal); supervised never auto-applies
+    const canAutoApply = this.permissionMode === 'turbo' || (this.permissionMode !== 'supervised' && this.autoApplySafeEdits && !hasDelete);
 
     let approved;
     if (canAutoApply) {
@@ -744,6 +850,8 @@ class AgentSession {
 }
 
 module.exports = {
+  MAX_ATTACH_TOTAL_BYTES,
+  MAX_ATTACH_FILES,
   MAX_TOOL_ROUNDS,
   MAX_HISTORY_BYTES,
   SYSTEM_PROMPT,

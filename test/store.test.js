@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const initSqlJs = require('sql.js');
 
 const {
@@ -311,6 +312,38 @@ test('UI contract: every getElementById in renderer.js exists in index.html', ()
   for (const id of referencedIds) {
     assert.ok(htmlIds.has(id), `Missing id="${id}" in src/ui/index.html`);
   }
+  const composerStart = html.indexOf('<div class="agent-composer-box">');
+  const composerEnd = html.indexOf('</section>', composerStart);
+  const composerMarkup = html.slice(composerStart, composerEnd);
+  assert.ok(composerMarkup.includes('id="sel-agent-composer-permission"'));
+  assert.ok(composerMarkup.includes('id="btn-agent-composer-mode"'));
+  assert.match(composerMarkup, /M12 19V5M5 12l7-7 7 7/);
+});
+
+test('UI contract: all Agent Undo actions require confirmation before reversing changes', () => {
+  const renderer = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'renderer.js'), 'utf8');
+  const start = renderer.indexOf('function confirmAgentUndo(');
+  const end = renderer.indexOf('\n\n  async function requestAgentUndo(', start);
+  assert.ok(start >= 0 && end > start);
+
+  let prompt = '';
+  const confirmAgentUndo = vm.runInNewContext(`(${renderer.slice(start, end)})`, {
+    agentState: {
+      recentTransactions: [{ id: 'tx-1', summary: 'Update application config', doneCount: 2 }]
+    },
+    agentDiffState: null,
+    window: { confirm: (message) => { prompt = message; return false; } }
+  });
+
+  assert.equal(confirmAgentUndo('tx-1'), false, 'declining the confirmation cancels Undo');
+  assert.match(prompt, /Update application config/);
+  assert.match(prompt, /2 completed operations/);
+  assert.match(prompt, /Files may be restored or removed/);
+  assert.equal(confirmAgentUndo(''), false);
+
+  assert.equal((renderer.match(/agentUndoTransaction\(/g) || []).length, 1, 'Undo API calls must go through the confirmed helper');
+  assert.equal((renderer.match(/requestAgentUndo\(txId\)/g) || []).length, 3);
+  assert.match(renderer, /await requestAgentUndo\(undoEl\.dataset\.agentUndoTx\)/);
 });
 
 test('Firefox WAL cookie sync normalizes ms expiry, SameSite, skips cf_clearance, and detects email', async () => {
@@ -377,6 +410,19 @@ test('Firefox WAL cookie sync normalizes ms expiry, SameSite, skips cf_clearance
   assert.match(buildGoogleSignInUrl('claire.pro@gmail.com'), /login_hint=claire\.pro%40gmail\.com/);
 
   fs.rmSync(profDir, { recursive: true, force: true });
+});
+
+test('single-provider sign-in opens only the selected AI login page', () => {
+  const account = { email: 'person@example.com' };
+  assert.deepEqual(buildSignInUrls({ account, targetProvider: 'claude', mode: 'single' }), [
+    'https://claude.ai/login'
+  ]);
+  assert.deepEqual(buildSignInUrls({ account, targetProvider: 'gpt', mode: 'single' }), [
+    'https://chatgpt.com/auth/login'
+  ]);
+  assert.deepEqual(buildSignInUrls({ account, targetProvider: 'gemini', mode: 'single' }), [
+    buildGoogleSignInUrl(account.email)
+  ]);
 });
 
 test('applyWalFrames replays committed WAL pages onto main database buffer', () => {
@@ -1090,6 +1136,187 @@ test('UI contract: account search input preserves left icon padding above generi
   assert.ok(Number(paddingMatch[1]) >= 30, `Expected left padding >= 30px to clear search icon, got ${paddingMatch[1]}px`);
 
   assert.match(css, /#sidebar\.collapsed\s+\.search-wrap\b/, 'Expected collapsed sidebar to hide .search-wrap');
+});
+
+test('UI contract: modal dialogs stay centered and scroll within the viewport', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'styles.css'), 'utf8');
+  const backdrop = css.match(/\.overlay-backdrop\s*\{([^}]*)\}/);
+  const modal = css.match(/\.modal-card\s*\{([^}]*)\}/);
+
+  assert.ok(backdrop);
+  assert.match(backdrop[1], /align-items:\s*safe center/);
+  assert.match(backdrop[1], /overflow-y:\s*auto/);
+  assert.ok(modal);
+  assert.match(modal[1], /max-height:\s*min\(88vh,\s*calc\(100dvh - 24px\)\)/);
+});
+
+test('UI contract: split AI view stays wide enough for provider dialogs', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'styles.css'), 'utf8');
+  const renderer = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'renderer.js'), 'utf8');
+  const splitView = css.match(/\.stage-split\.split-mode #webview-stage\s*\{([^}]*)\}/);
+
+  assert.ok(splitView);
+  assert.match(splitView[1], /min-width:\s*320px/);
+  assert.match(renderer, /const MIN_SPLIT_PCT = 35/);
+});
+
+test('UI contract: user chat bubbles use rounded neutral colors', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'modern.css'), 'utf8');
+  const userBubble = css.match(/\.agent-msg\.user\s*\{([^}]*)\}/);
+
+  assert.ok(userBubble);
+  assert.match(userBubble[1], /background:\s*var\(--bg-base\)/);
+  assert.match(userBubble[1], /border:\s*1px solid var\(--border-subtle\)/);
+  assert.match(userBubble[1], /border-radius:\s*18px/);
+});
+
+test('UI contract: conversation feed is centered in a narrower column', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'modern.css'), 'utf8');
+  const feed = css.match(/\.agent-chat-feed\s*\{([^}]*)\}/);
+
+  assert.ok(feed);
+  assert.match(feed[1], /width:\s*min\(100%,\s*780px\)/);
+  assert.match(feed[1], /align-self:\s*center/);
+});
+
+test('UI contract: empty Agent starter cards fit narrow panes', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'modern.css'), 'utf8');
+  const emptyState = css.match(/\.agent-empty-state\s*\{([^}]*)\}/);
+  const starterGrid = css.match(/\.agent-starter-grid\s*\{([^}]*)\}/);
+
+  assert.ok(emptyState);
+  assert.match(emptyState[1], /flex-direction:\s*column/);
+  assert.match(emptyState[1], /align-items:\s*center/);
+  assert.ok(starterGrid);
+  assert.match(starterGrid[1], /repeat\(auto-fit,\s*minmax\(min\(100%,\s*220px\),\s*1fr\)\)/);
+});
+
+test('UI contract: sidebar avoids duplicate folder and transport cards but retains their actions', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'index.html'), 'utf8');
+  const renderer = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'renderer.js'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'modern.css'), 'utf8');
+
+  assert.doesNotMatch(html, /id="agent-(?:folder|engine)-card"/);
+  assert.doesNotMatch(renderer, /data-agent-(?:transport|layout)=/);
+  assert.match(html, /id="btn-agent-configure-api"/);
+  assert.match(html, /id="btn-agent-use-web-ai"/);
+  assert.match(renderer, /data-agent-action="close-dir">Close project/);
+  assert.match(css, /\.agent-mini-action\s*\{[^}]*background:\s*transparent/);
+});
+
+test('UI contract: Agent sidebar tab selection does not depend on project context loading', () => {
+  const renderer = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'renderer.js'), 'utf8');
+  const start = renderer.indexOf('function renderProjectsTab() {');
+  const end = renderer.indexOf('\n  function ', start + 1);
+  const renderProjectsTab = renderer.slice(start, end);
+  const tabSync = renderProjectsTab.indexOf("sidebarPaneAgent.classList.toggle('hidden'");
+  const contextGuard = renderProjectsTab.indexOf('if (!ctxSnap) return;');
+
+  assert.ok(start >= 0);
+  assert.ok(tabSync >= 0 && tabSync < contextGuard);
+});
+
+test('UI contract: Agent controls sit by account switching and toggle direct-chat Agent mode', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'index.html'), 'utf8');
+  const renderer = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'renderer.js'), 'utf8');
+  const handlerStart = renderer.indexOf("agentChatModeToggleBtn.addEventListener('click'");
+  const topbarRightStart = html.indexOf('<div class="topbar-right">');
+  const accountSwitchIndex = html.indexOf('id="top-next-unused"', topbarRightStart);
+  const windowControlsIndex = html.indexOf('<div class="window-controls">', topbarRightStart);
+  const topbarRight = html.slice(topbarRightStart, windowControlsIndex);
+
+  assert.ok(topbarRightStart >= 0 && windowControlsIndex > topbarRightStart);
+  assert.ok(topbarRight.indexOf('id="btn-agent-top-toggle"') >= 0);
+  assert.ok(topbarRight.indexOf('id="btn-agent-chat-mode-toggle"') >= 0);
+  assert.ok(topbarRight.indexOf('id="btn-agent-chat-mode-toggle"') < accountSwitchIndex - topbarRightStart);
+  assert.match(html, /id="btn-agent-chat-mode-toggle"[^>]*aria-label="Switch to Agent chat"/);
+  assert.match(renderer, /const showDirectModeControls = Boolean\(agentState\)[\s\S]*activeSidebarTab === 'agent'[\s\S]*agentState\.transport !== 'api'[\s\S]*!vis\.showWorkspace/);
+  assert.match(renderer, /btnAgentTopToggle\.setAttribute\('aria-pressed', String\(isDirectAgentEnabled\)\)/);
+  assert.ok(handlerStart >= 0);
+  assert.ok(renderer.indexOf("agentUpdateConfig({ layoutMode: 'split' })", handlerStart) > handlerStart);
+  assert.match(renderer, /agentUpdateConfig\(\{ directAgentEnabled: nextEnabled \}\)/);
+});
+
+test('UI contract: provider readiness strip is absent from the Direct Message layout', () => {
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'index.html'), 'utf8');
+  const renderer = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'renderer.js'), 'utf8');
+
+  assert.doesNotMatch(html, /agent-roster-(?:bar|pills)/);
+  assert.doesNotMatch(renderer, /agentRosterBarEl|agentRosterPillsEl|rosterGroup\('Ready:'|rosterGroup\('Signed out:'/);
+});
+
+test('UI contract: composer aligns with the conversation column', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'modern.css'), 'utf8');
+  const composer = css.match(/\.agent-composer-wrap\s*\{([^}]*)\}/);
+  const composerBox = css.match(/\.agent-composer-box\s*\{([^}]*)\}/);
+  const feedScroll = css.match(/\.agent-feed-scroll\s*\{([^}]*)\}/);
+
+  assert.ok(composer);
+  assert.match(composer[1], /width:\s*min\(calc\(100% - 16px\),\s*780px\)/);
+  assert.match(composer[1], /align-self:\s*center/);
+  assert.match(composer[1], /margin:\s*0 8px 8px/);
+  assert.match(composer[1], /border-radius:\s*24px/);
+  assert.ok(composerBox);
+  assert.match(composerBox[1], /border-radius:\s*22px/);
+  assert.ok(feedScroll);
+  assert.match(feedScroll[1], /display:\s*flex/);
+});
+
+test('UI contract: conversation scrollbar sits at the pane edge with rounded ends', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'modern.css'), 'utf8');
+  const renderer = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'renderer.js'), 'utf8');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'index.html'), 'utf8');
+  const scrollWrap = css.match(/\.agent-feed-scroll\s*\{([^}]*)\}/);
+  const feed = css.match(/\.agent-chat-feed\s*\{([^}]*)\}/);
+  const scrollbarThumb = css.match(/\.agent-feed-scroll::-webkit-scrollbar-thumb\s*\{([^}]*)\}/);
+
+  assert.ok(scrollWrap);
+  assert.match(scrollWrap[1], /overflow-y:\s*auto/);
+  assert.ok(feed);
+  assert.match(feed[1], /overflow:\s*visible/);
+  assert.ok(scrollbarThumb);
+  assert.match(scrollbarThumb[1], /border-radius:\s*999px/);
+  assert.match(html, /<div class="agent-feed-scroll">\s*<div id="agent-chat-feed" class="agent-chat-feed">/);
+  assert.match(renderer, /const agentFeedScrollEl = agentChatFeedEl\.parentElement/);
+  assert.match(renderer, /agentFeedScrollEl\.addEventListener\('scroll'/);
+  assert.doesNotMatch(renderer, /agentChatFeedEl\.scrollTop/);
+});
+
+test('UI contract: viewport canvas uses the near-black background', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'modern.css'), 'utf8');
+  assert.match(css, /--bg-viewport:\s*#09090b/);
+});
+
+test('UI contract: account switch control uses a white surface with dark text', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'modern.css'), 'utf8');
+  const switchButton = css.match(/\.btn-primary-switch\s*\{\s*min-height:\s*42px;([^}]*)\}/);
+  const switchLabel = css.match(/\.switch-main\s*\{([^}]*)\}/);
+
+  assert.ok(switchButton);
+  assert.match(switchButton[1], /background:\s*#fff/);
+  assert.match(switchButton[1], /color:\s*#111214/);
+  assert.match(switchButton[1], /border:\s*1px solid rgba\(17,\s*18,\s*20,\s*0\.22\)/);
+  assert.ok(switchLabel);
+  assert.match(switchLabel[1], /color:\s*#111214/);
+});
+
+test('UI contract: four-dot thinking indicator uses a neutral color', () => {
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'modern.css'), 'utf8');
+  const thinkingDots = css.match(/\.agent-thinking-mark i\s*\{([^}]*)\}/);
+
+  assert.ok(thinkingDots);
+  assert.match(thinkingDots[1], /background:\s*var\(--text-secondary\)/);
+});
+
+test('UI renderer suppresses empty fenced code blocks', () => {
+  const renderer = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'renderer.js'), 'utf8');
+  const start = renderer.indexOf('function renderCodeBlock(');
+  const end = renderer.indexOf('\nfunction renderRichMessage(', start);
+  assert.ok(start >= 0 && end > start);
+  const renderCodeBlock = vm.runInNewContext(`(${renderer.slice(start, end)})`);
+
+  assert.equal(renderCodeBlock('text', ' \n ', true), '');
+  assert.equal(renderCodeBlock('agent_tool', '', true), '');
 });
 
 test('classifyOAuthPopupNavigation tracks Google GIS transform, provider callbacks, and aborted flows', () => {

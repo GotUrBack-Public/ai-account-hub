@@ -317,7 +317,7 @@ const SIGN_IN_BUTTON_TEXT =/^(log\s?in|sign\s?in|sign\s?up|create\s+account|get\
  */
 const LIMIT_TEXT = {
   claude: /(?:you['’]ve\s+reached\s+(?:the|your)\s+(?:message|usage|session|5-hour|weekly)?\s*limit|reached\s+your\s+(?:message|usage|session|5-hour|weekly)\s+limit|out\s+of\s+free\s+messages|(?:message|usage)\s+limit\s+reached)[^\n.]{0,140}/i,
-  gpt: /(?:you['’]ve\s+hit\s+the\s+free\s+plan\s+limit|you['’]ve\s+reached\s+(?:our|your)\s+limit\s+of\s+messages|you['’]ve\s+reached\s+the\s+current\s+usage\s+cap|responses\s+will\s+use\s+another\s+model\s+until)[^\n.]{0,140}/i,
+  gpt: /(?:you['’]ve\s+hit\s+the\s+free\s+plan\s+limit|you['’]ve\s+reached\s+(?:our|your)\s+limit\s+of\s+messages|you['’]ve\s+reached\s+the\s+current\s+usage\s+cap)[^\n.]{0,140}/i,
   gemini: /(?:you['’]ve\s+reached\s+your\s+(?:usage\s+)?limit|reached\s+your\s+gemini\s+limit|try\s+again\s+later[^\n.]{0,80}limit)[^\n.]{0,140}/i,
   // Beta guesses from public reports of each site's wording
   deepseek: /(?:you['’]ve\s+reached\s+(?:the|your)\s+(?:daily\s+|usage\s+|message\s+)?limit|(?:message|usage|chat)\s+limit\s+(?:reached|exceeded))[^\n.]{0,140}/i,

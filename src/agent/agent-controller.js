@@ -6,11 +6,12 @@ const crypto = require('crypto');
 const { readJsonFileSafely } = require('../safe-json');
 
 const { summarizeFolder, findFiles, normalizeWorkspacePath, getDefaultProtectedRoots } = require('./workspace-tools');
-const { JournalStore, PlanExecutor, validatePlan } = require('./plan-engine');
+const { JournalStore, PlanExecutor, validatePlan, buildUnifiedDiffRows } = require('./plan-engine');
 const { API_PRESETS, OpenAiCompatibleClient, WebViewChatClient, parseWebAgentResponse } = require('./chat-client');
 const { buildWebToolProtocolPrompt } = require('./tool-schemas');
-const { AgentSession } = require('./agent-session');
-const { assessCommandRisk, CommandAuditLog } = require('./command-safety');
+const { MAX_ATTACH_FILES, MAX_ATTACH_TOTAL_BYTES, AgentSession } = require('./agent-session');
+const { guessMimeType } = require('./document-tools');
+const { assessCommandRisk, CommandAuditLog, decideCommandPolicy, normalizePermissionMode, PERMISSION_MODES } = require('./command-safety');
 const {
   parseProviderPreferencesFromPrompt,
   selectReadyProvider,
@@ -42,10 +43,12 @@ class AgentController {
     markContextSynced = null,
     getActiveWebViewLabel = null,
     onStateChange = null,
-    onAssistantDelta = null
+    onAssistantDelta = null,
+    createAttachmentPreview = null
   }) {
     this.dataDir = dataDir;
     this.configFile = path.join(dataDir, 'agent-config.json');
+    this.conversationFile = path.join(dataDir, 'agent-conversations.json');
     this.journalStore = new JournalStore(path.join(dataDir, 'agent-journal'));
     this.planExecutor = new PlanExecutor(this.journalStore, { trashItem });
     this.protectedRoots = getDefaultProtectedRoots([dataDir]);
@@ -66,12 +69,18 @@ class AgentController {
     this.getActiveWebViewLabel = getActiveWebViewLabel || (() => 'Active Web AI');
     this.onStateChange = onStateChange;
     this.onAssistantDelta = onAssistantDelta;
+    this.createAttachmentPreview = createAttachmentPreview;
 
     this.config = this._loadConfig();
+    this.conversationData = this._loadConversationData();
+    this.activeConversationId = null;
+    this._restoreSessionMessages = [];
+    this._conversationWriteTimer = null;
     this.workspaceSummary = null;
     this.session = null;
     this.client = null;
     this.busy = false;
+    this._activityLog = [];
     this.activity = 'Ready';
     this.messages = [];
     this.pendingPlan = null;
@@ -89,13 +98,17 @@ class AgentController {
     this._directRoundByView = new Map();
     this._directRefusalRetriedByView = new Set();
     this._threadBytesByView = new Map();
+    this.messageQueue = []; // [{ id, text, queuedAt }] prompts typed while the agent was busy
     this._lastActiveViewKey = null;
     this._activeDirectTurnViewKey = null;
     this._directProcessingViewKey = null;
     this._directLastUserPrompt = '';
     this._directProcessing = false;
+    this._queueDrainRunning = false;
 
     if (this.config.workspaceDir && fs.existsSync(this.config.workspaceDir)) {
+      this._activateConversation(this._getOrCreateConversation(this.config.workspaceDir));
+      this.flushConversations();
       // Defer the folder scan so app startup does not stall before the window opens.
       setImmediate(() => {
         if (this.config.workspaceDir && this.workspaceSummary === null) {
@@ -119,6 +132,7 @@ class AgentController {
       directAgentEnabled: true,
       tokenSaver: true,
       autoApplySafeEdits: false,
+      permissionMode: 'supervised', // 'supervised' | 'allow_some' | 'turbo'
       watchDirectChat: true,
       api: {
         preset: 'groq',
@@ -138,12 +152,13 @@ class AgentController {
         return {
           ...base,
           ...raw,
-          recentDirs: Array.isArray(raw.recentDirs) ? raw.recentDirs.filter((d) => typeof d === 'string').slice(0, 8) : [],
+          recentDirs: Array.isArray(raw.recentDirs) ? raw.recentDirs.filter((d) => typeof d === 'string').slice(0, 50) : [],
           transport: raw.transport === 'api' ? 'api' : 'webview',
           layoutMode: raw.layoutMode === 'split' ? 'split' : 'direct',
           directAgentEnabled: raw.directAgentEnabled !== false,
           tokenSaver: raw.tokenSaver !== false,
-          autoApplySafeEdits: Boolean(raw.autoApplySafeEdits),
+          permissionMode: normalizePermissionMode(raw.permissionMode, Boolean(raw.autoApplySafeEdits)),
+          autoApplySafeEdits: normalizePermissionMode(raw.permissionMode, Boolean(raw.autoApplySafeEdits)) !== 'supervised',
           watchDirectChat: raw.watchDirectChat !== false,
           api: {
             ...base.api,
@@ -166,6 +181,198 @@ class AgentController {
     } catch (err) {
       console.warn('Could not save agent-config.json:', err.message);
     }
+  }
+
+  _loadConversationData() {
+    const empty = { version: 1, conversations: [], activeByWorkspace: {} };
+    try {
+      if (!fs.existsSync(this.conversationFile)) return empty;
+      const raw = JSON.parse(fs.readFileSync(this.conversationFile, 'utf8'));
+      const conversations = Array.isArray(raw.conversations)
+        ? raw.conversations.filter((item) =>
+          item &&
+          typeof item.id === 'string' &&
+          typeof item.workspaceDir === 'string' &&
+          Array.isArray(item.messages)
+        ).map((item) => ({
+          id: item.id,
+          workspaceDir: path.resolve(item.workspaceDir),
+          title: typeof item.title === 'string' && item.title ? item.title : 'New conversation',
+          pinned: Boolean(item.pinned),
+          createdAt: Number(item.createdAt) || Date.now(),
+          updatedAt: Number(item.updatedAt) || Number(item.createdAt) || Date.now(),
+          messages: this._copyConversationMessages(item.messages),
+          sessionMessages: this._copyConversationMessages(item.sessionMessages),
+          activityLog: Array.isArray(item.activityLog) ? item.activityLog.slice(-80) : [],
+          outgoingLog: Array.isArray(item.outgoingLog) ? item.outgoingLog.slice(-20) : [],
+          totalBytesSent: Math.max(0, Number(item.totalBytesSent) || 0)
+        }))
+        : [];
+      const activeByWorkspace = raw.activeByWorkspace && typeof raw.activeByWorkspace === 'object'
+        ? raw.activeByWorkspace
+        : {};
+      return { version: 1, conversations, activeByWorkspace };
+    } catch (err) {
+      console.warn('Could not read agent-conversations.json:', err.message);
+      return empty;
+    }
+  }
+
+  _copyConversationMessages(messages) {
+    if (!Array.isArray(messages)) return [];
+    return messages.slice(-120).filter((message) => message && typeof message === 'object').map((message) => {
+      const copy = { ...message };
+      if (copy.role === 'image_result') delete copy.dataUrl;
+      return copy;
+    });
+  }
+
+  _workspaceConversationKey(workspaceDir) {
+    const resolved = path.resolve(workspaceDir);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  }
+
+  _getConversation(conversationId) {
+    return this.conversationData.conversations.find((conversation) => conversation.id === conversationId) || null;
+  }
+
+  _getOrCreateConversation(workspaceDir) {
+    const key = this._workspaceConversationKey(workspaceDir);
+    const currentId = this.conversationData.activeByWorkspace[key];
+    let conversation = this._getConversation(currentId);
+    if (!conversation || this._workspaceConversationKey(conversation.workspaceDir) !== key) {
+      conversation = this.conversationData.conversations
+        .filter((item) => this._workspaceConversationKey(item.workspaceDir) === key)
+        .sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
+    }
+    if (!conversation) {
+      conversation = {
+        id: `conv_${crypto.randomBytes(8).toString('hex')}`,
+        workspaceDir: path.resolve(workspaceDir),
+        title: 'New conversation',
+        pinned: false,
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        messages: [],
+        sessionMessages: [],
+        activityLog: [],
+        outgoingLog: [],
+        totalBytesSent: 0
+      };
+      this.conversationData.conversations.push(conversation);
+    }
+    this.conversationData.activeByWorkspace[key] = conversation.id;
+    return conversation;
+  }
+
+  _activateConversation(conversation) {
+    this.activeConversationId = conversation.id;
+    this.conversationData.activeByWorkspace[this._workspaceConversationKey(conversation.workspaceDir)] = conversation.id;
+    this.messages = this._copyConversationMessages(conversation.messages);
+    this._restoreSessionMessages = this._copyConversationMessages(conversation.sessionMessages);
+    this.session = null;
+    this.client = null;
+    this.pendingPlan = null;
+    this.pendingCommand = null;
+    this.detectedDirectDraft = null;
+    this.lastImagePreview = null;
+    this.lastCommandOutput = null;
+    this.messageQueue = [];
+    this.outgoingLog = Array.isArray(conversation.outgoingLog) ? conversation.outgoingLog.slice(-20) : [];
+    this.totalBytesSent = Math.max(0, Number(conversation.totalBytesSent) || 0);
+    this._activityLog = Array.isArray(conversation.activityLog) ? conversation.activityLog.slice(-80) : [];
+    this.activity = 'Ready';
+  }
+
+  _persistActiveConversation() {
+    const conversation = this._getConversation(this.activeConversationId);
+    if (!conversation) return;
+    conversation.messages = this._copyConversationMessages(this.messages);
+    if (this.session && this.session.workspaceRoot === conversation.workspaceDir) {
+      conversation.sessionMessages = this._copyConversationMessages(this.session.messages);
+    }
+    conversation.activityLog = (this._activityLog || []).slice(-80);
+    conversation.outgoingLog = (this.outgoingLog || []).slice(-20);
+    conversation.totalBytesSent = Math.max(0, Number(this.totalBytesSent) || 0);
+    const firstUserMessage = this.messages.find((message) => message.role === 'user' && message.text);
+    if (conversation.title === 'New conversation' && firstUserMessage) {
+      const title = String(firstUserMessage.text).replace(/\s+/g, ' ').trim();
+      if (title) conversation.title = title.length > 56 ? `${title.slice(0, 53)}...` : title;
+    }
+    conversation.updatedAt = Date.now();
+  }
+
+  _writeConversationData() {
+    try {
+      fs.mkdirSync(path.dirname(this.conversationFile), { recursive: true });
+      const tmp = `${this.conversationFile}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(this.conversationData, null, 2), 'utf8');
+      fs.renameSync(tmp, this.conversationFile);
+      return true;
+    } catch (err) {
+      console.warn('Could not save agent-conversations.json:', err.message);
+      return false;
+    }
+  }
+
+  _scheduleConversationSave() {
+    if (!this.activeConversationId) return;
+    this._persistActiveConversation();
+    if (this._conversationWriteTimer) clearTimeout(this._conversationWriteTimer);
+    this._conversationWriteTimer = setTimeout(() => {
+      this._conversationWriteTimer = null;
+      this._writeConversationData();
+    }, 250);
+  }
+
+  flushConversations() {
+    if (this._conversationWriteTimer) clearTimeout(this._conversationWriteTimer);
+    this._conversationWriteTimer = null;
+    this._persistActiveConversation();
+    return this._writeConversationData();
+  }
+
+  _getConversationsForDir(dirPath) {
+    if (!dirPath) return [];
+    const key = this._workspaceConversationKey(dirPath);
+    return this.conversationData.conversations
+      .filter((conversation) => this._workspaceConversationKey(conversation.workspaceDir) === key)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map(({ id, title, pinned, createdAt, updatedAt, messages }) => ({
+        id,
+        title,
+        pinned: Boolean(pinned),
+        createdAt,
+        updatedAt,
+        messageCount: messages.filter((message) => message.role === 'user').length
+      }));
+  }
+
+  _getProjectTree() {
+    const activeKey = this.config.workspaceDir ? this._workspaceConversationKey(this.config.workspaceDir) : null;
+    return this.config.recentDirs.map((dir) => ({
+      dir,
+      name: path.basename(dir) || dir,
+      exists: fs.existsSync(dir),
+      active: activeKey !== null && this._workspaceConversationKey(dir) === activeKey,
+      conversations: this._getConversationsForDir(dir)
+    }));
+  }
+
+  _getWorkspaceConversations() {
+    if (!this.config.workspaceDir) return [];
+    const key = this._workspaceConversationKey(this.config.workspaceDir);
+    return this.conversationData.conversations
+      .filter((conversation) => this._workspaceConversationKey(conversation.workspaceDir) === key)
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+      .map(({ id, title, pinned, createdAt, updatedAt, messages }) => ({
+        id,
+        title,
+        pinned: Boolean(pinned),
+        createdAt,
+        updatedAt,
+        messageCount: messages.filter((message) => message.role === 'user').length
+      }));
   }
 
   _encryptApiKey(plainKey) {
@@ -211,7 +418,22 @@ class AgentController {
     return res.ok ? (res.data.files || []).map((f) => f.relative_path) : [];
   }
 
+  get activity() { return this._activityValue; }
+
+  set activity(value) {
+    this._activityValue = value;
+    if (!this._activityLog) this._activityLog = [];
+    const text = String(value == null ? '' : value);
+    const last = this._activityLog[this._activityLog.length - 1];
+    if (text && (!last || last.text !== text)) {
+      const level = /error|failed|rejected|limit|stopped|timed out/i.test(text) ? 'error' : (/applied|ready|done|saved/i.test(text) ? 'ok' : 'info');
+      this._activityLog.push({ t: Date.now(), text, level });
+      if (this._activityLog.length > 200) this._activityLog.splice(0, this._activityLog.length - 200);
+    }
+  }
+
   _emitState() {
+    this._scheduleConversationSave();
     if (this.onStateChange) this.onStateChange(this.getState());
   }
 
@@ -321,6 +543,249 @@ class AgentController {
     return { ok: true, state: this.getState() };
   }
 
+  async _switchToProjectFolder(dirPath) {
+    if (this.busy || this._directProcessing) {
+      return { ok: false, error: 'Wait for the current conversation to finish first.', state: this.getState() };
+    }
+    if (!dirPath || typeof dirPath !== 'string') {
+      return { ok: false, error: 'Invalid folder path.', state: this.getState() };
+    }
+    if (this.config.workspaceDir &&
+      this._workspaceConversationKey(dirPath) === this._workspaceConversationKey(this.config.workspaceDir)) {
+      return { ok: true, state: this.getState() };
+    }
+    return this.selectWorkspaceFolder(dirPath);
+  }
+
+  async startNewConversationInFolder(dirPath) {
+    const switched = await this._switchToProjectFolder(dirPath);
+    if (!switched.ok) return switched;
+    return this.startNewConversation();
+  }
+
+  async selectConversationInFolder(dirPath, conversationId) {
+    const switched = await this._switchToProjectFolder(dirPath);
+    if (!switched.ok) return switched;
+    return this.selectConversation(conversationId);
+  }
+
+  async startNewConversation() {
+    if (!this.config.workspaceDir || !fs.existsSync(this.config.workspaceDir)) {
+      return { ok: false, error: 'Choose a project folder first.', state: this.getState() };
+    }
+    if (this.busy || this._directProcessing) {
+      return { ok: false, error: 'Wait for the current conversation to finish first.', state: this.getState() };
+    }
+    if (!this.flushConversations()) {
+      return { ok: false, error: 'Could not save the current conversation. Check available disk space and try again.', state: this.getState() };
+    }
+
+    const activeView = this.selectProviderAccountForAgent
+      ? this.selectProviderAccountForAgent({ getCurrentOnly: true })
+      : null;
+    const viewKey = activeView && activeView.providerId && activeView.accountId
+      ? `${activeView.providerId}::${activeView.accountId}`
+      : null;
+    this.clearSeededView(viewKey);
+    if (this.config.transport === 'webview' && this.startFreshActiveChat) {
+      await this.startFreshActiveChat();
+    }
+
+    const now = Date.now();
+    const conversation = {
+      id: `conv_${crypto.randomBytes(8).toString('hex')}`,
+      workspaceDir: path.resolve(this.config.workspaceDir),
+      title: 'New conversation',
+      pinned: false,
+      createdAt: now,
+      updatedAt: now,
+      messages: [],
+      sessionMessages: [],
+      activityLog: [],
+      outgoingLog: [],
+      totalBytesSent: 0
+    };
+    this.conversationData.conversations.push(conversation);
+    this._activateConversation(conversation);
+    this._emitState();
+    const saved = this.flushConversations();
+    return {
+      ok: true,
+      warning: saved ? null : 'The new conversation could not be saved to disk.',
+      state: this.getState()
+    };
+  }
+
+  async selectConversation(conversationId) {
+    if (this.busy || this._directProcessing) {
+      return { ok: false, error: 'Wait for the current conversation to finish first.', state: this.getState() };
+    }
+    const conversation = this._getConversation(String(conversationId || ''));
+    if (!conversation || !this.config.workspaceDir ||
+      this._workspaceConversationKey(conversation.workspaceDir) !== this._workspaceConversationKey(this.config.workspaceDir)) {
+      return { ok: false, error: 'That conversation is no longer available in this project folder.', state: this.getState() };
+    }
+    if (conversation.id === this.activeConversationId) {
+      return { ok: true, state: this.getState() };
+    }
+    if (!this.flushConversations()) {
+      return { ok: false, error: 'Could not save the current conversation. Check available disk space and try again.', state: this.getState() };
+    }
+
+    const activeView = this.selectProviderAccountForAgent
+      ? this.selectProviderAccountForAgent({ getCurrentOnly: true })
+      : null;
+    const viewKey = activeView && activeView.providerId && activeView.accountId
+      ? `${activeView.providerId}::${activeView.accountId}`
+      : null;
+    this.clearSeededView(viewKey);
+    if (this.config.transport === 'webview' && this.startFreshActiveChat) {
+      await this.startFreshActiveChat();
+    }
+
+    this._activateConversation(conversation);
+    this._emitState();
+    const saved = this.flushConversations();
+    return {
+      ok: true,
+      warning: saved ? null : 'The selected conversation could not be saved to disk.',
+      state: this.getState()
+    };
+  }
+
+  renameConversation(conversationId, title, workspaceDir = this.config.workspaceDir) {
+    if (this.busy || this._directProcessing) {
+      return { ok: false, error: 'Wait for the current conversation to finish first.', state: this.getState() };
+    }
+    const conversation = this._getConversation(String(conversationId || ''));
+    const cleanTitle = String(title || '').trim().replace(/\s+/g, ' ');
+    const resolvedDir = typeof workspaceDir === 'string' && workspaceDir ? path.resolve(workspaceDir) : '';
+    if (!conversation || !resolvedDir ||
+      this._workspaceConversationKey(conversation.workspaceDir) !== this._workspaceConversationKey(resolvedDir)) {
+      return { ok: false, error: 'That conversation is no longer available in this project folder.', state: this.getState() };
+    }
+    if (!cleanTitle || cleanTitle.length > 80) {
+      return { ok: false, error: 'Conversation names must be between 1 and 80 characters.', state: this.getState() };
+    }
+    if (!this.flushConversations()) {
+      return { ok: false, error: 'Could not save the current conversation. Check available disk space and try again.', state: this.getState() };
+    }
+
+    const previousTitle = conversation.title;
+    const previousUpdatedAt = conversation.updatedAt;
+    conversation.title = cleanTitle;
+    conversation.updatedAt = Date.now();
+    if (!this._writeConversationData()) {
+      conversation.title = previousTitle;
+      conversation.updatedAt = previousUpdatedAt;
+      return { ok: false, error: 'Could not save the conversation name. Check available disk space and try again.', state: this.getState() };
+    }
+    this._emitState();
+    return { ok: true, state: this.getState() };
+  }
+
+  setConversationPinned(conversationId, pinned, workspaceDir = this.config.workspaceDir) {
+    const conversation = this._getConversation(String(conversationId || ''));
+    const resolvedDir = typeof workspaceDir === 'string' && workspaceDir ? path.resolve(workspaceDir) : '';
+    if (!conversation || !resolvedDir ||
+      this._workspaceConversationKey(conversation.workspaceDir) !== this._workspaceConversationKey(resolvedDir)) {
+      return { ok: false, error: 'That conversation is no longer available in this project folder.', state: this.getState() };
+    }
+    const nextPinned = Boolean(pinned);
+    if (Boolean(conversation.pinned) === nextPinned) {
+      return { ok: true, state: this.getState() };
+    }
+    const previousPinned = Boolean(conversation.pinned);
+    conversation.pinned = nextPinned;
+    if (!this._writeConversationData()) {
+      conversation.pinned = previousPinned;
+      return { ok: false, error: 'Could not update the pinned state. Check available disk space and try again.', state: this.getState() };
+    }
+    this._emitState();
+    return { ok: true, state: this.getState() };
+  }
+
+  async deleteConversation(conversationId, workspaceDir = this.config.workspaceDir) {
+    if (this.busy || this._directProcessing) {
+      return { ok: false, error: 'Wait for the current conversation to finish first.', state: this.getState() };
+    }
+    const conversation = this._getConversation(String(conversationId || ''));
+    const resolvedDir = typeof workspaceDir === 'string' && workspaceDir ? path.resolve(workspaceDir) : '';
+    if (!conversation || !resolvedDir ||
+      this._workspaceConversationKey(conversation.workspaceDir) !== this._workspaceConversationKey(resolvedDir)) {
+      return { ok: false, error: 'That conversation is no longer available in this project folder.', state: this.getState() };
+    }
+    if (!this.flushConversations()) {
+      return { ok: false, error: 'Could not save the current conversation. Check available disk space and try again.', state: this.getState() };
+    }
+
+    const workspaceKey = this._workspaceConversationKey(resolvedDir);
+    const conversationIndex = this.conversationData.conversations.indexOf(conversation);
+    const previousActiveId = this.conversationData.activeByWorkspace[workspaceKey];
+    const hadActiveId = Object.prototype.hasOwnProperty.call(this.conversationData.activeByWorkspace, workspaceKey);
+    const wasActive = conversation.id === this.activeConversationId;
+    const nextConversation = this.conversationData.conversations
+      .filter((item) => item.id !== conversation.id && this._workspaceConversationKey(item.workspaceDir) === workspaceKey)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0] || null;
+
+    this.conversationData.conversations.splice(conversationIndex, 1);
+    if (wasActive || previousActiveId === conversation.id) {
+      if (nextConversation) this.conversationData.activeByWorkspace[workspaceKey] = nextConversation.id;
+      else delete this.conversationData.activeByWorkspace[workspaceKey];
+    }
+    if (!this._writeConversationData()) {
+      this.conversationData.conversations.splice(conversationIndex, 0, conversation);
+      if (hadActiveId) this.conversationData.activeByWorkspace[workspaceKey] = previousActiveId;
+      else delete this.conversationData.activeByWorkspace[workspaceKey];
+      return { ok: false, error: 'Could not delete the conversation. Check available disk space and try again.', state: this.getState() };
+    }
+
+    let warning = null;
+    if (wasActive) {
+      const activeView = this.selectProviderAccountForAgent
+        ? this.selectProviderAccountForAgent({ getCurrentOnly: true })
+        : null;
+      const viewKey = activeView && activeView.providerId && activeView.accountId
+        ? `${activeView.providerId}::${activeView.accountId}`
+        : null;
+      this.clearSeededView(viewKey);
+      if (this.config.transport === 'webview' && this.startFreshActiveChat) {
+        try {
+          await this.startFreshActiveChat();
+        } catch (err) {
+          warning = `Conversation deleted, but could not start a fresh AI chat: ${err instanceof Error ? err.message : String(err)}`;
+        }
+      }
+
+      if (nextConversation) {
+        this._activateConversation(nextConversation);
+      } else {
+        this.activeConversationId = null;
+        this.messages = [];
+        this._restoreSessionMessages = [];
+        this.session = null;
+        this.client = null;
+        this.pendingPlan = null;
+        this.pendingCommand = null;
+        this.detectedDirectDraft = null;
+        this.lastImagePreview = null;
+        this.lastCommandOutput = null;
+        this.messageQueue = [];
+        this.outgoingLog = [];
+        this.totalBytesSent = 0;
+        this._activityLog = [];
+        this.activity = 'Ready';
+      }
+      this._emitState();
+      if (!this.flushConversations()) {
+        warning = warning || 'Conversation deleted, but the updated selection could not be saved.';
+      }
+    } else {
+      this._emitState();
+    }
+    return { ok: true, warning, state: this.getState() };
+  }
+
   dismissActivityCards() {
     this.lastImagePreview = null;
     this.lastCommandOutput = null;
@@ -344,7 +809,9 @@ class AgentController {
       summary: tx.summary,
       undone: Boolean(tx.undone),
       doneCount: (tx.steps || []).filter((s) => s.status === 'done' || s.status === 'undone').length,
-      totalSteps: (tx.steps || []).length
+      totalSteps: (tx.steps || []).length,
+      linesAdded: (tx.steps || []).filter((s) => s.status === 'done' || s.status === 'undone').reduce((sum, s) => sum + (Number(s.linesAdded) || 0), 0),
+      linesRemoved: (tx.steps || []).filter((s) => s.status === 'done' || s.status === 'undone').reduce((sum, s) => sum + (Number(s.linesRemoved) || 0), 0)
     }));
     const latestUndoableTx = recentTx.find((t) => !t.undone && t.workspaceRoot === this.config.workspaceDir) || null;
 
@@ -364,6 +831,7 @@ class AgentController {
       tokenSaver: this.config.tokenSaver !== false,
       activeThreadBytes: this._getActiveThreadBytes(),
       activeThreadHeavy: this._getActiveThreadBytes() >= HEAVY_THREAD_BYTES,
+      permissionMode: this._permissionMode(),
       autoApplySafeEdits: Boolean(this.config.autoApplySafeEdits),
       watchDirectChat: this.config.watchDirectChat !== false,
       activeWebLabel: this.getActiveWebViewLabel(),
@@ -376,7 +844,13 @@ class AgentController {
       },
       presets: API_PRESETS,
       busy: this.busy,
+      conversationId: this.activeConversationId,
+      conversations: this._getWorkspaceConversations(),
+      projects: this._getProjectTree(),
       activity: this.activity,
+      activityLog: (this._activityLog || []).slice(-80),
+      queuedAttachments: this.session ? this.session.getQueuedAttachmentSummaries() : [],
+      queuedMessages: (this.messageQueue || []).map((q) => ({ id: q.id, text: q.text, queuedAt: q.queuedAt })),
       messages: this.messages.slice(-70),
       pendingPlan: this.pendingPlan,
       pendingCommand: this.pendingCommand,
@@ -395,6 +869,114 @@ class AgentController {
     };
   }
 
+  queueAttachmentFiles(filePaths) {
+    if (this.config.transport !== 'webview') {
+      return { ok: false, error: 'Manual file uploads are only supported in Web AI mode.', state: this.getState() };
+    }
+    if (!this.config.workspaceDir || !fs.existsSync(this.config.workspaceDir)) {
+      return { ok: false, error: 'Pick a project folder first.', state: this.getState() };
+    }
+    if (!Array.isArray(filePaths) || filePaths.length === 0) {
+      return { ok: false, error: 'Select at least one file to attach.', state: this.getState() };
+    }
+    if (filePaths.length > MAX_ATTACH_FILES) {
+      return { ok: false, error: `You can attach up to ${MAX_ATTACH_FILES} files per message.`, state: this.getState() };
+    }
+
+    const session = this._ensureSession();
+    const queuedBytes = session.getQueuedAttachmentSummaries().reduce((sum, item) => sum + item.bytes, 0);
+    const additions = [];
+    let totalBytes = queuedBytes;
+    for (const filePath of filePaths) {
+      try {
+        const stat = fs.statSync(filePath);
+        if (!stat.isFile()) {
+          return { ok: false, error: 'Only files can be attached.', state: this.getState() };
+        }
+        totalBytes += stat.size;
+        if (totalBytes > MAX_ATTACH_TOTAL_BYTES) {
+          return { ok: false, error: 'Attachments cannot exceed 25 MB total per message.', state: this.getState() };
+        }
+        const mimeType = guessMimeType(filePath);
+        const buffer = fs.readFileSync(filePath);
+        additions.push({
+          filename: path.basename(filePath),
+          mimeType,
+          base64Data: buffer.toString('base64'),
+          previewDataUrl: this.createAttachmentPreview
+            ? this.createAttachmentPreview(buffer, mimeType)
+            : null
+        });
+      } catch (err) {
+        return { ok: false, error: `Could not read "${path.basename(String(filePath))}": ${err.message}`, state: this.getState() };
+      }
+    }
+
+    const result = session.queueAttachments(additions);
+    if (!result.ok) return { ...result, state: this.getState() };
+    this._emitState();
+    return { ...result, state: this.getState() };
+  }
+
+  queuePastedImages(images) {
+    if (this.config.transport !== 'webview') {
+      return { ok: false, error: 'Manual file uploads are only supported in Web AI mode.', state: this.getState() };
+    }
+    if (!this.config.workspaceDir || !fs.existsSync(this.config.workspaceDir)) {
+      return { ok: false, error: 'Pick a project folder first.', state: this.getState() };
+    }
+    if (!Array.isArray(images) || images.length === 0 || images.length > MAX_ATTACH_FILES) {
+      return { ok: false, error: `Paste between 1 and ${MAX_ATTACH_FILES} images at a time.`, state: this.getState() };
+    }
+
+    const validMimeTypes = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+    const additions = [];
+    let totalBytes = this._ensureSession().getQueuedAttachmentSummaries()
+      .reduce((sum, item) => sum + (Number(item.bytes) || 0), 0);
+    for (const image of images) {
+      const mimeType = String(image && image.mimeType || '').toLowerCase();
+      if (!validMimeTypes.has(mimeType)) {
+        return { ok: false, error: 'Pasted images must be PNG, JPEG, WebP, or GIF.', state: this.getState() };
+      }
+      const base64Data = image && image.base64Data;
+      if (typeof base64Data === 'string' &&
+        /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64Data)) {
+        totalBytes += Buffer.byteLength(base64Data, 'base64');
+        if (totalBytes > MAX_ATTACH_TOTAL_BYTES) {
+          return { ok: false, error: 'Attachments cannot exceed 25 MB total per message.', state: this.getState() };
+        }
+      }
+      const extension = mimeType === 'image/jpeg' ? 'jpg' : mimeType.slice('image/'.length);
+      const rendererPreview = image && image.previewDataUrl;
+      const hasRendererPreview = typeof rendererPreview === 'string' &&
+        rendererPreview.length <= 512 * 1024 &&
+        /^data:image\/(?:png|jpe?g|gif|webp);base64,(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/i.test(rendererPreview);
+      additions.push({
+        filename: `pasted-image-${crypto.randomBytes(3).toString('hex')}.${extension}`,
+        mimeType,
+        base64Data,
+        previewDataUrl: hasRendererPreview
+          ? rendererPreview
+          : (this.createAttachmentPreview && typeof base64Data === 'string' &&
+            base64Data.length <= Math.ceil(MAX_ATTACH_TOTAL_BYTES * 4 / 3) &&
+            /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(base64Data)
+            ? this.createAttachmentPreview(Buffer.from(base64Data, 'base64'), mimeType)
+            : null)
+      });
+    }
+
+    const result = this._ensureSession().queueAttachments(additions);
+    if (!result.ok) return { ...result, state: this.getState() };
+    this._emitState();
+    return { ...result, state: this.getState() };
+  }
+
+  removeQueuedAttachment(id) {
+    const removed = this.session ? this.session.removeQueuedAttachment(String(id || '')) : false;
+    if (removed) this._emitState();
+    return { ok: removed, state: this.getState() };
+  }
+
   selectDirectory(dirPath) {
     if (!dirPath || typeof dirPath !== 'string') return { ok: false, error: 'Invalid folder path.' };
     const resolved = path.resolve(dirPath);
@@ -402,16 +984,27 @@ class AgentController {
       return { ok: false, error: 'Selected folder does not exist.' };
     }
     if (this.busy) this.stopRun();
+    if (!this.flushConversations()) {
+      return { ok: false, error: 'Could not save the current conversation. Check available disk space and try again.', state: this.getState() };
+    }
 
     this.config.workspaceDir = resolved;
     const prev = this.config.recentDirs.filter((d) => d.toLowerCase() !== resolved.toLowerCase());
-    this.config.recentDirs = [resolved, ...prev].slice(0, 8);
+    this.config.recentDirs = [resolved, ...prev].slice(0, 50);
     this._saveConfig();
 
     this._refreshSummaryOnly();
     this._resetWorkspaceSession();
+    this._seededDirectViews.clear();
+    this._directRoundByView.clear();
+    this._threadBytesByView.clear();
+    this._activateConversation(this._getOrCreateConversation(resolved));
     if (this.onDirectConfigChanged) this.onDirectConfigChanged();
     this._emitState();
+    const saved = this.flushConversations();
+    if (!saved) {
+      return { ok: false, error: 'The selected folder could not be saved to the conversation list.', state: this.getState() };
+    }
     return { ok: true, state: this.getState() };
   }
 
@@ -419,6 +1012,9 @@ class AgentController {
   closeDirectory() {
     if (!this.config.workspaceDir) return this.getState();
     if (this.busy) this.stopRun();
+    if (!this.flushConversations()) {
+      return { ok: false, error: 'Could not save the current conversation. Check available disk space and try again.', state: this.getState() };
+    }
     this.config.workspaceDir = null;
     this.workspaceSummary = null;
     this._saveConfig();
@@ -431,7 +1027,10 @@ class AgentController {
   _resetWorkspaceSession() {
     this.session = null;
     this.client = null;
+    this.activeConversationId = null;
+    this._restoreSessionMessages = [];
     this.messages = [];
+    this.messageQueue = [];
     this.pendingPlan = null;
     this.pendingCommand = null;
     this.detectedDirectDraft = null;
@@ -442,7 +1041,30 @@ class AgentController {
     this._threadBytesByView.clear();
     this.outgoingLog = [];
     this.totalBytesSent = 0;
+    this._activityLog = [];
     this.activity = 'Ready';
+  }
+
+  async selectWorkspaceFolder(dirPath) {
+    const previousDir = this.config.workspaceDir;
+    const result = this.selectDirectory(dirPath);
+    if (!result.ok || (previousDir &&
+      this._workspaceConversationKey(previousDir) === this._workspaceConversationKey(this.config.workspaceDir))) {
+      return result;
+    }
+    if (this.config.transport === 'webview' && this.startFreshActiveChat) {
+      try {
+        await this.startFreshActiveChat();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        return {
+          ...result,
+          warning: `Folder changed, but the AI page could not start a clean chat: ${message}`,
+          state: this.getState()
+        };
+      }
+    }
+    return { ...result, state: this.getState() };
   }
 
   removeRecentDirectory(dirPath) {
@@ -454,6 +1076,8 @@ class AgentController {
       this.workspaceSummary = null;
       this.session = null;
       this.client = null;
+      this.activeConversationId = null;
+      this._restoreSessionMessages = [];
     }
     this._saveConfig();
     this._emitState();
@@ -487,8 +1111,18 @@ class AgentController {
       this.config.tokenSaver = patch.tokenSaver;
       if (this.session) this.session.tokenSaver = patch.tokenSaver;
     }
+    if (typeof patch.permissionMode === 'string' && PERMISSION_MODES.includes(patch.permissionMode)) {
+      this.config.permissionMode = patch.permissionMode;
+      this.config.autoApplySafeEdits = patch.permissionMode !== 'supervised';
+      if (this.session) {
+        this.session.permissionMode = patch.permissionMode;
+        this.session.autoApplySafeEdits = this.config.autoApplySafeEdits;
+      }
+    }
     if (typeof patch.autoApplySafeEdits === 'boolean') {
       this.config.autoApplySafeEdits = patch.autoApplySafeEdits;
+      this.config.permissionMode = patch.autoApplySafeEdits ? (this.config.permissionMode === 'turbo' ? 'turbo' : 'allow_some') : 'supervised';
+      if (this.session) this.session.permissionMode = this.config.permissionMode;
       if (this.session) this.session.autoApplySafeEdits = patch.autoApplySafeEdits;
     }
     if (typeof patch.watchDirectChat === 'boolean') {
@@ -1014,6 +1648,11 @@ class AgentController {
       this._abortController = null;
       this.busy = keepBusy;
       this._emitState();
+      if (!keepBusy && this.messageQueue.length > 0) {
+        // Direct-chat processing owns the busy lock too; resume queued prompts only
+        // after its cleanup has released both locks.
+        setImmediate(() => this._drainQueue());
+      }
     }
   }
 
@@ -1078,6 +1717,8 @@ class AgentController {
         summary: validatedPlan.summary,
         isDestructive: validatedPlan.isDestructive,
         skippedCollisions: validatedPlan.skippedCollisions,
+        linesAdded: Number(validatedPlan.totalLinesAdded) || 0,
+        linesRemoved: Number(validatedPlan.totalLinesRemoved) || 0,
         operations: validatedPlan.operations.map((op) => ({
           index: op.index,
           op: op.op,
@@ -1086,6 +1727,8 @@ class AgentController {
           relativeDestination: op.relativeDestination || null,
           destructive: Boolean(op.destructive),
           skipped: Boolean(op.skipped),
+          linesAdded: Number(op.linesAdded) || 0,
+          linesRemoved: Number(op.linesRemoved) || 0,
           diffPreview: op.diffPreview || null
         }))
       };
@@ -1109,10 +1752,21 @@ class AgentController {
     });
   }
 
+  _permissionMode() {
+    return normalizePermissionMode(this.config.permissionMode, Boolean(this.config.autoApplySafeEdits));
+  }
+
   _requestCommandApproval({ command, reason, cwd }, signal) {
     return new Promise((resolve) => {
       const cmdId = `cmd_${crypto.randomBytes(5).toString('hex')}`;
       const risk = assessCommandRisk(command);
+      const mode = this._permissionMode();
+      const policy = decideCommandPolicy(mode, command, risk);
+      if (policy.auto && !(signal && signal.aborted)) {
+        this.commandAudit.record({ event: 'auto_approved', command, reason, cwd, risk: risk.level, mode, policy: policy.reason });
+        resolve(true);
+        return;
+      }
       this.pendingCommand = { cmdId, command, reason, cwd, risk };
       const settle = (approved) => {
         this.commandAudit.record({
@@ -1145,7 +1799,28 @@ class AgentController {
   _recordPlanExecution(execution) {
     this._refreshSummaryOnly();
     const tx = execution.transaction;
-    const doneCount = tx.steps.filter((s) => s.status === 'done').length;
+    const doneSteps = tx.steps.filter((s) => s.status === 'done');
+    const doneCount = doneSteps.length;
+    const linesAdded = doneSteps.reduce((sum, s) => sum + (Number(s.linesAdded) || 0), 0);
+    const linesRemoved = doneSteps.reduce((sum, s) => sum + (Number(s.linesRemoved) || 0), 0);
+    const fileMap = new Map();
+    for (const step of doneSteps) {
+      const rel = step.relativeDestination || step.relativeTarget;
+      if (!rel || step.op === 'create_folder') continue;
+      const existing = fileMap.get(rel);
+      if (existing) {
+        existing.linesAdded += Number(step.linesAdded) || 0;
+        existing.linesRemoved += Number(step.linesRemoved) || 0;
+      } else {
+        fileMap.set(rel, {
+          relativePath: rel,
+          op: step.op,
+          linesAdded: Number(step.linesAdded) || 0,
+          linesRemoved: Number(step.linesRemoved) || 0
+        });
+      }
+    }
+    const files = Array.from(fileMap.values());
     this.messages.push({
       id: `msg_${crypto.randomBytes(4).toString('hex')}`,
       role: 'plan_result',
@@ -1153,6 +1828,9 @@ class AgentController {
         ? `Applied "${tx.summary}" (${doneCount} step${doneCount === 1 ? '' : 's'}).`
         : `Partially applied "${tx.summary}" (${doneCount}/${tx.steps.length} steps).`,
       transactionId: tx.id,
+      linesAdded,
+      linesRemoved,
+      files,
       undone: false,
       timestamp: Date.now()
     });
@@ -1321,6 +1999,7 @@ class AgentController {
   _ensureSession() {
     if (this.session && this.session.workspaceRoot === this.config.workspaceDir) {
       this.session.autoApplySafeEdits = Boolean(this.config.autoApplySafeEdits);
+      this.session.permissionMode = this._permissionMode();
       this.session.tokenSaver = this.config.tokenSaver !== false;
       return this.session;
     }
@@ -1369,6 +2048,7 @@ class AgentController {
     };
 
     this.session = new AgentSession({
+      permissionMode: this._permissionMode(),
       client: this.client,
       workspaceRoot: this.config.workspaceDir,
       planExecutor: this.planExecutor,
@@ -1377,6 +2057,10 @@ class AgentController {
       autoApplySafeEdits: Boolean(this.config.autoApplySafeEdits),
       tokenSaver: this.config.tokenSaver !== false
     });
+    if (this._restoreSessionMessages.length > 0) {
+      this.session.messages = this._restoreSessionMessages;
+      this._restoreSessionMessages = [];
+    }
     return this.session;
   }
 
@@ -1386,8 +2070,11 @@ class AgentController {
     if (!this.config.workspaceDir || !fs.existsSync(this.config.workspaceDir)) {
       return { ok: false, error: 'Pick a project folder first.' };
     }
-    if (this.busy) {
-      return { ok: false, error: 'Agent is already running. Click Stop first.' };
+    if (!this.activeConversationId) {
+      return { ok: false, error: 'Start a conversation in this project folder first.' };
+    }
+    if (this.busy || this._directProcessing) {
+      return this.enqueueMessage(clean);
     }
 
     this._refreshSummaryOnly();
@@ -1481,7 +2168,93 @@ class AgentController {
       }
       this._emitState();
     }
+    if (this.messageQueue.length > 0) {
+      if (outcome && outcome.ok) {
+        // Let the finished run fully unwind before starting the next queued prompt
+        setImmediate(() => this._drainQueue());
+      } else {
+        this.messages.push({
+          id: `msg_${crypto.randomBytes(4).toString('hex')}`,
+          role: 'system',
+          text: `Queue paused after an error. ${this.messageQueue.length} queued message(s) kept. Send a new message to continue, or remove them.`,
+          timestamp: Date.now()
+        });
+        this._emitState();
+      }
+    }
     return { ...outcome, state: this.getState() };
+  }
+
+  async editAndResendMessage({ messageId = null, userOrdinal = null, text = '' } = {}) {
+    const clean = String(text || '').trim();
+    if (!clean) return { ok: false, error: 'Prompt cannot be empty.', state: this.getState() };
+    if (!this.config.workspaceDir || !fs.existsSync(this.config.workspaceDir)) {
+      return { ok: false, error: 'Pick a project folder first.', state: this.getState() };
+    }
+    if (!this.activeConversationId) {
+      return { ok: false, error: 'Start a conversation in this project folder first.', state: this.getState() };
+    }
+    if (this.busy || this._directProcessing) {
+      return { ok: false, error: 'Wait for the current response to finish before editing.', state: this.getState() };
+    }
+
+    let targetIndex = -1;
+    const idStr = typeof messageId === 'string' && messageId ? messageId : null;
+    if (idStr) {
+      targetIndex = this.messages.findIndex((m) => m && m.role === 'user' && m.id === idStr);
+    }
+    if (targetIndex < 0 && Number.isInteger(userOrdinal) && userOrdinal >= 0) {
+      let seen = 0;
+      for (let i = 0; i < this.messages.length; i++) {
+        if (this.messages[i] && this.messages[i].role === 'user') {
+          if (seen === userOrdinal) {
+            targetIndex = i;
+            break;
+          }
+          seen++;
+        }
+      }
+    }
+    if (targetIndex < 0) {
+      return { ok: false, error: 'Original prompt could not be found.', state: this.getState() };
+    }
+
+    let userTurnsFromEnd = 0;
+    for (let i = targetIndex; i < this.messages.length; i++) {
+      if (this.messages[i] && this.messages[i].role === 'user') userTurnsFromEnd++;
+    }
+
+    const truncateSessionHistory = (arr) => {
+      if (!Array.isArray(arr) || arr.length === 0) return [];
+      const hasLeadingSystem = arr[0] && arr[0].role === 'system';
+      let seen = 0;
+      for (let i = arr.length - 1; i >= (hasLeadingSystem ? 1 : 0); i--) {
+        if (arr[i] && arr[i].role === 'user') {
+          seen++;
+          if (seen === userTurnsFromEnd) {
+            return arr.slice(0, i);
+          }
+        }
+      }
+      return hasLeadingSystem ? [arr[0]] : [];
+    };
+
+    if (this.session && Array.isArray(this.session.messages)) {
+      this.session.messages = truncateSessionHistory(this.session.messages);
+    } else if (Array.isArray(this._restoreSessionMessages) && this._restoreSessionMessages.length > 0) {
+      this._restoreSessionMessages = truncateSessionHistory(this._restoreSessionMessages);
+    }
+    if (this.client && this.client.seededViewKey) {
+      this.client.seededViewKey = null;
+    }
+
+    this.messages = this.messages.slice(0, targetIndex);
+    this.pendingPlan = null;
+    this.pendingCommand = null;
+    this.detectedDirectDraft = null;
+    this._emitState();
+
+    return this.sendPrompt(clean);
   }
 
   respondToPlan(planId, approved) {
@@ -1504,7 +2277,60 @@ class AgentController {
     return { ok: true };
   }
 
+  enqueueMessage(text) {
+    const MAX_QUEUED_MESSAGES = 10;
+    if (!Array.isArray(this.messageQueue)) this.messageQueue = [];
+    if (this.messageQueue.length >= MAX_QUEUED_MESSAGES) {
+      return {
+        ok: false,
+        error: `Queue is full (${MAX_QUEUED_MESSAGES} messages). Wait for the agent or remove one.`,
+        state: this.getState()
+      };
+    }
+    this.messageQueue.push({
+      id: `q_${crypto.randomBytes(4).toString('hex')}`,
+      text: String(text),
+      queuedAt: Date.now()
+    });
+    this._emitState();
+    return { ok: true, queued: true, state: this.getState() };
+  }
+
+  removeQueuedMessage(id) {
+    this.messageQueue = (this.messageQueue || []).filter((q) => q.id !== id);
+    this._emitState();
+    return this.getState();
+  }
+
+  clearQueue() {
+    this.messageQueue = [];
+    this._emitState();
+    return this.getState();
+  }
+
+  async _drainQueue() {
+    if (this.busy || this._directProcessing || this._queueDrainRunning) return;
+    const next = (this.messageQueue || [])[0];
+    if (!next) return;
+
+    this._queueDrainRunning = true;
+    try {
+      // sendPrompt runs synchronously up to its first await. Remove the item only
+      // after it has acquired the run lock, so a concurrent Direct Agent turn
+      // cannot make this prompt disappear into the queue handoff.
+      const dispatch = this.sendPrompt(next.text);
+      if (this.busy && !this._directProcessing && this.messageQueue[0] === next) {
+        this.messageQueue.shift();
+        this._emitState();
+      }
+      await dispatch;
+    } finally {
+      this._queueDrainRunning = false;
+    }
+  }
+
   stopRun() {
+    this.messageQueue = []; // Stop means stop: drop anything waiting behind the current run
     if (this._pendingPlanResolver) this._pendingPlanResolver.settle(false);
     if (this._pendingCommandResolver) this._pendingCommandResolver.settle(false);
     if (this._abortController) this._abortController.abort();
@@ -1519,10 +2345,14 @@ class AgentController {
   }
 
   resetChat() {
+    this.messageQueue = [];
     if (this.busy) this.stopRun();
     this.session = null;
     this.client = null;
     this.messages = [];
+    this._restoreSessionMessages = [];
+    const conversation = this._getConversation(this.activeConversationId);
+    if (conversation) conversation.sessionMessages = [];
     this.pendingPlan = null;
     this.pendingCommand = null;
     this.detectedDirectDraft = null;
@@ -1531,6 +2361,205 @@ class AgentController {
     this.activity = 'Ready';
     this._emitState();
     return this.getState();
+  }
+
+  getTransactionDiff(txId) {
+    const tx = this.journalStore.load(txId);
+    if (!tx) return { ok: false, error: 'Change history is no longer available for this edit.' };
+
+    const MAX_DIFF_FILE_BYTES = 512 * 1024;
+    const backupDir = path.resolve(this.journalStore.backupDirFor(tx.id));
+    const wsRoot = tx.workspaceRoot ? path.resolve(tx.workspaceRoot) : '';
+    const isInside = (target, root) => {
+      if (!target || !root) return false;
+      const rel = path.relative(root, path.resolve(target));
+      return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+    };
+    const readSafeText = (filePath, allowedRoot) => {
+      if (!filePath || !allowedRoot || !isInside(filePath, allowedRoot)) return { missing: true };
+      try {
+        if (!fs.existsSync(filePath)) return { missing: true };
+        const st = fs.statSync(filePath);
+        if (!st.isFile()) return { missing: true };
+        if (st.size > MAX_DIFF_FILE_BYTES) return { tooLarge: true, size: st.size };
+        const buf = fs.readFileSync(filePath);
+        if (buf.includes(0)) return { binary: true, size: st.size };
+        return { text: buf.toString('utf8'), size: st.size };
+      } catch (err) {
+        return { error: err.message };
+      }
+    };
+
+    const files = [];
+    for (const step of (tx.steps || [])) {
+      if (step.status !== 'done' && step.status !== 'undone') continue;
+      if (step.op === 'create_folder') continue;
+      const relativePath = step.relativeDestination || step.relativeTarget || '';
+      if (!relativePath) continue;
+
+      if (step.op === 'move' || step.op === 'rename' || step.op === 'copy') {
+        files.push({
+          relativePath,
+          fromPath: step.relativeTarget || null,
+          op: step.op,
+          linesAdded: 0,
+          linesRemoved: 0,
+          rows: [],
+          note: step.relativeTarget && step.relativeDestination
+            ? `${step.op === 'copy' ? 'Copied' : 'Moved'} from ${step.relativeTarget} to ${step.relativeDestination}`
+            : null,
+          truncated: false,
+          modifiedSinceApply: false
+        });
+        continue;
+      }
+
+      if (step.op === 'export_docx') {
+        files.push({
+          relativePath,
+          op: step.op,
+          linesAdded: Math.max(0, Number(step.linesAdded) || 0),
+          linesRemoved: Math.max(0, Number(step.linesRemoved) || 0),
+          rows: [],
+          note: 'Binary DOCX document exported.',
+          truncated: false,
+          modifiedSinceApply: false
+        });
+        continue;
+      }
+
+      if (step.op === 'delete_file') {
+        const oldRes = readSafeText(step.backupPath, backupDir);
+        if (oldRes.binary || oldRes.tooLarge || oldRes.missing || oldRes.error) {
+          files.push({
+            relativePath,
+            op: step.op,
+            linesAdded: Math.max(0, Number(step.linesAdded) || 0),
+            linesRemoved: Math.max(0, Number(step.linesRemoved) || 0),
+            rows: [],
+            note: oldRes.binary ? 'Binary file deleted.' : (oldRes.tooLarge ? 'File too large for inline diff.' : 'Original backup unavailable.'),
+            truncated: false,
+            modifiedSinceApply: false
+          });
+          continue;
+        }
+        const diff = buildUnifiedDiffRows(oldRes.text, '');
+        files.push({
+          relativePath,
+          op: step.op,
+          linesAdded: diff.linesAdded,
+          linesRemoved: diff.linesRemoved,
+          rows: diff.rows,
+          note: tx.undone ? 'This deletion was undone.' : null,
+          truncated: diff.truncated,
+          modifiedSinceApply: false
+        });
+        continue;
+      }
+
+      // write_text_file / patch_text_file
+      const oldRes = step.createdNewFile
+        ? { text: '' }
+        : readSafeText(step.backupPath, backupDir);
+      const newRes = readSafeText(step.target, wsRoot);
+      const modifiedSinceApply = Boolean(
+        !tx.undone &&
+        step.resultSize != null &&
+        !newRes.missing &&
+        typeof newRes.size === 'number' &&
+        newRes.size !== step.resultSize
+      );
+
+      if (tx.undone && !step.createdNewFile) {
+        files.push({
+          relativePath,
+          op: step.op,
+          linesAdded: Math.max(0, Number(step.linesAdded) || 0),
+          linesRemoved: Math.max(0, Number(step.linesRemoved) || 0),
+          rows: [],
+          note: 'These changes were undone and the original file was restored.',
+          truncated: false,
+          modifiedSinceApply: false
+        });
+        continue;
+      }
+      if (tx.undone && step.createdNewFile) {
+        files.push({
+          relativePath,
+          op: step.op,
+          linesAdded: Math.max(0, Number(step.linesAdded) || 0),
+          linesRemoved: Math.max(0, Number(step.linesRemoved) || 0),
+          rows: [],
+          note: 'This created file was removed by Undo.',
+          truncated: false,
+          modifiedSinceApply: false
+        });
+        continue;
+      }
+      if (oldRes.binary || newRes.binary) {
+        files.push({
+          relativePath,
+          op: step.op,
+          linesAdded: Math.max(0, Number(step.linesAdded) || 0),
+          linesRemoved: Math.max(0, Number(step.linesRemoved) || 0),
+          rows: [],
+          note: 'Binary file changed.',
+          truncated: false,
+          modifiedSinceApply
+        });
+        continue;
+      }
+      if (oldRes.tooLarge || newRes.tooLarge) {
+        files.push({
+          relativePath,
+          op: step.op,
+          linesAdded: Math.max(0, Number(step.linesAdded) || 0),
+          linesRemoved: Math.max(0, Number(step.linesRemoved) || 0),
+          rows: [],
+          note: 'File is too large for inline diff preview.',
+          truncated: false,
+          modifiedSinceApply
+        });
+        continue;
+      }
+      if (newRes.missing || (!step.createdNewFile && oldRes.missing)) {
+        files.push({
+          relativePath,
+          op: step.op,
+          linesAdded: Math.max(0, Number(step.linesAdded) || 0),
+          linesRemoved: Math.max(0, Number(step.linesRemoved) || 0),
+          rows: [],
+          note: newRes.missing ? 'Current file is no longer on disk.' : 'Backup copy unavailable for diff.',
+          truncated: false,
+          modifiedSinceApply: false
+        });
+        continue;
+      }
+
+      const diff = buildUnifiedDiffRows(oldRes.text || '', newRes.text || '');
+      files.push({
+        relativePath,
+        op: step.op,
+        linesAdded: diff.linesAdded,
+        linesRemoved: diff.linesRemoved,
+        rows: diff.rows,
+        note: modifiedSinceApply ? 'File has been modified on disk since this edit was applied.' : null,
+        truncated: diff.truncated,
+        modifiedSinceApply
+      });
+    }
+
+    const linesAdded = files.reduce((sum, f) => sum + (Number(f.linesAdded) || 0), 0);
+    const linesRemoved = files.reduce((sum, f) => sum + (Number(f.linesRemoved) || 0), 0);
+    return {
+      ok: true,
+      txId: tx.id,
+      summary: tx.summary,
+      undone: Boolean(tx.undone),
+      linesAdded,
+      linesRemoved,
+      files
+    };
   }
 
   undoTransaction(txId) {

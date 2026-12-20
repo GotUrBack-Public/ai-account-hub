@@ -134,7 +134,59 @@ class CommandAuditLog {
   }
 }
 
+const PERMISSION_MODES = ['supervised', 'allow_some', 'turbo'];
+
+/**
+ * @param {any} value
+ * @param {boolean} [legacyAutoApply]
+ * @returns {'supervised' | 'allow_some' | 'turbo'}
+ */
+function normalizePermissionMode(value, legacyAutoApply) {
+  if (value === 'supervised' || value === 'allow_some' || value === 'turbo') return value;
+  return legacyAutoApply ? 'allow_some' : 'supervised';
+}
+
+// Commands that 'allow_some' mode may run without asking: verification and read-only inspection.
+const SAFE_COMMAND_ALLOWLIST = [
+  /^git\s+(status|diff|log|show|rev-parse)(\s|$)/i,
+  /^npm\s+(test|t)(\s|$)/i,
+  /^npm\s+run\s+(test|typecheck|lint|build|build:preload|coverage)(\s|$)/i,
+  /^npx\s+tsc(\s|$)/i,
+  /^tsc(\s|$)/i,
+  /^node\s+(--test|--check)(\s|$)/i,
+  /^(ls|dir|pwd|cat|type|Get-ChildItem|Get-Content|Select-String|Get-Location)(\s|$)/i
+];
+
+// Any chaining, piping, redirection, substitution or multi-line input disables the allowlist.
+const SHELL_CHAINING_RE = /[;&|<>\r\n\x60]|\$\(/;
+
+/**
+ * Decide whether a command may run without asking the user.
+ * High-risk commands ALWAYS need explicit approval, in every mode.
+ * @param {string} mode
+ * @param {string} command
+ * @param {{ level: string }} risk
+ * @returns {{ auto: boolean, reason: string }}
+ */
+function decideCommandPolicy(mode, command, risk) {
+  if (risk && risk.level === 'high') return { auto: false, reason: 'High-risk commands always need approval' };
+  const text = String(command || '').trim();
+  if (!text) return { auto: false, reason: 'Empty command' };
+  if (mode === 'turbo') return { auto: true, reason: 'Turbo mode' };
+  if (mode === 'allow_some') {
+    if (SHELL_CHAINING_RE.test(text)) return { auto: false, reason: 'Chained or multi-line command needs approval' };
+    if (SAFE_COMMAND_ALLOWLIST.some((re) => re.test(text))) {
+      return { auto: true, reason: 'Allow some: verification or read-only command' };
+    }
+    return { auto: false, reason: 'Not on the allow-some list' };
+  }
+  return { auto: false, reason: 'Supervised mode' };
+}
+
 module.exports = {
+  decideCommandPolicy,
+  normalizePermissionMode,
+  PERMISSION_MODES,
   assessCommandRisk,
   buildSafeCommandEnv,
   CommandAuditLog,

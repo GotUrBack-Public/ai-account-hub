@@ -41,10 +41,10 @@ Save your work as a **Project** to come back to it any day, on any account. [See
 
 ## What else it does
 
+- **Local Project Agent.** Pick a folder on your computer and let Claude, ChatGPT or Gemini edit code, generate images into your folder, and run approved commands — with a right-side Diff Review panel, `+added -removed` line counts, one-click Undo, pinned conversations, inline prompt edit/copy, image/file attachments, **Supervised / Allow some / Turbo** permission modes, Token-Saver, and interchangeable Direct chat / Split panel layouts. [See how Agent Mode works](docs/AGENT-MODE.md).
 - **Keeps your accounts together.** Work, school, personal. Each one stays signed in.
 - **Switches in one click.** Or press `Ctrl` + `Tab` ([all keyboard shortcuts](docs/HOW-TO-USE.md#keys-you-can-press)).
 - **Shows which accounts are ready.** If one is out of messages, you see how long to wait.
-- **Works on files in a folder.** Open the **Agent** tab, choose a folder on your computer, and Claude, ChatGPT or Gemini can read and change the files in it. You see each change first, and you can undo any of them. [See how the agent works](docs/AGENT-MODE.md).
 - **DeepSeek, Qwen and Grok (beta).** Sign in and switch accounts like you do for the others. A few automatic features, like the agent reading their answers, may not work yet. DeepSeek says it stores your chats on servers in China.
 
 ## Get started

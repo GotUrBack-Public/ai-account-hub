@@ -5,15 +5,45 @@ const {
   BrowserWindow,
   WebContentsView,
   ipcMain,
-  nativeImage,
+  Menu,
   net,
   session,
   shell,
   dialog,
+  nativeImage,
   safeStorage
 } = require('electron');
 const fs = require('fs');
 const path = require('path');
+
+function createAttachmentPreview(buffer, mimeType) {
+  if (!Buffer.isBuffer(buffer) || !/^image\/(?:png|jpe?g|gif|webp|bmp)$/i.test(String(mimeType || ''))) return null;
+  try {
+    const image = nativeImage.createFromBuffer(buffer);
+    if (image.isEmpty()) return null;
+    const { width, height } = image.getSize();
+    if (!width || !height) return null;
+    const maxBytes = 512 * 1024;
+    let scale = Math.min(1, 960 / width, 720 / height);
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const resized = image.resize({
+        width: Math.max(1, Math.round(width * scale)),
+        height: Math.max(1, Math.round(height * scale)),
+        quality: 'good'
+      });
+      const pngUrl = resized.toDataURL();
+      if (pngUrl.length <= maxBytes) return pngUrl;
+      const jpegBuf = resized.toJPEG(attempt === 0 ? 84 : 74);
+      const jpegUrl = `data:image/jpeg;base64,${jpegBuf.toString('base64')}`;
+      if (jpegUrl.length <= maxBytes) return jpegUrl;
+      scale *= 0.72;
+    }
+    return null;
+  } catch (err) {
+    console.warn(`[Agent] Could not create an attachment preview: ${err.message}`);
+    return null;
+  }
+}
 
 const {
   PROVIDERS,
@@ -1504,12 +1534,16 @@ function applyActiveViewBounds() {
     }
     return;
   }
-  view.setBounds({
-    x: Math.round(layoutMetrics.x),
-    y: Math.round(layoutMetrics.y),
-    width: Math.max(100, Math.round(layoutMetrics.width)),
-    height: Math.max(100, Math.round(layoutMetrics.height))
-  });
+  const x = Math.round(layoutMetrics.x);
+  const y = Math.round(layoutMetrics.y);
+  let width = Math.max(100, Math.round(layoutMetrics.width));
+  let height = Math.max(100, Math.round(layoutMetrics.height));
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    const content = mainWindow.getContentBounds();
+    if (content.width > x) width = Math.min(width, content.width - x);
+    if (content.height > y) height = Math.min(height, content.height - y);
+  }
+  view.setBounds({ x, y, width, height });
   view.setVisible(true);
 }
 
@@ -3481,7 +3515,8 @@ function registerIpcHandlers() {
   });
 
   ipc.handle('agent:pick-directory', async () => {
-    if (!mainWindow || mainWindow.isDestroyed() || !agentController) return { canceled: true };
+    if (!mainWindow || mainWindow.isDestroyed()) return { canceled: true };
+    if (!agentController) return { canceled: false, ok: false, error: 'Agent is not initialized.' };
     const prevOverlay = layoutMetrics.overlayOpen;
     layoutMetrics.overlayOpen = true;
     applyActiveViewBounds();
@@ -3494,7 +3529,7 @@ function registerIpcHandlers() {
       if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
         return { canceled: true, state: agentController.getState() };
       }
-      const picked = agentController.selectDirectory(result.filePaths[0]);
+      const picked = await agentController.selectWorkspaceFolder(result.filePaths[0]);
       return { canceled: false, ...picked };
     } finally {
       layoutMetrics.overlayOpen = prevOverlay;
@@ -3502,14 +3537,94 @@ function registerIpcHandlers() {
     }
   });
 
+  ipc.handle('agent:pick-attachments', async () => {
+    if (!mainWindow || mainWindow.isDestroyed() || !agentController) return { canceled: true };
+    const prevOverlay = layoutMetrics.overlayOpen;
+    layoutMetrics.overlayOpen = true;
+    applyActiveViewBounds();
+    try {
+      const result = await dialog.showOpenDialog(mainWindow, {
+        title: 'Attach files to chat',
+        defaultPath: agentController.config.workspaceDir || undefined,
+        properties: ['openFile', 'multiSelections']
+      });
+      if (result.canceled || !result.filePaths || result.filePaths.length === 0) {
+        return { canceled: true, state: agentController.getState() };
+      }
+      return agentController.queueAttachmentFiles(result.filePaths);
+    } finally {
+      layoutMetrics.overlayOpen = prevOverlay;
+      applyActiveViewBounds();
+    }
+  });
+
+  ipc.handle('agent:queue-pasted-images', (_e, images) => {
+    return agentController
+      ? agentController.queuePastedImages(images)
+      : { ok: false, error: 'Agent not initialized.' };
+  });
+
+  ipc.handle('agent:remove-attachment', (_e, id) => {
+    return agentController
+      ? agentController.removeQueuedAttachment(id)
+      : { ok: false, state: null };
+  });
+
+  const isKnownProjectDir = (dirPath) => {
+    if (!agentController || typeof dirPath !== 'string' || !dirPath) return false;
+    const wanted = path.resolve(dirPath);
+    return (agentController.config.recentDirs || []).some((d) => {
+      const resolved = path.resolve(d);
+      return process.platform === 'win32' ? resolved.toLowerCase() === wanted.toLowerCase() : resolved === wanted;
+    });
+  };
+
   // The renderer may only switch to a folder the user already picked through the native dialog
-  ipc.handle('agent:select-directory', (_e, dirPath) => {
+  ipc.handle('agent:select-directory', async (_e, dirPath) => {
     if (!agentController) return { ok: false };
     const recent = (agentController.config.recentDirs || []).map((d) => path.resolve(d));
     const wanted = typeof dirPath === 'string' ? path.resolve(dirPath) : '';
     const known = recent.some((d) => (process.platform === 'win32' ? d.toLowerCase() === wanted.toLowerCase() : d === wanted));
     if (!known) return { ok: false, error: 'Pick the folder with Browse first.' };
-    return agentController.selectDirectory(wanted);
+    return agentController.selectWorkspaceFolder(wanted);
+  });
+
+  ipc.handle('agent:new-conversation', async (_e, dirPath) => {
+    if (agentController && dirPath) {
+      if (!isKnownProjectDir(dirPath)) return { ok: false, error: 'Import that project folder first.' };
+      return agentController.startNewConversationInFolder(path.resolve(dirPath));
+    }
+    return agentController
+      ? agentController.startNewConversation()
+      : { ok: false, error: 'Agent is not initialized.' };
+  });
+
+  ipc.handle('agent:select-conversation', async (_e, conversationId, dirPath) => {
+    if (agentController && dirPath) {
+      if (!isKnownProjectDir(dirPath)) return { ok: false, error: 'Import that project folder first.' };
+      return agentController.selectConversationInFolder(path.resolve(dirPath), conversationId);
+    }
+    return agentController
+      ? agentController.selectConversation(conversationId)
+      : { ok: false, error: 'Agent is not initialized.' };
+  });
+
+  ipc.handle('agent:rename-conversation', (_e, conversationId, dirPath, title) => {
+    if (!agentController) return { ok: false, error: 'Agent is not initialized.' };
+    if (!isKnownProjectDir(dirPath)) return { ok: false, error: 'Import that project folder first.' };
+    return agentController.renameConversation(conversationId, title, path.resolve(dirPath));
+  });
+
+  ipc.handle('agent:pin-conversation', (_e, conversationId, dirPath, pinned) => {
+    if (!agentController) return { ok: false, error: 'Agent is not initialized.' };
+    if (!isKnownProjectDir(dirPath)) return { ok: false, error: 'Import that project folder first.' };
+    return agentController.setConversationPinned(conversationId, pinned, path.resolve(dirPath));
+  });
+
+  ipc.handle('agent:delete-conversation', async (_e, conversationId, dirPath) => {
+    if (!agentController) return { ok: false, error: 'Agent is not initialized.' };
+    if (!isKnownProjectDir(dirPath)) return { ok: false, error: 'Import that project folder first.' };
+    return agentController.deleteConversation(conversationId, path.resolve(dirPath));
   });
 
   ipc.handle('agent:close-directory', () => {
@@ -3540,6 +3655,59 @@ function registerIpcHandlers() {
     return agentController ? agentController.updateConfig(patch) : null;
   });
 
+  ipc.handle('agent:show-top-menu', async (_e, payload) => {
+    if (!agentController || !mainWindow || mainWindow.isDestroyed()) return null;
+    const kind = payload && payload.kind;
+    const x = Math.round(Number(payload && payload.x));
+    const y = Math.round(Number(payload && payload.y));
+    const st = agentController.getState();
+    const curMode = st.permissionMode || 'supervised';
+    const items = kind === 'permission'
+      ? [
+        { label: 'Supervised', type: 'radio', checked: curMode === 'supervised', patch: { permissionMode: 'supervised' } },
+        { label: 'Allow some', type: 'radio', checked: curMode === 'allow_some', patch: { permissionMode: 'allow_some' } },
+        { label: 'Turbo', type: 'radio', checked: curMode === 'turbo', patch: { permissionMode: 'turbo' } }
+      ]
+      : (kind === 'settings'
+        ? [
+          { label: 'Token-Saver', type: 'checkbox', checked: st.tokenSaver !== false, patch: { tokenSaver: !(st.tokenSaver !== false) } },
+          { type: 'separator' },
+          { label: 'Supervised', type: 'radio', checked: curMode === 'supervised', patch: { permissionMode: 'supervised' } },
+          { label: 'Allow some', type: 'radio', checked: curMode === 'allow_some', patch: { permissionMode: 'allow_some' } },
+          { label: 'Turbo', type: 'radio', checked: curMode === 'turbo', patch: { permissionMode: 'turbo' } }
+        ]
+        : []);
+    if (items.length === 0) return null;
+
+    return await new Promise((resolve) => {
+      let settled = false;
+      const done = (val) => {
+        if (settled) return;
+        settled = true;
+        resolve(val);
+      };
+      const template = items.map((item) => {
+        if (item.type === 'separator') return { type: 'separator' };
+        return {
+          label: item.label,
+          type: item.type,
+          checked: item.checked,
+          click: () => {
+            const nextState = agentController.updateConfig(item.patch);
+            done({ ok: true, state: nextState });
+          }
+        };
+      });
+      const menu = Menu.buildFromTemplate(template);
+      const opts = { window: mainWindow, callback: () => setTimeout(() => done({ ok: false, canceled: true }), 0) };
+      if (Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0) {
+        opts.x = x;
+        opts.y = y;
+      }
+      menu.popup(opts);
+    });
+  });
+
   ipc.handle('agent:list-models', async (_e, override) => {
     if (!agentController) return { ok: false, error: 'Agent not initialized.' };
     try {
@@ -3549,8 +3717,27 @@ function registerIpcHandlers() {
     }
   });
 
+  ipc.handle('agent:remove-queued', (_e, id) => {
+    return agentController ? agentController.removeQueuedMessage(String(id || '')) : null;
+  });
+
+  ipc.handle('agent:clear-queue', () => {
+    return agentController ? agentController.clearQueue() : null;
+  });
+
   ipc.handle('agent:send', (_e, text) => {
     return agentController ? agentController.sendPrompt(text) : { ok: false, error: 'Agent not initialized.' };
+  });
+
+  ipc.handle('agent:edit-message', (_e, payload = {}) => {
+    const safe = payload && typeof payload === 'object' ? payload : {};
+    return agentController
+      ? agentController.editAndResendMessage({
+          messageId: typeof safe.messageId === 'string' ? safe.messageId : null,
+          userOrdinal: Number.isInteger(safe.userOrdinal) ? safe.userOrdinal : null,
+          text: typeof safe.text === 'string' ? safe.text : ''
+        })
+      : { ok: false, error: 'Agent not initialized.' };
   });
 
   ipc.handle('agent:respond-plan', (_e, { planId, approved }) => {
@@ -3575,16 +3762,12 @@ function registerIpcHandlers() {
     return agentController ? agentController.dismissActivityCards() : null;
   });
 
-  ipc.handle('agent:fresh-chat', () => {
-    return agentController ? agentController.startFreshChat() : { ok: false };
-  });
-
   ipc.handle('agent:stop', () => {
     return agentController ? agentController.stopRun() : null;
   });
 
-  ipc.handle('agent:reset', () => {
-    return agentController ? agentController.resetChat() : null;
+  ipc.handle('agent:get-tx-diff', (_e, txId) => {
+    return agentController ? agentController.getTransactionDiff(txId) : { ok: false, error: 'Agent is not initialized.' };
   });
 
   ipc.handle('agent:undo', (_e, txId) => {
@@ -3675,6 +3858,11 @@ function createMainWindow() {
 
   mainWindow.loadFile(path.join(__dirname, 'ui', 'index.html'));
 
+  mainWindow.webContents.on('did-start-loading', () => {
+    layoutMetrics = { ...layoutMetrics, overlayOpen: true };
+    applyActiveViewBounds();
+  });
+
   mainWindow.webContents.on('did-finish-load', () => {
     shellLoaded = true;
     if (contextEngine && contextEngine.state.activeMode === 'project') {
@@ -3758,6 +3946,7 @@ function initAgentController() {
   agentController = new AgentController({
     dataDir: DATA_DIR,
     safeStorage,
+    createAttachmentPreview,
     trashItem: (p) => shell.trashItem(p),
     getRoster: () => {
       if (!store) return {};
@@ -3883,9 +4072,6 @@ function initAgentController() {
       syncAllDirectAgentConfigs();
     },
     startFreshActiveChat: async () => {
-      if (contextEngine && contextEngine.state.activeMode !== 'project') {
-        contextEngine.activateEphemeralSession({ resetEphemeral: true });
-      }
       if (activeViewKey && viewPool.has(activeViewKey)) {
         const { view, providerId, accountId } = viewPool.get(activeViewKey);
         const acct = store.getAccountById(accountId);
@@ -4123,6 +4309,9 @@ app.on('before-quit', () => {
   }
   if (agentController && agentController.busy) {
     agentController.stopRun();
+  }
+  if (agentController) {
+    agentController.flushConversations();
   }
   if (browserAuth && browserAuth.isRunning()) {
     browserAuth.finishActiveSignIn({ closeBrowser: true });

@@ -90,4 +90,15 @@ Inside that data folder, the **Project Agent** stores:
 
 ## Tests and packages
 
-Running the tests, building installers (`npm run dist:win`, `dist:linux`, `dist:mac`) and remaking the pictures in the guides are all in [CONTRIBUTING.md](../CONTRIBUTING.md#running-tests).
+```powershell
+# Run all unit, IPC wiring, permission, and UI contract tests
+npm test
+
+# Run TypeScript checking (checkJs)
+npm run typecheck
+
+# Build Windows installer (NSIS) and portable .exe into dist/
+npm run dist:win
+```
+
+For Linux (`npm run dist:linux`) or macOS (`npm run dist:mac`), run the matching package script. See [Project Agent](AGENT-MODE.md) for local workspace tools, Direct chat vs. Split panel layouts, and Token-Saver options. Detailed testing, packaging, and guide-image instructions are in [CONTRIBUTING.md](../CONTRIBUTING.md#running-tests).

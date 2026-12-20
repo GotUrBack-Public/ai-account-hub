@@ -84,6 +84,10 @@ test('"out of messages" wording is recognised for each AI', () => {
   for (const [host, text] of Object.entries(samples)) {
     assert.match(text, getLimitTextPattern(host), host);
   }
+  assert.doesNotMatch(
+    "Responses will use another model until your limit resets.",
+    getLimitTextPattern('chatgpt.com')
+  );
   assert.doesNotMatch('Here is how rate limiting works in Express.', getLimitTextPattern('grok.com'));
   assert.equal(getLimitTextPattern('example.com'), null);
 });
@@ -94,12 +98,15 @@ test('sign-in for DeepSeek, Qwen and Grok is read from the page', () => {
 
   const cases = [
     [{ providerId: 'deepseek', pathname: '/sign_in' }, 'signed-out'],
+    [{ providerId: 'deepseek', pathname: '/sign_up' }, 'signed-out'],
     [{ providerId: 'deepseek', pathname: '/', hasComposer: true }, 'signed-in'],
     [{ providerId: 'deepseek', pathname: '/a/chat/s/abc12345', hasComposer: true }, 'signed-in'],
     [{ providerId: 'qwen', pathname: '/', hasComposer: true, hasSignInButton: true }, 'signed-out'],
     [{ providerId: 'qwen', pathname: '/', hasComposer: true }, 'signed-in'],
     [{ providerId: 'qwen', pathname: '/auth' }, 'signed-out'],
     [{ providerId: 'grok', pathname: '/', hasComposer: true, hasSignInButton: true }, 'signed-out'],
+    [{ providerId: 'grok', pathname: '/sign-in' }, 'signed-out'],
+    [{ providerId: 'grok', pathname: '/login' }, 'signed-out'],
     [{ providerId: 'grok', pathname: '/c/0b5e7f2a-1c3d', hasComposer: true }, 'signed-in'],
     [{ providerId: 'grok', pathname: '/imagine', hasComposer: true }, 'unknown'],
     [{ providerId: 'grok', pathname: '/', hasComposer: false }, 'unknown'],
@@ -212,14 +219,18 @@ test('the agent uses DeepSeek, Qwen or Grok when named, and never picks them on 
   assert.equal(selectReadyProvider(roster, ['grok']).providerId, 'grok');
 });
 
-test('the sidebar shows three AIs and scrolls to the rest', () => {
+test('the sidebar uses a compact accessible AI model dropdown', () => {
   const renderer = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'renderer.js'), 'utf8');
-  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'styles.css'), 'utf8');
-  assert.match(renderer, /const VISIBLE_PROVIDER_CARDS = 3;/);
-  assert.match(renderer, /fitProviderListToThree\(\);/, 'renderProviders fits the list after each render');
-  assert.match(renderer, /activePid !== lastRevealedProviderId/, 'only scrolls when the selected AI changes');
+  const html = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'ui', 'modern.css'), 'utf8');
+  assert.match(html, /<details id="provider-picker" class="provider-picker">/);
+  assert.match(html, /id="provider-picker-summary"[^>]*aria-label="Choose an AI model"/);
+  assert.match(renderer, /providerPickerEl\.open = false;/, 'selection closes the dropdown');
+  assert.match(renderer, /aria-pressed="\$\{pid === activePid\}"/, 'the selected AI is announced');
   const listRule = css.match(/\.provider-list \{[^}]*\}/);
   assert.ok(listRule, '.provider-list rule exists');
+  assert.match(listRule[0], /position: absolute;/);
+  assert.match(listRule[0], /max-height: min\(/);
   assert.match(listRule[0], /overflow-y: auto;/);
-  assert.ok(PROVIDER_IDS.length > 3, 'more AIs than fit, so the list scrolls');
+  assert.ok(PROVIDER_IDS.length > 3, 'the dropdown exposes the full provider list');
 });

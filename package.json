@@ -1,7 +1,7 @@
 {
   "name": "ai-account-hub",
   "productName": "AI Account Hub",
-  "version": "1.1.1",
+  "version": "1.2.0",
   "description": "Multi-account workspace for Claude, ChatGPT, Gemini, DeepSeek, Qwen and Grok with usage tracking and cooldown rotation.",
   "main": "src/main.js",
   "scripts": {
@@ -9,7 +9,7 @@
     "prestart": "node scripts/build-preload.js",
     "start:linux": "./ai-hub",
     "build:preload": "node scripts/build-preload.js",
-    "test": "node --test test/store.test.js test/agent.test.js test/security.test.js test/providers.test.js test/new-providers.test.js test/handoff-golden.test.js test/workspace-paths.test.js test/ipc-wiring.test.js",
+    "test": "node --test test/permissions.test.js test/store.test.js test/agent.test.js test/security.test.js test/providers.test.js test/new-providers.test.js test/handoff-golden.test.js test/workspace-paths.test.js test/ipc-wiring.test.js",
     "coverage": "c8 npm test",
     "typecheck": "tsc -p tsconfig.json",
     "canary:selectors": "electron scripts/selector-canary.js",

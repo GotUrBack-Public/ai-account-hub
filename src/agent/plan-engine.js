@@ -44,6 +44,105 @@ function makeTxId(now = Date.now()) {
   return `tx_${stamp}_${crypto.randomBytes(3).toString('hex')}`;
 }
 
+function splitDiffLines(text) {
+  const s = String(text || '');
+  if (!s) return [];
+  const lines = s.split(/\r?\n/);
+  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  return lines;
+}
+
+function countLineDiff(oldText, newText) {
+  const oldLines = splitDiffLines(oldText);
+  const newLines = splitDiffLines(newText);
+
+  let prefix = 0;
+  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < oldLines.length - prefix &&
+    suffix < newLines.length - prefix &&
+    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  return {
+    removed: oldLines.length - prefix - suffix,
+    added: newLines.length - prefix - suffix
+  };
+}
+
+function buildUnifiedDiffRows(oldText, newText, { contextLines = 3, maxRows = 400 } = {}) {
+  const oldLines = splitDiffLines(oldText);
+  const newLines = splitDiffLines(newText);
+
+  let prefix = 0;
+  while (prefix < oldLines.length && prefix < newLines.length && oldLines[prefix] === newLines[prefix]) {
+    prefix++;
+  }
+  let suffix = 0;
+  while (
+    suffix < oldLines.length - prefix &&
+    suffix < newLines.length - prefix &&
+    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+
+  const removed = oldLines.slice(prefix, oldLines.length - suffix);
+  const added = newLines.slice(prefix, newLines.length - suffix);
+
+  if (removed.length === 0 && added.length === 0) {
+    return { rows: [], linesAdded: 0, linesRemoved: 0, truncated: false };
+  }
+
+  const rows = [];
+  const ctxStart = Math.max(0, prefix - contextLines);
+  const ctxEndCount = Math.min(suffix, contextLines);
+  const oldStart = ctxStart + 1;
+  const oldCount = (prefix - ctxStart) + removed.length + ctxEndCount;
+  const newStart = ctxStart + 1;
+  const newCount = (prefix - ctxStart) + added.length + ctxEndCount;
+
+  rows.push({
+    kind: 'hunk',
+    oldLine: null,
+    newLine: null,
+    text: `@@ -${oldStart},${oldCount} +${newStart},${newCount} @@`
+  });
+
+  for (let i = ctxStart; i < prefix; i++) {
+    rows.push({ kind: 'ctx', oldLine: i + 1, newLine: i + 1, text: oldLines[i] });
+  }
+  for (let i = 0; i < removed.length; i++) {
+    rows.push({ kind: 'del', oldLine: prefix + i + 1, newLine: null, text: removed[i] });
+  }
+  for (let i = 0; i < added.length; i++) {
+    rows.push({ kind: 'add', oldLine: null, newLine: prefix + i + 1, text: added[i] });
+  }
+  const suffixStartOld = oldLines.length - suffix;
+  const suffixStartNew = newLines.length - suffix;
+  for (let i = 0; i < ctxEndCount; i++) {
+    rows.push({
+      kind: 'ctx',
+      oldLine: suffixStartOld + i + 1,
+      newLine: suffixStartNew + i + 1,
+      text: oldLines[suffixStartOld + i]
+    });
+  }
+
+  const truncated = rows.length > maxRows;
+  return {
+    rows: truncated ? rows.slice(0, maxRows) : rows,
+    linesAdded: added.length,
+    linesRemoved: removed.length,
+    truncated
+  };
+}
+
 function buildCompactDiff(oldText, newText, maxLines = 40) {
   const oldLines = String(oldText || '').split(/\r?\n/);
   const newLines = String(newText || '').split(/\r?\n/);
@@ -411,6 +510,7 @@ function validatePlan({ summary = 'Workspace changes', operations = [] }, worksp
       }
       const existed = kind === 'file';
       const oldContent = existed ? (sim.getFileContent(targetNorm.path) || '') : '';
+      const diffStats = countLineDiff(oldContent, content);
       if (existed) isDestructive = true;
       sim.setFile(targetNorm.path, content);
       resolvedOps.push({
@@ -422,6 +522,8 @@ function validatePlan({ summary = 'Workspace changes', operations = [] }, worksp
         existed,
         baseHash: existed ? fingerprintText(oldContent) : null,
         destructive: existed,
+        linesAdded: diffStats.added,
+        linesRemoved: diffStats.removed,
         diffPreview: existed
           ? buildCompactDiff(oldContent, content)
           : content.split(/\r?\n/).slice(0, 25).map((l) => `+ ${l}`).join('\n'),
@@ -502,6 +604,7 @@ function validatePlan({ summary = 'Workspace changes', operations = [] }, worksp
         continue;
       }
       isDestructive = true;
+      const diffStats = countLineDiff(curContent, nextContent);
       sim.setFile(targetNorm.path, nextContent);
       resolvedOps.push({
         index: i,
@@ -514,6 +617,8 @@ function validatePlan({ summary = 'Workspace changes', operations = [] }, worksp
         existed: true,
         baseHash: fingerprintText(curContent),
         destructive: true,
+        linesAdded: diffStats.added,
+        linesRemoved: diffStats.removed,
         diffPreview: buildCompactDiff(curContent, nextContent),
         label: `PATCH ${targetNorm.relativePath}`
       });
@@ -610,6 +715,10 @@ function validatePlan({ summary = 'Workspace changes', operations = [] }, worksp
         continue;
       }
       isDestructive = true;
+      const oldContent = sim.getFileContent(targetNorm.path);
+      const removedLines = typeof oldContent === 'string' && !oldContent.includes('\u0000')
+        ? splitDiffLines(oldContent).length
+        : 0;
       sim.setMissing(targetNorm.path);
       resolvedOps.push({
         index: i,
@@ -617,6 +726,8 @@ function validatePlan({ summary = 'Workspace changes', operations = [] }, worksp
         target: targetNorm.path,
         relativeTarget: targetNorm.relativePath,
         destructive: true,
+        linesAdded: 0,
+        linesRemoved: removedLines,
         label: `DELETE (backed up) ${targetNorm.relativePath}`
       });
       continue;
@@ -625,6 +736,9 @@ function validatePlan({ summary = 'Workspace changes', operations = [] }, worksp
     errors.push({ index: i, message: `Unknown operation "${op}".` });
   }
 
+  const totalLinesAdded = resolvedOps.reduce((sum, op) => sum + (Number(op.linesAdded) || 0), 0);
+  const totalLinesRemoved = resolvedOps.reduce((sum, op) => sum + (Number(op.linesRemoved) || 0), 0);
+
   return {
     valid: errors.length === 0 && resolvedOps.length > 0,
     summary: cleanSummary,
@@ -632,7 +746,9 @@ function validatePlan({ summary = 'Workspace changes', operations = [] }, worksp
     operations: resolvedOps,
     errors,
     isDestructive,
-    skippedCollisions
+    skippedCollisions,
+    totalLinesAdded,
+    totalLinesRemoved
   };
 }
 
@@ -710,6 +826,8 @@ class PlanExecutor {
       workspaceRoot: validatedPlan.workspaceRoot,
       summary: validatedPlan.summary,
       undone: false,
+      totalLinesAdded: 0,
+      totalLinesRemoved: 0,
       steps: validatedPlan.operations.map((op, idx) => ({
         index: idx,
         op: op.op,
@@ -718,6 +836,8 @@ class PlanExecutor {
         destination: op.destination || null,
         relativeDestination: op.relativeDestination || null,
         isDirectory: Boolean(op.isDirectory),
+        linesAdded: Math.max(0, Number(op.linesAdded) || 0),
+        linesRemoved: Math.max(0, Number(op.linesRemoved) || 0),
         status: 'pending',
         message: null,
         backupPath: null,
@@ -813,6 +933,14 @@ class PlanExecutor {
       this.journal.save(tx);
     }
 
+    tx.totalLinesAdded = tx.steps
+      .filter((s) => s.status === 'done')
+      .reduce((sum, s) => sum + (Number(s.linesAdded) || 0), 0);
+    tx.totalLinesRemoved = tx.steps
+      .filter((s) => s.status === 'done')
+      .reduce((sum, s) => sum + (Number(s.linesRemoved) || 0), 0);
+    this.journal.save(tx);
+
     return { succeeded, transaction: tx };
   }
 
@@ -901,6 +1029,8 @@ class PlanExecutor {
 module.exports = {
   MAX_OPERATIONS,
   MAX_WRITE_BYTES,
+  countLineDiff,
+  buildUnifiedDiffRows,
   buildCompactDiff,
   expandMoveMatching,
   validatePlan,

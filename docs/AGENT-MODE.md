@@ -11,20 +11,40 @@ Pick a folder on your computer and let Claude, ChatGPT, or Gemini inspect files,
 
 3. Keep **Direct chat** selected (the default) and type in **Claude**, **ChatGPT** or **Gemini** like you always do.
 
-A slim bar appears above the chat with your folder's name, how many files it has, what the agent is doing, and quick controls: **Token-Saver**, **Auto-apply**, **Agent ON** (pause or resume the agent) and **Split panel**.
+A slim toolbar appears above the chat with your folder's name, file count, status indicator (green when active, red when paused, amber while busy), and quick controls: **Undo**, **Stop**, the **Agent toggle**, a **Permission mode** menu (**Supervised**, **Allow some**, **Turbo**), and **Settings** (**Token-Saver** and permissions). Use the **Agent chat** button in the top bar (or switch layouts from the Agent tab) to open the **Split panel** workspace.
 
 <img src="images/agent-2-direct-chat.png" width="850" alt="The bakery-website folder is open. The bar above the chat, inside a red box, shows 3 files, Ready, Token-Saver, Auto-apply, Agent ON and Split panel">
 
-The folder card on the left has three buttons: **Open** shows the folder in File Explorer, **Change** picks another folder, and **Close** stops working in it. A closed folder stays under **Recent folders**, so you can open it again in one click. The round arrow at the top of the card scans the folder again after you change files yourself.
+In the **Agent** sidebar on the left, you can:
+
+- Click **+ New Conversation** or use the search box to filter chats across folders.
+- Pin important chats to the **Pinned** section (sorted by **Recent** or **A–Z**).
+- Expand **Projects** to start a new chat in any folder, or use each row's menu to **Rename**, **Pin**, or **Delete** a conversation.
+- Open **Settings** at the bottom of the sidebar to manage folder and API options.
 
 ## Two interchangeable layouts
 
-Switch between layouts in one click from the bar above the chat, the Split panel header, or the **Agent** tab on the left:
+Switch between layouts in one click from the top bar (**Agent chat**) or the **Agent** workspace header:
 
-- **Direct chat (default):** Claude, ChatGPT, or Gemini keeps the full window. On the first message of a fresh chat, the app shares your folder structure and local tool protocol automatically; follow-up messages pass through untouched. Approval cards only drop down when needed.
-- **Split panel:** Shows the live AI tab on the left and the agent's own chat on the right. Type in the box at the bottom and press `Enter` to send (`Shift` + `Enter` adds a new line). With an empty chat, it suggests a few starting requests, like **Summarize this project**.
+- **Direct chat (default):** Claude, ChatGPT, or Gemini keeps the full window with the slim Agent toolbar above it. On the first message of a fresh chat, the app shares your folder structure and local tool protocol automatically; follow-up messages pass through untouched. Approval cards drop down only when needed.
+- **Split panel:** Shows the live AI tab on the left (toggleable) and the Agent's own chat on the right. Type in the auto-growing composer and press `Enter` to send (`Shift` + `Enter` adds a new line). Attach files or folders via the **+** (**Add Context**) button, paste or drag-and-drop images to see compact thumbnails with full-size previews, and review or edit follow-up prompts inside the collapsible **Queued Messages** card while the agent is busy.
 
 You can drag the vertical edge of the left sidebar (and the divider in **Split panel** mode) horizontally to resize panels. Double-click either divider to snap back to the default width.
+
+## Reviewing changes and editing prompts
+
+- **Changed files summary card:** At the bottom of each turn that edits files, a compact card shows total and per-file `+added -removed` line counts alongside **Undo** and **Review**. Click the header to expand the file list.
+- **Right-side Diff Review Panel:** Click **Review** or any file row inside a summary card to inspect unified diffs side by side with the chat — with dual line-number gutters, colored added/removed rows, hunk headers, file tabs, a warning if a file changed on disk afterward, and **Undo**. Press `Esc` or click `×` to close it.
+- **Copy & edit prompts:** Hover or focus any user message to reveal **Copy** and **Edit** buttons. Editing opens an inline textarea (`Ctrl` + `Enter` / `Cmd` + `Enter` to save and resend, `Esc` to cancel) that truncates the conversation and AI session history from that turn onward and resends your updated prompt.
+- **Readable chat output:** Responses render nested lists, GitHub-style callout alerts (`> [!NOTE]`, `> [!WARNING]`, etc.), syntax-highlighted code blocks and shell commands, colored file badges, copy buttons on replies and command cards, and a jump-to-bottom button when scrolled up.
+
+## Permission modes
+
+Choose a permission mode from the composer or the Direct-chat toolbar (uses native OS menus so popups never clip behind the web view):
+
+- **Supervised:** Asks before every file edit and every shell command.
+- **Allow some:** Auto-applies file edits and read-only/verification commands; asks for unknown, chained, or multi-line commands.
+- **Turbo:** Auto-applies file edits and runs normal commands automatically; **high-risk commands and deletions still require confirmation**.
 
 ## Multi-AI collaboration and failover
 

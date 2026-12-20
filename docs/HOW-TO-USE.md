@@ -54,7 +54,7 @@ That's it. You know how to use the app.
 
 **Were you in the middle of something?** You don't have to explain it again to the next account. [See how to continue your work](CONTINUE-YOUR-WORK.md).
 
-**Want the AI to change files in a folder on your computer?** Open the **Agent** tab on the left and choose a folder. [Read the agent guide](AGENT-MODE.md).
+**Want the AI to edit files in a folder on your computer?** Open the **Agent** tab on the left, choose a project folder, and chat directly inside Claude, ChatGPT or Gemini (or open the **Split panel** view) with a **Diff Review** panel, one-click **Undo**, editable prompts, and **Supervised / Allow some / Turbo** permission modes. [Read the Agent Mode guide](AGENT-MODE.md).
 
 **Tip:** Drag the right edge of the left panel to make it wider or narrower. Double-click the edge to put it back.
 

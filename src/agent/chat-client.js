@@ -549,6 +549,7 @@ class WebViewChatClient {
   async completeStreaming(messages, _tools, { attachments = [], onTextDelta = null, onStatus = null, signal = null } = {}) {
     for (let rotateAttempt = 0; rotateAttempt < 4; rotateAttempt++) {
       let prevTextLen = 0;
+      let prevText = '';
       let suppressedToolStream = false;
       const onStreamText = (fullText) => {
         if (!fullText) return;
@@ -568,10 +569,15 @@ class WebViewChatClient {
           return;
         }
         if (!onTextDelta) return;
-        if (fullText.length > prevTextLen) {
-          onTextDelta(fullText.slice(prevTextLen));
-          prevTextLen = fullText.length;
+        if (fullText === prevText) return;
+        if (fullText.startsWith(prevText)) {
+          onTextDelta(fullText.slice(prevText.length));
+        } else {
+          // Scraped text was rewritten (thinking label removed, code chips changed): resync instead of slicing
+          onTextDelta('\u0001RESET\u0001' + fullText);
         }
+        prevText = fullText;
+        prevTextLen = fullText.length;
       };
 
       const res = await this.sendPromptToWebView({

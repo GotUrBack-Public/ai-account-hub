@@ -20,23 +20,45 @@
     pencil: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/><path d="m15 5 4 4"/></svg>`,
     trash: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>`,
     open: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" x2="8" y1="13" y2="13"/><line x1="16" x2="8" y1="17" y2="17"/></svg>`,
+    check: `<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`,
+    folder: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`,
+    folderOpen: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></svg>`,
+    dotsVertical: `<svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="1.65"/><circle cx="12" cy="12" r="1.65"/><circle cx="12" cy="19" r="1.65"/></svg>`,
+    plus: `<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>`,
     refresh: `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg>`,
-    check: `<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></svg>`
   };
 
   let snapshot = null;
   let searchQuery = '';
   let activeModalId = null;
   let modalReturnFocusEl = null;
-  let activeSidebarTab = 'accounts';
+  let activeSidebarTab = (() => {
+    try {
+      const saved = sessionStorage.getItem('aihub.activeSidebarTab');
+      return (saved === 'projects' || saved === 'agent') ? saved : 'accounts';
+    } catch (_) {
+      return 'accounts';
+    }
+  })();
+  let agentStateLoaded = false;
   let activeInspectorTab = 'artifacts';
   let browserAuthStatus = { active: false };
   let pendingLimitAlert = null;
+  let connectServicesAccountId = null;
   let browsersInfo = { browsers: [], preference: 'auto', selectedId: null };
   let addAccountBrowserId = null;
   let agentState = null;
   let agentStreamingText = '';
+  let agentConsoleOpen = false;
+  let agentRecentFoldersOpen = false;
+  let agentRecentEditsOpen = false;
+  let agentSidebarSearch = '';
+  let agentPinnedSort = (() => {
+    try { return localStorage.getItem('aihub.agentPinnedSort') === 'alpha' ? 'alpha' : 'recent'; } catch (_) { return 'recent'; }
+  })();
   let agentSplitWebView = false;
+  let agentDurationTimer = null;
+
   let agentOutgoingOpen = false;
   const lastHtml = new Map();
 
@@ -51,6 +73,8 @@
   const $ = (id) => document.getElementById(id);
 
   const sidebarEl = $('sidebar');
+  const providerPickerEl = $('provider-picker');
+  const providerPickerSummaryEl = $('provider-picker-summary');
   const providerListEl = $('provider-list');
   const accountsListEl = $('accounts-list');
   const searchWrapEl = $('search-wrap');
@@ -61,6 +85,7 @@
   const topProviderDotEl = $('top-provider-dot');
   const topProviderNameEl = $('top-provider-name');
   const topAccountNameEl = $('top-account-name');
+  const agentChatModeToggleBtn = $('btn-agent-chat-mode-toggle');
   const topUsageBadgeEl = $('top-usage-badge');
   const topSignInBtn = $('top-google-sso');
   const topProjectPillBtn = $('top-project-pill');
@@ -79,30 +104,70 @@
   const activeContextCardEl = $('active-context-card');
   const projectsSidebarListEl = $('projects-sidebar-list');
 
-  const agentFolderCardEl = $('agent-folder-card');
-  const agentEngineCardEl = $('agent-engine-card');
   const agentSidebarListEl = $('agent-sidebar-list');
   const stageSplitEl = $('stage-split');
   const agentWorkspaceEl = $('agent-workspace');
   const agentHeaderFolderEl = $('agent-header-folder');
   const agentHeaderPathEl = $('agent-header-path');
-  const agentActivityBadgeEl = $('agent-activity-badge');
   const agentOutgoingToggleBtn = $('btn-agent-outgoing-toggle');
   const agentToggleSplitBtn = $('btn-agent-toggle-split');
+const agentOpenCmds = new Set();
+const cmdCardKey = (m) => `${m.command || ''}|${m.exitCode}|${(m.output || '').length}`;
   const agentSwitchDirectBtn = $('btn-agent-switch-direct');
-  const agentFreshChatBtn = $('btn-agent-fresh-chat');
   const sidebarResizerEl = $('sidebar-resizer');
   const agentSplitResizerEl = $('agent-split-resizer');
   const agentOutgoingDrawerEl = $('agent-outgoing-drawer');
   const agentOutgoingListEl = $('agent-outgoing-list');
   const agentChatFeedEl = $('agent-chat-feed');
+  const agentFeedScrollEl = agentChatFeedEl.parentElement;
+  const agentScrollBottomBtn = $('btn-agent-scroll-bottom');
+  const agentDiffPanelEl = $('agent-diff-panel');
+  const agentDiffPanelTitleEl = $('agent-diff-panel-title');
+  const agentDiffPanelStatsEl = $('agent-diff-panel-stats');
+  const agentDiffPanelTabsEl = $('agent-diff-panel-tabs');
+  const agentDiffPanelBodyEl = $('agent-diff-panel-body');
+  const agentDiffUndoBtn = $('btn-agent-diff-undo');
+  const agentDiffCloseBtn = $('btn-agent-diff-close');
+  let agentStickToBottom = true;
+  let agentDiffState = null; // { txId, summary, undone, linesAdded, linesRemoved, files, activeFile, loading, error }
+  let editingUserMsg = null; // { key, messageId, userOrdinal, draft, saving }
+  let lastDiffConvId = null;
+  agentSidebarListEl.addEventListener('toggle', (e) => {
+    const group = e.target;
+    if (!group || !group.matches || !group.matches('details[data-agent-sidebar-group]')) return;
+    if (group.dataset.agentSidebarGroup === 'folders') agentRecentFoldersOpen = group.open;
+    if (group.dataset.agentSidebarGroup === 'edits') agentRecentEditsOpen = group.open;
+  }, true);
+  agentChatFeedEl.addEventListener('click', async (ev) => {
+    const stopBtn = ev.target.closest('[data-agent-console-stop]');
+    if (stopBtn) {
+      ev.stopPropagation();
+      stopBtn.disabled = true;
+      try {
+        agentState = await window.aiHub.agentStopRun();
+        agentStreamingText = '';
+        renderAgentUi();
+      } catch (err) {
+        stopBtn.disabled = false;
+        const message = err instanceof Error ? err.message : String(err);
+        showToast(`Could not stop the Agent run: ${message}`, 'warning');
+      }
+      return;
+    }
+    const btn = ev.target.closest('[data-agent-console-toggle]');
+    if (!btn) return;
+    agentConsoleOpen = !agentConsoleOpen;
+    const box = btn.closest('.agent-console');
+    if (box) {
+      box.classList.toggle('collapsed', !agentConsoleOpen);
+      btn.setAttribute('aria-expanded', String(agentConsoleOpen));
+    }
+  });
   const agentPlanCardEl = $('agent-plan-card');
   const agentPlanSummaryEl = $('agent-plan-summary');
   const agentPlanBadgeEl = $('agent-plan-badge');
   const agentPlanOpsEl = $('agent-plan-ops');
-  const agentRosterPillsEl = $('agent-roster-pills');
   const chkAgentTokenSaver = $('chk-agent-tokensaver');
-  const chkAgentAutoApply = $('chk-agent-autoapply');
   const chkAgentWatchDirect = $('chk-agent-watch-direct');
   const agentCmdCardEl = $('agent-cmd-card');
   const agentCmdReasonEl = $('agent-cmd-reason');
@@ -112,22 +177,43 @@
   const agentDirectDraftTitleEl = $('agent-direct-draft-title');
   const agentDirectDraftFilesEl = $('agent-direct-draft-files');
   const agentPromptInputEl = $('agent-prompt-input');
+  const agentComposerTrayEl = $('agent-composer-tray');
+  const agentQueueCardEl = $('agent-queue-card');
+  const agentQueueCountEl = $('agent-queue-count');
+  const agentQueueListEl = $('agent-queue-list');
+  const agentAttachmentListEl = $('agent-attachment-list');
+  const agentContextMenuEl = $('agent-context-menu');
+  const agentAttachBtn = $('btn-agent-attach');
+  const agentCtxFilesBtn = $('btn-agent-ctx-files');
+  const agentComposerPermWrapEl = $('agent-composer-perm-wrap');
+  const agentComposerPermMenuEl = $('agent-composer-perm-menu');
+  const agentComposerPermTriggerEl = $('agent-composer-perm-trigger');
+  const agentComposerPermIconEl = $('agent-composer-perm-icon');
+  const agentComposerPermissionSelect = $('sel-agent-composer-permission');
+  const agentComposerModeBtn = $('btn-agent-composer-mode');
+  const agentComposerBusyDotEl = $('agent-composer-busy-dot');
+  const btnAgentUseWebAi = $('btn-agent-use-web-ai');
+  const agentComposerHintEl = $('agent-composer-hint');
   const agentSendBtn = $('btn-agent-send');
   const agentStopBtn = $('btn-agent-stop');
+  const agentAttachmentPreviewImageEl = $('agent-attachment-preview-image');
+  const agentAttachmentPreviewFileEl = $('agent-attachment-preview-file');
+  const agentAttachmentPreviewDetailsEl = $('agent-attachment-preview-details');
+  const agentAttachmentPreviewRemoveBtn = $('btn-agent-preview-remove');
 
   const agentTopBarEl = $('agent-top-bar');
   const agentTopDotEl = $('agent-top-dot');
   const agentTopFolderBtn = $('agent-top-folder');
   const agentTopStatsEl = $('agent-top-stats');
-  const agentTopActivityEl = $('agent-top-activity');
   const chkAgentTopTokenSaver = $('chk-agent-top-tokensaver');
-  const chkAgentTopAutoApply = $('chk-agent-top-autoapply');
-  const btnAgentTopFreshChat = $('btn-agent-top-fresh-chat');
+  const selAgentTopPermission = $('sel-agent-top-permission');
+  const agentTopPermWrapEl = $('agent-top-perm-wrap');
+  const agentTopPermMenuEl = $('agent-top-perm-menu');
+  const agentTopPermTriggerEl = $('agent-top-perm-trigger');
+  const agentTopPermIconEl = $('agent-top-perm-icon');
   const btnAgentTopUndo = $('btn-agent-top-undo');
   const btnAgentTopStop = $('btn-agent-top-stop');
   const btnAgentTopToggle = $('btn-agent-top-toggle');
-  const btnAgentTopSwitchLayout = $('btn-agent-top-switch-layout');
-
   const agentTopDockEl = $('agent-top-dock');
   const agentTopPlanEl = $('agent-top-plan');
   const agentTopPlanSummaryEl = $('agent-top-plan-summary');
@@ -193,7 +279,291 @@
 
   /* ---------- helpers ---------- */
 
-  function escapeHtml(str) {
+  function highlightCode(code, lang) {
+  const hashLangs = /^(py|python|sh|bash|shell|powershell|ps1|yaml|yml|toml)$/i;
+  const isJson = /json/i.test(lang || '') || lang === 'agent_tool';
+  const re = hashLangs.test(lang || '')
+    ? /(#[^\n]*)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)/g
+    : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|(\b\d+(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)/g;
+  const kw = /^(?:const|let|var|function|return|if|else|for|while|do|await|async|new|class|extends|import|export|from|require|def|try|catch|finally|throw|switch|case|break|continue|in|of|true|false|null|undefined|this|typeof)$/;
+  let out = '';
+  let last = 0;
+  let m;
+  while ((m = re.exec(code))) {
+    out += escapeHtml(code.slice(last, m.index));
+    const t = escapeHtml(m[0]);
+    if (m[1]) out += `<span class="tok-c">${t}</span>`;
+    else if (m[2]) {
+      const isKey = isJson && /^\s*:/.test(code.slice(re.lastIndex, re.lastIndex + 3));
+      out += `<span class="${isKey ? 'tok-k' : 'tok-s'}">${t}</span>`;
+    }
+    else if (m[3]) out += `<span class="tok-n">${t}</span>`;
+    else if (m[4] && kw.test(m[4])) out += `<span class="tok-kw">${t}</span>`;
+    else out += t;
+    last = re.lastIndex;
+  }
+  out += escapeHtml(code.slice(last));
+  return out;
+}
+
+function highlightShellCommand(code) {
+  const src = String(code || '');
+  const re = /(#[^\n]*)|("(?:\\.|""|[^"\\\n])*"|'(?:''|[^'\n])*')|(\[[A-Za-z_][\w.]*(?:\[\])?\])|(\$[A-Za-z_][\w:]*|\$\{[^}]+\})|((?:^|[\s(|;&])--?[A-Za-z][\w-]*)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z][\w-]*\b)/g;
+  const kw = /^(?:if|else|elseif|for|foreach|while|do|switch|try|catch|finally|throw|return|exit|break|continue|function|param|in|and|or|not|true|false|null|cd|ls|dir|cat|echo|Write-Output|Write-Host|Write-Error|Resolve-Path|Get-Content|Set-Content|Select-String|Get-ChildItem|Test-Path|Remove-Item|Move-Item|Copy-Item|New-Item|Start-Process|npm|node|npx|git|python|py|bash|sh|pwsh|powershell)$/i;
+  let out = '';
+  let last = 0;
+  let m;
+  while ((m = re.exec(src))) {
+    out += escapeHtml(src.slice(last, m.index));
+    const raw = m[0];
+    if (m[1]) {
+      out += `<span class="tok-c">${escapeHtml(raw)}</span>`;
+    } else if (m[2]) {
+      out += `<span class="tok-s">${escapeHtml(raw)}</span>`;
+    } else if (m[3]) {
+      out += `<span class="tok-type">${escapeHtml(raw)}</span>`;
+    } else if (m[4]) {
+      out += `<span class="tok-var">${escapeHtml(raw)}</span>`;
+    } else if (m[5]) {
+      const leadMatch = /^([\s(|;&]*)(--?[\w-]+)$/.exec(raw);
+      out += leadMatch
+        ? `${escapeHtml(leadMatch[1])}<span class="tok-flag">${escapeHtml(leadMatch[2])}</span>`
+        : `<span class="tok-flag">${escapeHtml(raw)}</span>`;
+    } else if (m[6]) {
+      out += `<span class="tok-n">${escapeHtml(raw)}</span>`;
+    } else if (m[7] && kw.test(m[7])) {
+      out += `<span class="tok-kw">${escapeHtml(raw)}</span>`;
+    } else {
+      out += escapeHtml(raw);
+    }
+    last = re.lastIndex;
+  }
+  out += escapeHtml(src.slice(last));
+  return out;
+}
+
+function highlightCommandOutput(output) {
+  return String(output || '')
+    .split('\n')
+    .map((line) => {
+      const safe = escapeHtml(line);
+      if (/^@@\s.*@@/.test(line)) return `<span class="out-hunk">${safe}</span>`;
+      if (/^\+(?!\+\+)/.test(line)) return `<span class="out-add">${safe}</span>`;
+      if (/^-(?!--)/.test(line)) return `<span class="out-del">${safe}</span>`;
+      if (/(?:^|\s)(?:error|err!|failed|fail|exception|abort|traceback|syntaxerror|typeerror|referenceerror)\b|\bexit\s+[1-9]\d*\b/i.test(line)) {
+        return `<span class="out-err">${safe}</span>`;
+      }
+      if (/(?:^|\s)(?:warn|warning)\b/i.test(line)) {
+        return `<span class="out-warn">${safe}</span>`;
+      }
+      if (/(?:^|\s)(?:passed|pass|applied|ok|success|succeeded|done|created|updated|verified|clean)\b|^[✔✓]|\bexit\s+0\b/i.test(line)) {
+        return `<span class="out-ok">${safe}</span>`;
+      }
+      return safe;
+    })
+    .join('\n');
+}
+
+function fileBadgeHtml(label) {
+  const clean = String(label || '').trim();
+  if (!clean || /\s/.test(clean) || clean.length > 96) return '';
+  const m = /\.([a-z0-9]{1,5})(?:#L\d+(?:-L?\d+)?)?$/i.exec(clean);
+  if (!m) return '';
+  const ext = m[1].toLowerCase();
+  const badges = {
+    html: { text: '</>', cls: 'html' },
+    htm: { text: '</>', cls: 'html' },
+    js: { text: 'JS', cls: 'js' },
+    mjs: { text: 'JS', cls: 'js' },
+    cjs: { text: 'JS', cls: 'js' },
+    jsx: { text: 'JS', cls: 'js' },
+    ts: { text: 'TS', cls: 'ts' },
+    tsx: { text: 'TS', cls: 'ts' },
+    css: { text: '{}', cls: 'css' },
+    scss: { text: '{}', cls: 'css' },
+    json: { text: '{}', cls: 'json' },
+    py: { text: 'PY', cls: 'py' },
+    md: { text: 'MD', cls: 'md' },
+    ps1: { text: 'PS', cls: 'sh' },
+    sh: { text: 'SH', cls: 'sh' }
+  };
+  const b = badges[ext];
+  if (!b) return '';
+  return `<span class="md-file-badge md-file-${b.cls}" aria-hidden="true">${escapeHtml(b.text)}</span>`;
+}
+
+function renderInlineMd(raw) {
+  const tokens = [];
+  const stash = (html) => `\u0002${tokens.push(html) - 1}\u0003`;
+  let s = escapeHtml(raw);
+  // Markdown links [label](url) — allow only file/http(s) labels styled nicely
+  s = s.replace(/\[([^\]]+)\]\(((?:https?|file):\/\/[^)\s]+)\)/gi, (_, label) => {
+    const badge = fileBadgeHtml(label);
+    return stash(`<span class="md-file-ref">${badge}<span>${label}</span></span>`);
+  });
+  // Backtick inline code (with optional file badge if it's a bare filename)
+  s = s.replace(/`([^`\n]+)`/g, (_, code) => {
+    const plain = code.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&').replace(/&quot;/g, '"');
+    const badge = fileBadgeHtml(plain);
+    return stash(badge
+      ? `<span class="md-file-ref">${badge}<code class="inline-code">${code}</code></span>`
+      : `<code class="inline-code">${code}</code>`);
+  });
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, (_, a) => `<strong>${a}</strong>`);
+  return s.replace(/\u0002(\d+)\u0003/g, (_, idx) => tokens[Number(idx)] || '');
+}
+
+function renderRichText(s) {
+  const src = String(s || '').replace(/^\n+|\n+$/g, '');
+  if (!src) return '';
+  const ALERT_RE = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i;
+  let html = '';
+  let para = [];
+  let quoteLines = [];
+  let listStack = []; // [{ tag, indent }]
+  let openLi = [];
+
+  const flushPara = () => {
+    if (para.length) {
+      html += `<p>${para.map(renderInlineMd).join('<br>')}</p>`;
+      para = [];
+    }
+  };
+  const closeListTo = (targetIndent) => {
+    while (listStack.length > 0 && (targetIndent < 0 || listStack[listStack.length - 1].indent > targetIndent)) {
+      if (openLi.pop()) html += '</li>';
+      html += `</${listStack.pop().tag}>`;
+    }
+  };
+  const flushQuote = () => {
+    if (!quoteLines.length) return;
+    const first = quoteLines[0].trim();
+    const alertMatch = ALERT_RE.exec(first);
+    if (alertMatch) {
+      const kind = alertMatch[1].toLowerCase();
+      const bodyLines = [];
+      if (alertMatch[2]) bodyLines.push(alertMatch[2]);
+      bodyLines.push(...quoteLines.slice(1));
+      const bodyHtml = bodyLines.filter((l) => l.trim()).map(renderInlineMd).join('<br>');
+      html += `<div class="md-alert md-alert-${kind}" role="note"><div class="md-alert-title">${escapeHtml(alertMatch[1].toUpperCase())}</div>${bodyHtml ? `<div class="md-alert-body">${bodyHtml}</div>` : ''}</div>`;
+    } else {
+      html += `<blockquote class="md-quote">${quoteLines.map(renderInlineMd).join('<br>')}</blockquote>`;
+    }
+    quoteLines = [];
+  };
+
+  for (const line of src.split('\n')) {
+    const trimmed = line.trim();
+    let m;
+    if (!trimmed) {
+      flushPara();
+      flushQuote();
+      closeListTo(-1);
+      continue;
+    }
+    if ((m = /^>\s?(.*)$/.exec(trimmed))) {
+      flushPara();
+      closeListTo(-1);
+      quoteLines.push(m[1]);
+      continue;
+    }
+    flushQuote();
+
+    if ((m = /^(#{1,6})\s+(.+)$/.exec(trimmed))) {
+      flushPara();
+      closeListTo(-1);
+      const lv = Math.min(4, m[1].length);
+      html += `<div class="md-h md-h${lv}">${renderInlineMd(m[2])}</div>`;
+    } else if (/^(-{3,}|\*{3,})$/.test(trimmed)) {
+      flushPara();
+      closeListTo(-1);
+      html += '<hr>';
+    } else if ((m = /^(\s*)(?:([-*\u2022])|(\d+)[.)])\s+(.+)$/.exec(line))) {
+      flushPara();
+      const indent = m[1].replace(/\t/g, '  ').length;
+      const tag = m[3] ? 'ol' : 'ul';
+      const content = m[4];
+      if (listStack.length === 0) {
+        html += `<${tag}><li>${renderInlineMd(content)}`;
+        listStack.push({ tag, indent });
+        openLi.push(true);
+      } else {
+        const top = listStack[listStack.length - 1];
+        if (indent > top.indent) {
+          html += `<${tag}><li>${renderInlineMd(content)}`;
+          listStack.push({ tag, indent });
+          openLi.push(true);
+        } else {
+          if (indent < top.indent) closeListTo(indent);
+          const cur = listStack[listStack.length - 1];
+          if (!cur || cur.tag !== tag) {
+            if (cur) {
+              if (openLi.pop()) html += '</li>';
+              html += `</${listStack.pop().tag}>`;
+            }
+            html += `<${tag}><li>${renderInlineMd(content)}`;
+            listStack.push({ tag, indent });
+            openLi.push(true);
+          } else {
+            if (openLi[openLi.length - 1]) html += '</li>';
+            html += `<li>${renderInlineMd(content)}`;
+            openLi[openLi.length - 1] = true;
+          }
+        }
+      }
+    } else {
+      closeListTo(-1);
+      para.push(trimmed);
+    }
+  }
+  flushPara();
+  flushQuote();
+  closeListTo(-1);
+  return `<div class="rich-text">${html}</div>`;
+}
+
+function renderRichTextLegacy(s) {
+  const trimmed = String(s || '').replace(/^\n+|\n+$/g, '');
+  if (!trimmed) return '';
+  const html = escapeHtml(trimmed)
+    .replace(/`([^`\n]+)`/g, (_, a) => `<code class="inline-code">${a}</code>`)
+    .replace(/\*\*([^*\n]+)\*\*/g, (_, a) => `<strong>${a}</strong>`);
+  return `<div class="rich-text">${html}</div>`;
+}
+
+function renderCodeBlock(lang, code, streaming) {
+  if (!String(code || '').trim()) return '';
+  if (lang === 'agent_tool') {
+    let label = streaming ? 'Agent tool call · writing…' : 'Agent tool call';
+    let pretty = code;
+    try {
+      const obj = JSON.parse(code);
+      const names = (obj.tool_calls || []).map((c) => c.name).filter(Boolean);
+      if (names.length) label = `Agent tool call · ${names.join(', ')}`;
+      pretty = JSON.stringify(obj, null, 2);
+    } catch (e) { /* partial or invalid JSON: show raw */ }
+    return `<details class="code-box tool-box"><summary><span class="code-dot"></span><span class="code-title">${escapeHtml(label)}</span><span class="code-size">${code.length} chars</span></summary><pre class="code-pre"><code>${highlightCode(pretty, 'json')}</code></pre></details>`;
+  }
+  return `<div class="code-box"><div class="code-head"><span class="code-lang">${escapeHtml(lang || 'text')}</span><button type="button" class="code-copy" data-code-copy>Copy</button></div><pre class="code-pre"><code>${highlightCode(code, lang)}</code></pre></div>`;
+}
+
+function renderRichMessage(text, streaming) {
+  const src = String(text || '');
+  const re = /```([\w+-]*)[^\n]*\n([\s\S]*?)(?:```|$)/g;
+  let out = '';
+  let last = 0;
+  let m;
+  while ((m = re.exec(src))) {
+    out += renderRichText(src.slice(last, m.index));
+    out += renderCodeBlock(m[1], m[2].replace(/\n$/, ''), streaming);
+    last = re.lastIndex;
+    if (m[0].length === 0) re.lastIndex++;
+  }
+  out += renderRichText(src.slice(last));
+  return out;
+}
+
+function escapeHtml(str) {
     return String(str == null ? '' : str)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
@@ -320,12 +690,19 @@
 
   function syncStageBounds() {
     const vis = getAgentWorkspaceVisibility();
-    const hideWebView = Boolean(activeModalId) || !vis.showWebView || Boolean(handoffState && handoffState.active && handoffState.hideWebView);
+    const waitForAgent = Boolean(window.aiHub.agentGetState) && !agentStateLoaded;
+    const hideWebView = Boolean(activeModalId) || waitForAgent || !vis.showWebView ||
+      Boolean(handoffState && handoffState.active && handoffState.hideWebView);
     const rect = stageEl.getBoundingClientRect();
+    let stageWidth = rect.width;
+    if (vis.splitMode && agentSplitResizerEl) {
+      const splitLimit = agentSplitResizerEl.getBoundingClientRect().left;
+      if (splitLimit > rect.left) stageWidth = Math.min(stageWidth, splitLimit - rect.left);
+    }
     window.aiHub.setLayoutMetrics({
       x: rect.left,
       y: rect.top,
-      width: rect.width,
+      width: stageWidth,
       height: rect.height,
       overlayOpen: hideWebView
     });
@@ -411,27 +788,44 @@
     return s;
   }
 
+  function getProviderAvailability(pid) {
+    const p = snapshot.providers[pid];
+    const sum = summarizeProvider(pid);
+    let badgeClass = 'muted';
+    let badgeText = 'Not signed in';
+    if (sum.signedIn > 0 && sum.ready === 0) {
+      badgeClass = 'none';
+      badgeText = 'All out';
+    } else if (sum.ready > 0) {
+      badgeClass = '';
+      badgeText = `${sum.ready} ready`;
+    }
+    const tip = sum.signedIn === 0
+      ? `${p.name}: no account signed in yet`
+      : `${p.name}: ${sum.ready} of ${sum.signedIn} signed-in accounts can be used now`;
+    return { p, sum, badgeClass, badgeText, tip };
+  }
+
   /* ---------- rendering ---------- */
 
   function renderProviders() {
     const activePid = snapshot.activeProvider;
+    const active = getProviderAvailability(activePid);
+    setHtml(providerPickerSummaryEl, `
+      <span class="provider-picker-icon" style="--provider-color:${active.p.color}">${PROVIDER_SVGS[activePid]}</span>
+      <span class="provider-picker-copy">
+        <span class="provider-picker-name">${escapeHtml(active.p.name)}${active.p.beta ? ' <span class="provider-beta">Beta</span>' : ''}</span>
+        <span class="provider-picker-status ${active.badgeClass}">${escapeHtml(active.badgeText)}</span>
+      </span>
+      <span class="provider-picker-chevron" aria-hidden="true">⌄</span>
+    `);
+    providerPickerSummaryEl.setAttribute('aria-label', `Choose AI model, currently ${active.p.name}`);
+    providerPickerSummaryEl.title = active.tip;
     const html = PROVIDER_IDS.map((pid) => {
-      const p = snapshot.providers[pid];
-      const sum = summarizeProvider(pid);
-      let badgeClass = 'muted';
-      let badgeText = 'Not signed in';
-      if (sum.signedIn > 0 && sum.ready === 0) {
-        badgeClass = 'none';
-        badgeText = 'All out';
-      } else if (sum.ready > 0) {
-        badgeClass = '';
-        badgeText = `${sum.ready} ready`;
-      }
-      const tip = sum.signedIn === 0
-        ? `${p.name}: no account signed in yet`
-        : `${p.name}: ${sum.ready} of ${sum.signedIn} signed-in accounts can be used now`;
+      const { p, badgeClass, badgeText, tip } = getProviderAvailability(pid);
       return `
-        <button class="provider-card ${pid === activePid ? 'active' : ''}" data-provider-id="${pid}"
+        <button class="provider-card ${pid === activePid ? 'active' : ''}" data-provider-id="${pid}" type="button"
+                aria-pressed="${pid === activePid}"
                 style="--provider-color: ${p.color}" title="${escapeHtml(tip)}">
           <div class="provider-left">
             <div class="provider-icon">${PROVIDER_SVGS[pid]}</div>
@@ -444,39 +838,14 @@
         </button>`;
     }).join('');
     setHtml(providerListEl, html);
-    fitProviderListToThree();
-    // Only scroll when the selected AI changes, so routine refreshes don't undo the user's scrolling
-    if (activePid !== lastRevealedProviderId) {
-      lastRevealedProviderId = activePid;
-      revealActiveProviderCard();
-    }
-  }
-
-  // The sidebar shows three AIs at a time; the others scroll, so the switch box and the
-  // account list below stay in view. Heights are measured because collapsed cards are shorter.
-  const VISIBLE_PROVIDER_CARDS = 3;
-  let lastRevealedProviderId = null;
-
-  function fitProviderListToThree() {
-    const cards = providerListEl.querySelectorAll('.provider-card');
-    if (cards.length <= VISIBLE_PROVIDER_CARDS) {
-      providerListEl.style.maxHeight = '';
-      updateProviderListFade();
-      return;
-    }
-    const first = cards[0];
-    const last = cards[VISIBLE_PROVIDER_CARDS - 1];
-    if (!first.offsetHeight) return; // not laid out yet (hidden); the resize observer retries
-    const height = last.offsetTop + last.offsetHeight - first.offsetTop;
-    const next = `${Math.ceil(height)}px`;
-    if (providerListEl.style.maxHeight !== next) providerListEl.style.maxHeight = next;
+    if (providerPickerEl.open) revealActiveProviderCard();
     updateProviderListFade();
   }
 
   function revealActiveProviderCard() {
     const active = providerListEl.querySelector('.provider-card.active');
     if (!active) return;
-    // Scroll only the list (not the whole sidebar) so the selected AI is visible, e.g. after Alt+6
+    // Keep the active model in view when the dropdown menu opens.
     const listTop = providerListEl.scrollTop;
     const listBottom = listTop + providerListEl.clientHeight;
     const cardTop = active.offsetTop - providerListEl.firstElementChild.offsetTop;
@@ -493,15 +862,21 @@
   }
 
   providerListEl.addEventListener('scroll', updateProviderListFade, { passive: true });
-  if (typeof ResizeObserver === 'function') {
-    // Card sizes change when the sidebar is collapsed, resized or the window zooms
-    // Resize on the next frame, not inside the observer callback (avoids a "ResizeObserver loop" warning)
-    let fitFrame = 0;
-    new ResizeObserver(() => {
-      cancelAnimationFrame(fitFrame);
-      fitFrame = requestAnimationFrame(fitProviderListToThree);
-    }).observe(providerListEl.parentElement);
-  }
+  providerPickerEl.addEventListener('toggle', () => {
+    if (providerPickerEl.open) {
+      revealActiveProviderCard();
+      updateProviderListFade();
+    }
+  });
+  document.addEventListener('click', (e) => {
+    if (providerPickerEl.open && !providerPickerEl.contains(e.target)) providerPickerEl.open = false;
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && providerPickerEl.open && providerPickerEl.contains(e.target)) {
+      providerPickerEl.open = false;
+      providerPickerSummaryEl.focus();
+    }
+  });
 
   function renderSwitchBox() {
     const pid = snapshot.activeProvider;
@@ -546,11 +921,23 @@
         if ((!a.enabledProviders || a.enabledProviders.gpt !== false) && !a.authStatus.gpt) ssoPendingLogins++;
       }
     }
+    const enabledProviders = activeAcct
+      ? PROVIDER_IDS.filter((providerId) => !activeAcct.enabledProviders || activeAcct.enabledProviders[providerId] !== false)
+      : [];
+    const connectedProviderCount = activeAcct
+      ? enabledProviders.filter((providerId) => describeAccount(activeAcct, providerId).kind !== 'signedout').length
+      : 0;
+    const showConnectServices = connectedProviderCount > 0 && connectedProviderCount < enabledProviders.length;
     const showSsoCallout = ssoPendingLogins > 0 && !ssoBatchState.active;
-    ssoConnectCalloutEl.classList.toggle('hidden', !showSsoCallout);
-    if (showSsoCallout) {
-      ssoPendingChipEl.textContent = `${ssoPendingLogins} login${ssoPendingLogins === 1 ? '' : 's'}`;
-    }
+    ssoConnectCalloutEl.classList.toggle('hidden', !showConnectServices && !showSsoCallout);
+    $('sso-connect-title').textContent = showConnectServices
+      ? `Finish setting up ${activeAcct.label}`
+      : 'Google SSO Ready';
+    ssoPendingChipEl.textContent = showConnectServices
+      ? `${connectedProviderCount}/${enabledProviders.length} connected`
+      : `${ssoPendingLogins} login${ssoPendingLogins === 1 ? '' : 's'}`;
+    $('btn-connect-services').classList.toggle('hidden', !showConnectServices);
+    $('btn-auto-connect-sso').classList.toggle('hidden', !showSsoCallout);
 
     const filtered = snapshot.accounts.filter((acct) => {
       if (acct.enabledProviders && acct.enabledProviders[pid] === false) return false;
@@ -583,16 +970,18 @@
              title="${escapeHtml(acct.label)}${showEmail ? ` (${escapeHtml(acct.email)})` : ''}: ${escapeHtml(d.long)}">
           <span class="acct-dot ${d.kind}" aria-hidden="true"></span>
           <span class="acct-rail-chip" aria-hidden="true">${escapeHtml(getInitials(acct.label))}</span>
-          <div class="acct-main">
-            <span class="acct-name">${escapeHtml(acct.label)}</span>
-            <span class="status-tag ${d.kind}">${escapeHtml(d.short)}</span>
+          <div class="acct-meta-actions">
+            <div class="acct-main">
+              <span class="acct-name">${escapeHtml(acct.label)}</span>
+              <span class="status-tag ${d.kind}">${escapeHtml(d.short)}</span>
+            </div>
+            <div class="acct-actions">
+              ${d.kind !== 'signedout' ? `<button class="mini-action-btn" data-action="sign-in" data-id="${acct.id}" title="Sign in again">${ICONS.key}</button>` : ''}
+              <button class="mini-action-btn" data-action="edit" data-id="${acct.id}" title="Rename">${ICONS.pencil}</button>
+              <button class="mini-action-btn danger" data-action="delete" data-id="${acct.id}" title="Remove this account">${ICONS.trash}</button>
+            </div>
           </div>
           ${inlineAction}
-          <div class="acct-actions">
-            ${d.kind !== 'signedout' ? `<button class="mini-action-btn" data-action="sign-in" data-id="${acct.id}" title="Sign in again">${ICONS.key}</button>` : ''}
-            <button class="mini-action-btn" data-action="edit" data-id="${acct.id}" title="Rename">${ICONS.pencil}</button>
-            <button class="mini-action-btn danger" data-action="delete" data-id="${acct.id}" title="Remove this account">${ICONS.trash}</button>
-          </div>
         </div>`;
     }).join('');
     setHtml(accountsListEl, html);
@@ -765,11 +1154,8 @@
   }
 
   function renderProjectsTab() {
-    if (!snapshot.context) return;
-    const ctxSnap = snapshot.context;
-    const activeCtx = ctxSnap.activeContext;
-    const projects = ctxSnap.projects || [];
-
+    const ctxSnap = snapshot && snapshot.context;
+    const projects = ctxSnap && Array.isArray(ctxSnap.projects) ? ctxSnap.projects : [];
     tabProjectsCountEl.textContent = String(projects.length);
     tabBtnAccounts.classList.toggle('active', activeSidebarTab === 'accounts');
     tabBtnAccounts.setAttribute('aria-selected', String(activeSidebarTab === 'accounts'));
@@ -784,6 +1170,8 @@
     sidebarPaneProjects.classList.toggle('hidden', activeSidebarTab !== 'projects');
     sidebarPaneAgent.classList.toggle('hidden', activeSidebarTab !== 'agent');
 
+    if (!ctxSnap) return;
+    const activeCtx = ctxSnap.activeContext;
     const isProject = ctxSnap.activeMode === 'project';
     const hasUnsaved = !isProject && ctxSnap.unsavedEphemeral && ctxSnap.unsavedEphemeral.hasData;
     const metrics = [
@@ -937,6 +1325,9 @@
     if (activeModalId === 'modal-project-inspector') {
       renderProjectInspectorContent();
     }
+    if (activeModalId === 'modal-connect-services') {
+      renderConnectServicesModal();
+    }
     requestAnimationFrame(syncStageBounds);
   }
 
@@ -952,6 +1343,7 @@
     if (!card || !snapshot) return;
     // Update the screen right away, the page follows
     snapshot.activeProvider = card.dataset.providerId;
+    providerPickerEl.open = false;
     renderAll();
     window.aiHub.selectProvider(card.dataset.providerId);
   });
@@ -1106,6 +1498,9 @@
 
   function renderSignInMethod() {
     const isGemini = snapshot && snapshot.activeProvider === 'gemini';
+    const googleBtn = document.querySelector('.method-choice[data-method="google"]');
+    const supportsGoogleSignIn = ['claude', 'gpt', 'gemini'].includes(snapshot && snapshot.activeProvider);
+    googleBtn.classList.toggle('hidden', !supportsGoogleSignIn);
     const emailBtn = document.querySelector('.method-choice[data-method="email"]');
     emailBtn.disabled = isGemini;
     const activeMeta = (snapshot && snapshot.providers[snapshot.activeProvider]) || {};
@@ -1116,12 +1511,56 @@
         ? `Sign in right here on the ${providerName(snapshot.activeProvider)} page, the same way you do in your browser.${notice}`
         : `Sign in right here. Type your email on the ${providerName(snapshot.activeProvider)} page, and it sends you a code to type in.`;
     if (isGemini) signInMethod = 'google';
+    if (!supportsGoogleSignIn && signInMethod === 'google') signInMethod = 'email';
+    $('method-google-desc').textContent = isGemini
+      ? 'Gemini requires Google. You can connect Claude and ChatGPT afterward.'
+      : `Opens your browser to sign in to ${providerName(snapshot.activeProvider)} with Google. You can connect other AIs afterward.`;
 
     document.querySelectorAll('.method-choice').forEach((btn) => {
       btn.classList.toggle('selected', btn.dataset.method === signInMethod);
     });
     $('browser-picker-wrap').classList.toggle('hidden', signInMethod !== 'google');
     $('btn-confirm-add-account').disabled = signInMethod === 'google' && browsersInfo.browsers.length === 0;
+  }
+
+  function renderConnectServicesModal() {
+    if (!snapshot) return;
+    const acct = snapshot.accounts.find((a) => a.id === connectServicesAccountId);
+    if (!acct) {
+      $('connect-services-title').textContent = 'Connect AI services';
+      $('connect-services-subtitle').textContent = 'This account is no longer available.';
+      $('connect-services-list').innerHTML = '<div class="empty-note left">Choose another account and try again.</div>';
+      return;
+    }
+
+    $('connect-services-title').textContent = `Connect services for "${acct.label}"`;
+    $('connect-services-subtitle').textContent = 'Each AI keeps its own sign-in. Connect only the providers you want to use.';
+    $('connect-services-list').innerHTML = PROVIDER_IDS.map((providerId) => {
+      const provider = snapshot.providers[providerId];
+      const enabled = !acct.enabledProviders || acct.enabledProviders[providerId] !== false;
+      const connected = describeAccount(acct, providerId).kind !== 'signedout';
+      const state = connected ? 'Connected' : (enabled ? 'Needs sign-in' : 'Disabled');
+      const action = connected || !enabled
+        ? `<span class="provider-connect-status ${connected ? 'connected' : ''}">${state}</span>`
+        : `<button class="banner-btn primary small" data-connect-provider="${providerId}" data-account-id="${acct.id}" type="button">Connect</button>`;
+      return `
+        <div class="provider-connect-row">
+          <span class="provider-connect-icon" style="color:${provider.color}">${PROVIDER_SVGS[providerId]}</span>
+          <div class="provider-connect-info">
+            <strong>${escapeHtml(provider.name)}</strong>
+            <span>${state}</span>
+          </div>
+          ${action}
+        </div>`;
+    }).join('');
+  }
+
+  function openConnectServicesModal() {
+    const acct = getActiveAccount();
+    if (!acct) return;
+    connectServicesAccountId = acct.id;
+    renderConnectServicesModal();
+    openModal('modal-connect-services');
   }
 
   async function openSignInModal({ accountId = null } = {}) {
@@ -1191,13 +1630,36 @@
       await window.aiHub.openLoginPage(accountId);
       showToast('Type your email on the page. Check your inbox for the code.', 'info');
     } else {
-      await window.aiHub.openGoogleSignIn(accountId, { browserId });
+      await window.aiHub.openGoogleSignIn(accountId, { browserId, mode: 'single' });
     }
     renderAll();
   }
 
   $('btn-add-account').addEventListener('click', () => openSignInModal());
   $('btn-confirm-add-account').addEventListener('click', confirmSignIn);
+  $('btn-connect-services').addEventListener('click', openConnectServicesModal);
+  $('connect-services-list').addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-connect-provider]');
+    if (!btn) return;
+    const providerId = btn.dataset.connectProvider;
+    const accountId = btn.dataset.accountId;
+    const acct = snapshot.accounts.find((a) => a.id === accountId);
+    if (!acct || !PROVIDER_IDS.includes(providerId)) return;
+
+    closeModal();
+    try {
+      await window.aiHub.selectProvider(providerId);
+      if (providerId === 'gemini') {
+        await window.aiHub.openGoogleSignIn(accountId, { mode: 'single' });
+      } else {
+        await window.aiHub.openLoginPage(accountId);
+        showToast(`Opened ${providerName(providerId)} sign-in for "${acct.label}".`, 'info');
+      }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      showToast(`Could not open ${providerName(providerId)} sign-in: ${message}`, 'warning');
+    }
+  });
   $('add-account-name').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') confirmSignIn();
   });
@@ -1636,6 +2098,7 @@
   function setSidebarTab(tab) {
     if (tab === 'projects' || tab === 'agent') activeSidebarTab = tab;
     else activeSidebarTab = 'accounts';
+    try { sessionStorage.setItem('aihub.activeSidebarTab', activeSidebarTab); } catch (_) {}
     renderProjectsTab();
     renderAgentUi();
     requestAnimationFrame(syncStageBounds);
@@ -1667,28 +2130,399 @@
       .join('\n');
   }
 
+  function renderCommandResultHtml(result, { compact = false, outputLimit = 2500 } = {}) {
+    const output = typeof result.output === 'string' ? result.output : '';
+    const command = typeof result.command === 'string' ? result.command : '';
+    const exitCode = result.exitCode;
+    const status = result.timedOut ? 'Timed out' : `exit ${exitCode}`;
+    const statusClass = !result.timedOut && exitCode === 0 ? 'provider-ok' : 'warn';
+    const visibleOutput = output.slice(0, outputLimit);
+    return `<div class="agent-command-result${compact ? ' compact' : ''}">
+      <div class="agent-command-input">
+        <span class="agent-command-label">Input</span>
+        <pre class="agent-command-line"><span class="agent-command-prompt">$</span> ${escapeHtml(command)}</pre>
+      </div>
+      <div class="agent-command-output">
+        <div class="agent-command-output-head">
+          <span class="agent-command-label">Output</span>
+          <span class="sso-pill ${statusClass}">${escapeHtml(status)}</span>
+        </div>
+        ${visibleOutput ? `<pre class="agent-command-output-text">${escapeHtml(visibleOutput)}</pre>` : '<div class="agent-command-no-output">No output</div>'}
+      </div>
+    </div>`;
+  }
+
+  function renderAgentConsoleHtml(st) {
+    const log = Array.isArray(st.activityLog) ? st.activityLog : [];
+    const busy = Boolean(st.busy);
+    const hasActivity = log.some((entry) => !['Ready', 'Fresh chat ready'].includes(entry.text));
+    if (!busy && !hasActivity) return '';
+    const isRunStart = (text) => /^(?:Starting\.\.\.|Sending with local tools\.\.\.|Pre-loaded \d+ files? \(Token-Saver\)\.\.\.)/i.test(text);
+    let startIndex = -1;
+    for (let i = 0; i < log.length; i++) {
+      if (isRunStart(String(log[i].text || ''))) startIndex = i;
+    }
+    const runLog = startIndex >= 0 ? log.slice(startIndex) : log.slice(-8);
+    const visibleLog = runLog.slice(-8);
+    const startedAt = Number((runLog[0] && runLog[0].t) || Date.now());
+    const endedAt = busy ? Date.now() : Number((log[log.length - 1] && log[log.length - 1].t) || startedAt);
+    const seconds = (Math.max(0, endedAt - startedAt) / 1000).toFixed(1);
+    const durationAttrs = `data-agent-duration-start="${startedAt}" data-agent-duration-end="${endedAt}" data-agent-duration-running="${busy}"`;
+
+    let status = st.activity || 'Working...';
+    if (!busy) {
+      for (let i = log.length - 1; i >= 0; i--) {
+        if (!['Ready', 'Fresh chat ready'].includes(log[i].text)) {
+          status = log[i].text;
+          break;
+        }
+      }
+    }
+    let fileCount = (Array.isArray(st.queuedAttachments) ? st.queuedAttachments.length : 0);
+    for (const entry of runLog) {
+      const match = String(entry.text || '').match(/(?:Attached|Pre-loaded)\s+(\d+)\s+files?/i);
+      if (match) fileCount = Math.max(fileCount, Number(match[1]) || 0);
+    }
+    const activeProvider = snapshot && snapshot.activeProvider;
+    const account = getActiveAccount();
+    const providerLabel = activeProvider ? providerName(activeProvider) : (st.activeWebLabel || 'AI');
+    const accountLabel = account ? (account.label || account.email || '') : '';
+    const messages = Array.isArray(st.messages) ? st.messages : [];
+    let taskSummary = '';
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i] && messages[i].role === 'user' && messages[i].text) {
+        taskSummary = messages[i].text;
+        break;
+      }
+    }
+    const rows = visibleLog.map((entry, idx) => {
+      const live = busy && idx === visibleLog.length - 1;
+      const text = idx === 0 && entry.text === 'Starting...' ? 'Started' : entry.text;
+      const eventSeconds = (Math.max(0, Number(entry.t) - startedAt) / 1000).toFixed(1);
+      return `<div class="agent-log-row ${entry.level || 'info'}${live ? ' live' : ''}"><span class="agent-log-glyph" aria-hidden="true">${entry.level === 'error' ? '!' : ''}</span><span class="agent-log-text">${escapeHtml(text)}</span><span class="agent-log-time">${eventSeconds}s</span></div>`;
+    }).join('');
+    const files = fileCount > 0 ? `<span class="agent-console-files">${plural(fileCount, 'file')}</span>` : '';
+    return `<div class="agent-console ${agentConsoleOpen ? '' : 'collapsed'}">
+      <div class="agent-console-head">
+        <button class="agent-console-toggle" data-agent-console-toggle aria-expanded="${agentConsoleOpen}" aria-controls="agent-console-body" type="button">
+          <span class="agent-thinking-mark ${busy ? 'active' : ''}" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+          <span class="agent-console-collapsed-summary">
+            <span class="agent-console-status" title="${escapeHtml(status)}">${escapeHtml(status)}</span>
+            ${files}
+            <span class="agent-console-duration" ${durationAttrs}>${seconds}s</span>
+            <span class="agent-console-chevron" aria-hidden="true">⌄</span>
+          </span>
+          <span class="agent-console-expanded-summary">
+            <span class="agent-console-provider">${escapeHtml(providerLabel)}</span>
+            ${accountLabel ? `<span class="agent-console-account">${escapeHtml(accountLabel)}</span>` : ''}
+            <span class="agent-console-duration" ${durationAttrs}>${seconds}s</span>
+            <span class="agent-console-chevron" aria-hidden="true">⌃</span>
+          </span>
+        </button>
+        ${busy ? '<button class="agent-console-stop" data-agent-console-stop type="button">Stop</button>' : ''}
+      </div>
+      <div class="agent-console-body" id="agent-console-body">
+        <div class="agent-console-task-summary">${escapeHtml(taskSummary || 'Working on your request')}</div>
+        <div class="agent-console-timeline">${rows}</div>
+      </div>
+    </div>`;
+  }
+
+  function updateAgentConsoleDurations() {
+    const now = Date.now();
+    agentChatFeedEl.querySelectorAll('[data-agent-duration-start]').forEach((el) => {
+      const start = Number(el.dataset.agentDurationStart);
+      const end = el.dataset.agentDurationRunning === 'true' ? now : Number(el.dataset.agentDurationEnd);
+      if (Number.isFinite(start) && Number.isFinite(end)) {
+        el.textContent = `${(Math.max(0, end - start) / 1000).toFixed(1)}s`;
+      }
+    });
+  }
+
+  const AGENT_PERM_META = {
+    supervised: {
+      label: 'Supervised',
+      title: 'Permission mode: Supervised (ask before edits & commands)',
+      icon: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>'
+    },
+    allow_some: {
+      label: 'Allow some',
+      title: 'Permission mode: Allow some (auto-apply safe edits & tests)',
+      icon: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+    },
+    turbo: {
+      label: 'Turbo',
+      title: 'Permission mode: Turbo (auto-apply edits & run commands; risky commands ask)',
+      icon: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>'
+    }
+  };
+
+  function syncPermissionMenuUi(mode, { wrapEl, iconEl, triggerEl, menuEl, attrName }) {
+    const meta = AGENT_PERM_META[mode] || AGENT_PERM_META.supervised;
+    if (wrapEl) wrapEl.dataset.mode = mode;
+    if (iconEl) setHtml(iconEl, meta.icon);
+    if (triggerEl) {
+      triggerEl.title = meta.title;
+      triggerEl.setAttribute('aria-label', `Permission mode: ${meta.label}`);
+    }
+    if (menuEl) {
+      menuEl.querySelectorAll(`[data-${attrName}]`).forEach((btn) => {
+        const isCurrent = btn.getAttribute(`data-${attrName}`) === mode;
+        btn.classList.toggle('is-selected', isCurrent);
+        btn.setAttribute('aria-checked', String(isCurrent));
+      });
+    }
+  }
+
+  let lastStageVisKey = '';
+  function closeAgentDiffPanel() {
+    agentDiffState = null;
+    if (agentDiffPanelEl) agentDiffPanelEl.classList.add('hidden');
+    requestAnimationFrame(syncStageBounds);
+  }
+
+  function renderAgentDiffPanel() {
+    if (!agentDiffPanelEl) return;
+    if (!agentDiffState) {
+      agentDiffPanelEl.classList.add('hidden');
+      return;
+    }
+    const ds = agentDiffState;
+    agentDiffPanelEl.classList.remove('hidden');
+    agentDiffPanelTitleEl.textContent = ds.summary || 'Changes';
+    agentDiffPanelTitleEl.title = ds.summary || 'Changes';
+    const ta = Math.max(0, Number(ds.linesAdded) || 0);
+    const tr = Math.max(0, Number(ds.linesRemoved) || 0);
+    setHtml(
+      agentDiffPanelStatsEl,
+      (ta > 0 || tr > 0)
+        ? `<span class="agent-diff-add-count">+${ta}</span> <span class="agent-diff-del-count">-${tr}</span>`
+        : ''
+    );
+    if (agentDiffUndoBtn) {
+      agentDiffUndoBtn.classList.toggle('hidden', Boolean(ds.undone) || !ds.txId);
+      agentDiffUndoBtn.dataset.txId = ds.txId || '';
+    }
+
+    const files = Array.isArray(ds.files) ? ds.files : [];
+    if (agentDiffPanelTabsEl) {
+      agentDiffPanelTabsEl.classList.toggle('hidden', files.length <= 1);
+      setHtml(agentDiffPanelTabsEl, files.map((f) => {
+        const active = f.relativePath === ds.activeFile;
+        const base = f.relativePath.split('/').pop() || f.relativePath;
+        return `<button class="agent-diff-tab ${active ? 'active' : ''}" type="button" role="tab" aria-selected="${active}" data-diff-file="${escapeHtml(f.relativePath)}" title="${escapeHtml(f.relativePath)}">${fileBadgeHtml(f.relativePath)}<span>${escapeHtml(base)}</span></button>`;
+      }).join(''));
+    }
+
+    const shownFiles = ds.activeFile
+      ? files.filter((f) => f.relativePath === ds.activeFile)
+      : files;
+    if (ds.loading) {
+      setHtml(agentDiffPanelBodyEl, '<div class="agent-diff-empty">Loading diff…</div>');
+      return;
+    }
+    if (ds.error) {
+      setHtml(agentDiffPanelBodyEl, `<div class="agent-diff-empty">${escapeHtml(ds.error)}</div>`);
+      return;
+    }
+    if (shownFiles.length === 0) {
+      setHtml(agentDiffPanelBodyEl, '<div class="agent-diff-empty">No file diffs recorded for this edit.</div>');
+      return;
+    }
+
+    const sectionsHtml = shownFiles.map((f) => {
+      const fa = Math.max(0, Number(f.linesAdded) || 0);
+      const fr = Math.max(0, Number(f.linesRemoved) || 0);
+      const fStats = (fa > 0 || fr > 0)
+        ? `<span class="agent-diff-stats mono-num"><span class="agent-diff-add-count">+${fa}</span> <span class="agent-diff-del-count">-${fr}</span></span>`
+        : '';
+      const noteHtml = f.note
+        ? `<div class="agent-diff-note">${escapeHtml(f.note)}</div>`
+        : '';
+      const rowsHtml = Array.isArray(f.rows) && f.rows.length > 0
+        ? `<div class="agent-udiff-table">${f.rows.map((row) => {
+          if (row.kind === 'hunk') {
+            return `<div class="agent-udiff-row hunk"><span class="agent-udiff-ln"></span><span class="agent-udiff-ln"></span><span class="agent-udiff-sign"></span><span class="agent-udiff-code">${escapeHtml(row.text)}</span></div>`;
+          }
+          const sign = row.kind === 'add' ? '+' : (row.kind === 'del' ? '-' : ' ');
+          return `<div class="agent-udiff-row ${row.kind}"><span class="agent-udiff-ln">${row.oldLine != null ? row.oldLine : ''}</span><span class="agent-udiff-ln">${row.newLine != null ? row.newLine : ''}</span><span class="agent-udiff-sign">${sign}</span><span class="agent-udiff-code">${escapeHtml(row.text)}</span></div>`;
+        }).join('')}${f.truncated ? '<div class="agent-diff-note">Diff truncated for readability.</div>' : ''}</div>`
+        : (!f.note ? '<div class="agent-diff-empty">No line differences.</div>' : '');
+      return `
+        <section class="agent-udiff-file">
+          <div class="agent-udiff-file-head">
+            ${fileBadgeHtml(f.relativePath)}
+            <span class="agent-udiff-file-path" title="${escapeHtml(f.relativePath)}">${escapeHtml(f.relativePath)}</span>
+            ${fStats}
+          </div>
+          ${noteHtml}
+          ${rowsHtml}
+        </section>`;
+    }).join('');
+    setHtml(agentDiffPanelBodyEl, sectionsHtml);
+  }
+
+  function confirmAgentUndo(txId) {
+    if (!txId) return false;
+    const tx = agentState && Array.isArray(agentState.recentTransactions)
+      ? agentState.recentTransactions.find((item) => item.id === txId)
+      : null;
+    const summary = tx && tx.summary
+      ? tx.summary
+      : (agentDiffState && agentDiffState.txId === txId ? agentDiffState.summary : 'this Agent change');
+    const operationCount = tx ? Number(tx.doneCount) || 0 : 0;
+    const details = operationCount > 0
+      ? `This will reverse ${operationCount} completed operation${operationCount === 1 ? '' : 's'}.`
+      : 'This may restore previous files or remove files created by the change.';
+    return window.confirm(`Undo "${summary}"?\n\n${details}\n\nFiles may be restored or removed. Continue?`);
+  }
+
+  async function requestAgentUndo(txId) {
+    if (!txId || !confirmAgentUndo(txId)) return null;
+    const res = await window.aiHub.agentUndoTransaction(txId);
+    if (res && res.state) agentState = res.state;
+    renderAgentUi();
+    showToast(res && res.ok ? 'Changes undone' : ((res && res.error) || 'Could not undo'), res && res.ok ? 'success' : 'warning');
+    return res;
+  }
+
+  async function openAgentDiffPanel(txId, focusFile = null) {
+    if (!txId || !window.aiHub.agentGetTxDiff) return;
+    agentDiffState = {
+      txId,
+      summary: 'Changes',
+      undone: false,
+      linesAdded: 0,
+      linesRemoved: 0,
+      files: [],
+      activeFile: focusFile,
+      loading: true,
+      error: null
+    };
+    renderAgentDiffPanel();
+    requestAnimationFrame(syncStageBounds);
+    try {
+      const res = await window.aiHub.agentGetTxDiff(txId);
+      if (!agentDiffState || agentDiffState.txId !== txId) return;
+      if (!res || !res.ok) {
+        agentDiffState = { ...agentDiffState, loading: false, error: (res && res.error) || 'Could not load diff.' };
+      } else {
+        const files = Array.isArray(res.files) ? res.files : [];
+        const pickedFile = focusFile && files.some((f) => f.relativePath === focusFile)
+          ? focusFile
+          : (files[0] ? files[0].relativePath : null);
+        agentDiffState = {
+          txId: res.txId || txId,
+          summary: res.summary || 'Changes',
+          undone: Boolean(res.undone),
+          linesAdded: Number(res.linesAdded) || 0,
+          linesRemoved: Number(res.linesRemoved) || 0,
+          files,
+          activeFile: pickedFile,
+          loading: false,
+          error: null
+        };
+      }
+      renderAgentDiffPanel();
+    } catch (err) {
+      if (!agentDiffState || agentDiffState.txId !== txId) return;
+      const rawMsg = err instanceof Error ? err.message : String(err);
+      const errorMsg = /No handler registered for 'agent:get-tx-diff'/i.test(rawMsg)
+        ? 'Diff preview needs a full app restart to load the new backend handler. Close AI Account Hub and run npm start again.'
+        : rawMsg;
+      agentDiffState = { ...agentDiffState, loading: false, error: errorMsg };
+      renderAgentDiffPanel();
+    }
+  }
+
   function renderAgentUi() {
     const vis = getAgentWorkspaceVisibility();
+    const curConvId = agentState ? (agentState.conversationId || null) : null;
+    if (!vis.showWorkspace || (lastDiffConvId !== null && curConvId !== lastDiffConvId)) {
+      if (agentDiffState) closeAgentDiffPanel();
+      if (editingUserMsg) editingUserMsg = null;
+    }
+    lastDiffConvId = curConvId;
     agentWorkspaceEl.classList.toggle('hidden', !vis.showWorkspace);
     stageEl.classList.toggle('hidden', !vis.showWebView);
     stageSplitEl.classList.toggle('split-mode', vis.splitMode);
     agentSplitResizerEl.classList.toggle('hidden', !vis.splitMode);
+    const stageVisKey = String(vis.splitMode) + '|' + String(vis.showWebView);
+    if (stageVisKey !== lastStageVisKey) {
+      lastStageVisKey = stageVisKey;
+      requestAnimationFrame(syncStageBounds);
+    }
+
+    const showDirectModeControls = Boolean(agentState)
+      && activeSidebarTab === 'agent'
+      && agentState.transport !== 'api'
+      && !vis.showWorkspace;
+    agentChatModeToggleBtn.classList.toggle('hidden', !showDirectModeControls);
+    btnAgentTopToggle.classList.toggle('hidden', !showDirectModeControls);
+    const isDirectAgentEnabled = Boolean(agentState && agentState.directAgentEnabled !== false);
+    btnAgentTopToggle.classList.toggle('is-active', isDirectAgentEnabled);
+    btnAgentTopToggle.setAttribute('aria-pressed', String(isDirectAgentEnabled));
+    btnAgentTopToggle.setAttribute('aria-label', isDirectAgentEnabled
+      ? 'Pause Agent for direct chats'
+      : 'Resume Agent for direct chats');
+    btnAgentTopToggle.title = isDirectAgentEnabled
+      ? 'Agent mode is on for direct chats. Click to pause it.'
+      : 'Agent mode is off for direct chats. Click to resume it.';
 
     if (!agentState) {
+      if (agentDurationTimer) clearInterval(agentDurationTimer);
+      agentDurationTimer = null;
       agentTopBarEl.classList.add('hidden');
       agentTopDockEl.classList.add('hidden');
       return;
     }
 
     const st = agentState;
+    if (st.busy && !agentDurationTimer) {
+      agentDurationTimer = setInterval(updateAgentConsoleDurations, 1000);
+    } else if (!st.busy && agentDurationTimer) {
+      clearInterval(agentDurationTimer);
+      agentDurationTimer = null;
+    }
     const sum = st.workspaceSummary;
     const hasDir = Boolean(st.workspaceDir);
     const isDirectMode = vis.isDirectMode;
 
-    // 0. Keep the persistent Direct-Chat top bar hidden so nothing sits under the toolbar above the AI;
-    //    all Direct-Chat Agent controls live in the Agent sidebar tab, and the approval dock only drops
-    //    down when an active armed Agent turn specifically requires approval or shows a result.
-    agentTopBarEl.classList.add('hidden');
+    // 0. Direct-Chat Slim Top Bar + Drop-down Approval Dock (shown right above native Claude/ChatGPT/Gemini)
+    const showTopBar = isDirectMode && hasDir;
+    const prevTopBarHidden = agentTopBarEl.classList.contains('hidden');
+    agentTopBarEl.classList.toggle('hidden', !showTopBar);
+    if (prevTopBarHidden !== !showTopBar) {
+      requestAnimationFrame(syncStageBounds);
+    }
+    const directAgentEnabled = st.directAgentEnabled !== false;
+    const permissionMode = st.permissionMode || (st.autoApplySafeEdits ? 'allow_some' : 'supervised');
+    if (showTopBar) {
+      agentTopDotEl.style.background = directAgentEnabled ? (st.busy ? '#f59e0b' : '#10b981') : '#ef4444';
+      agentTopFolderBtn.textContent = st.workspaceName || st.workspaceDir;
+      agentTopFolderBtn.title = `Open ${st.workspaceDir}`;
+      agentTopStatsEl.textContent = sum ? `${plural(sum.total_files, 'file')} · ${sum.total_size}` : '';
+      const directStatus = directAgentEnabled ? (st.activity || 'Ready') : 'Paused';
+      agentTopDotEl.title = directStatus;
+      agentTopDotEl.setAttribute('aria-label', directStatus);
+      btnAgentTopUndo.classList.toggle('hidden', !st.latestUndoableTx);
+      btnAgentTopUndo.dataset.txId = st.latestUndoableTx ? st.latestUndoableTx.id : '';
+      btnAgentTopStop.classList.toggle('hidden', !st.busy);
+      btnAgentTopToggle.classList.toggle('is-active', directAgentEnabled);
+      btnAgentTopToggle.setAttribute('aria-pressed', String(directAgentEnabled));
+      btnAgentTopToggle.title = directAgentEnabled
+        ? 'Local Agent is ON in direct chat (click to pause)'
+        : 'Local Agent is paused in direct chat (click to resume)';
+      chkAgentTopTokenSaver.checked = st.tokenSaver !== false;
+      selAgentTopPermission.value = permissionMode;
+      syncPermissionMenuUi(permissionMode, {
+        wrapEl: agentTopPermWrapEl,
+        iconEl: agentTopPermIconEl,
+        triggerEl: agentTopPermTriggerEl,
+        menuEl: agentTopPermMenuEl,
+        attrName: 'top-perm'
+      });
+    }
 
     const directArmed = isDirectMode && hasDir && st.directAgentEnabled !== false;
     const showTopPlan = directArmed && Boolean(st.pendingPlan);
@@ -1719,7 +2553,7 @@
     agentTopCmdEl.classList.toggle('hidden', !showTopCmd);
     if (showTopCmd) {
       agentTopCmdReasonEl.textContent = `${st.pendingCommand.reason || 'Run command'} · cwd: ${st.pendingCommand.cwd || ''}`;
-      agentTopCmdCodeEl.textContent = st.pendingCommand.command || '';
+      setHtml(agentTopCmdCodeEl, highlightShellCommand(st.pendingCommand.command || ''));
       renderCommandRisk(agentTopCmdRiskEl, st.pendingCommand.risk);
     }
 
@@ -1738,187 +2572,79 @@
         `);
       } else if (st.lastCommandOutput) {
         const c = st.lastCommandOutput;
-        setHtml(agentTopResultBodyEl, `
-          <span class="mono-num">$ ${escapeHtml(c.command || '')}</span>
-          <span class="sso-pill ${c.exitCode === 0 ? 'provider-ok' : 'warn'}">${c.timedOut ? 'Timed out' : `exit ${c.exitCode}`}</span>
-          ${c.output ? `<pre class="agent-diff-block">${escapeHtml(c.output.slice(0, 400))}</pre>` : ''}
-        `);
+        setHtml(agentTopResultBodyEl, renderCommandResultHtml(c, { compact: true, outputLimit: 400 }));
       }
     }
 
     requestAnimationFrame(syncStageBounds);
 
-    // 1. Sidebar: Project Folder Card
-    if (!hasDir) {
-      setHtml(agentFolderCardEl, `
-        <div class="active-ctx-top">
-          <div class="active-ctx-title">
-            <span>No project folder</span>
-          </div>
-        </div>
-        <div class="active-ctx-metrics">The agent reads and edits files in the folder you choose. You approve each change, and any edit can be undone.</div>
-        <div class="active-ctx-actions">
-          <button class="banner-btn primary" data-agent-action="pick-dir" type="button">Choose folder</button>
-        </div>
-      `);
-    } else {
-      const extText = sum && sum.extensions && sum.extensions.length > 0
-        ? sum.extensions.slice(0, 4).map((e) => `${e.ext} (${e.count})`).join(', ')
-        : '';
-      const stackText = sum && sum.stacks && sum.stacks.length > 0 ? `${sum.stacks.join(' · ')} · ` : '';
-      const statsText = sum
-        ? `${stackText}${plural(sum.total_files, 'file')} · ${sum.total_size}${extText ? ` · ${extText}` : ''}`
-        : 'Scanning folder...';
-      setHtml(agentFolderCardEl, `
-        <div class="active-ctx-top">
-          <div class="active-ctx-title" title="${escapeHtml(st.workspaceDir)}">
-            <span>${escapeHtml(st.workspaceName || st.workspaceDir)}</span>
-          </div>
-          <button class="mini-action-btn" data-agent-action="refresh" type="button" title="Rescan folder" aria-label="Rescan folder">${ICONS.refresh}</button>
-        </div>
-        <div class="agent-dir-path" title="${escapeHtml(st.workspaceDir)}">${escapeHtml(st.workspaceDir)}</div>
-        <div class="active-ctx-metrics">${escapeHtml(statsText)}</div>
-        <div class="active-ctx-actions">
-          <button class="banner-btn" data-agent-action="open-explorer" type="button" title="Show in File Explorer">Open</button>
-          <button class="banner-btn" data-agent-action="pick-dir" type="button">Change</button>
-          <button class="banner-btn" data-agent-action="close-dir" type="button" title="Stop working in this folder. It stays under Recent folders.">Close</button>
-        </div>
-      `);
-    }
-
-    // 2. Sidebar: Transport / Engine Card
-    const liveWebLabel = (() => {
-      if (!snapshot) return st.activeWebLabel || 'Direct Web AI';
-      const pid = snapshot.activeProvider;
-      const acct = getActiveAccount();
-      return `${providerName(pid)}${acct ? ` (${acct.label})` : ''}`;
-    })();
-    const liveRoster = (() => {
-      const out = {};
-      for (const pid of PROVIDER_IDS) {
-        const sum = summarizeProvider(pid);
-        out[pid] = { id: pid, name: providerName(pid), readyCount: sum.ready, restingCount: sum.resting, signedInCount: sum.signedIn };
-      }
-      return out;
-    })();
-    const readyProviders = PROVIDER_IDS.filter((pid) => liveRoster[pid].readyCount > 0).map((pid) => liveRoster[pid].name);
-    const presetInfo = (st.presets && st.presets[st.api.preset]) || null;
-    const engineSummary = st.transport === 'api'
-      ? `${presetInfo ? presetInfo.name : 'API'} · ${st.api.model || 'no model'}${presetInfo && presetInfo.requiresKey && !st.api.hasApiKey ? ' (key needed)' : ''}`
-      : (readyProviders.length > 0 ? '' : `Sign in to Claude, ChatGPT or Gemini first (now on ${liveWebLabel}).`);
-
-    setHtml(agentEngineCardEl, `
-      <div class="agent-transport-row">
-        <button class="agent-transport-btn ${st.transport === 'webview' ? 'active' : ''}" data-agent-transport="webview" type="button">Web AI</button>
-        <button class="agent-transport-btn ${st.transport === 'api' ? 'active' : ''}" data-agent-transport="api" type="button">API (BYOK)</button>
-      </div>
-      ${st.transport === 'webview'
-        ? `<div class="agent-transport-row">
-            <button class="agent-transport-btn ${st.layoutMode !== 'split' ? 'active' : ''}" data-agent-layout="direct" type="button">Direct chat</button>
-            <button class="agent-transport-btn ${st.layoutMode === 'split' ? 'active' : ''}" data-agent-layout="split" type="button">Split panel</button>
-          </div>`
-        : ''}
-      ${engineSummary ? `<div class="active-ctx-metrics">${escapeHtml(engineSummary)}</div>` : ''}
-      ${st.transport === 'api'
-        ? '<div class="active-ctx-actions"><button class="banner-btn" data-agent-action="open-api-modal" type="button">Configure API</button></div>'
-        : (st.layoutMode !== 'split'
-          ? `<div class="agent-roster-toggles">
-              <label class="inline-toggle agent-mini-toggle" title="Pre-load small/mentioned files on Turn 1, skip redundant confirmation turns after apply, and trim tool outputs to save free quota">
-                <input type="checkbox" data-agent-toggle="tokenSaver" ${st.tokenSaver !== false ? 'checked' : ''} />
-                <span>Token-Saver</span>
-              </label>
-              <label class="inline-toggle agent-mini-toggle" title="Auto-apply safe file writes and patches (always backed up for Undo; deletes and commands still ask)">
-                <input type="checkbox" data-agent-toggle="autoApplySafeEdits" ${st.autoApplySafeEdits ? 'checked' : ''} />
-                <span>Auto-apply</span>
-              </label>
-            </div>
-            <div class="active-ctx-actions">
-              <button class="banner-btn ${st.directAgentEnabled !== false ? 'primary' : ''}" data-agent-action="toggle-direct" type="button">${st.directAgentEnabled !== false ? 'Agent active in chat' : 'Agent paused'}</button>
-              ${st.busy ? '<button class="banner-btn danger" data-agent-action="stop-run" type="button">Stop</button>' : ''}
-            </div>`
-          : '')}
-    `);
+    if (btnAgentUseWebAi) btnAgentUseWebAi.classList.toggle('hidden', st.transport !== 'api');
 
     // 3. Sidebar: Recent folders + Undo history
-    const recentDirs = (st.recentDirs || []).filter((r) => r.dir !== st.workspaceDir);
+    const recentDirs = []; // replaced by the collapsible project tree
     let sideHtml = '';
     if (recentDirs.length > 0) {
-      sideHtml += '<div class="agent-sidebar-section-title">Recent folders</div>';
-      sideHtml += recentDirs.map((r) => `
-        <div class="account-card" data-agent-select-dir="${escapeHtml(r.dir)}" title="${escapeHtml(r.dir)}">
-          <span class="acct-dot ${r.exists ? 'fresh' : 'signedout'}" aria-hidden="true"></span>
-          <div class="acct-main">
-            <span class="acct-name">${escapeHtml(r.name)}</span>
-            <span class="status-tag used">${escapeHtml(r.exists ? r.dir : 'Missing folder')}</span>
+      sideHtml += `<details class="agent-sidebar-group" data-agent-sidebar-group="folders" ${agentRecentFoldersOpen ? 'open' : ''}>
+        <summary class="agent-sidebar-group-head"><span>Recent folders</span><span class="agent-sidebar-group-count">${recentDirs.length}</span><span class="agent-sidebar-group-chevron" aria-hidden="true">▾</span></summary>
+        <div class="agent-sidebar-group-body">${recentDirs.map((r) => `
+          <div class="account-card" data-agent-select-dir="${escapeHtml(r.dir)}" title="${escapeHtml(r.dir)}">
+            <span class="acct-dot ${r.exists ? 'fresh' : 'signedout'}" aria-hidden="true"></span>
+            <div class="acct-main">
+              <span class="acct-name">${escapeHtml(r.name)}</span>
+              ${r.exists ? '' : '<span class="status-tag signedout">Missing</span>'}
+            </div>
+            <div class="acct-actions">
+              <button class="mini-action-btn danger" data-agent-remove-dir="${escapeHtml(r.dir)}" title="Remove from recents">${ICONS.trash}</button>
+            </div>
           </div>
-          <div class="acct-actions">
-            <button class="mini-action-btn danger" data-agent-remove-dir="${escapeHtml(r.dir)}" title="Remove from recents">${ICONS.trash}</button>
-          </div>
-        </div>
-      `).join('');
+        `).join('')}</div>
+      </details>`;
     }
 
     const recentTx = st.recentTransactions || [];
     if (recentTx.length > 0) {
-      sideHtml += '<div class="agent-sidebar-section-title">Recent edits</div>';
-      sideHtml += recentTx.slice(0, 6).map((tx) => `
-        <div class="account-card" title="${escapeHtml(tx.summary)}">
-          <span class="acct-dot ${tx.undone ? 'signedout' : 'used'}" aria-hidden="true"></span>
-          <div class="acct-main">
-            <span class="acct-name">${escapeHtml(tx.summary)}</span>
-            <span class="status-tag ${tx.undone ? 'signedout' : 'fresh'}">${tx.undone ? 'Undone' : plural(tx.doneCount, 'change')}</span>
+      const shownTransactions = recentTx.slice(0, 3);
+      sideHtml += `<details class="agent-sidebar-group" data-agent-sidebar-group="edits" ${agentRecentEditsOpen ? 'open' : ''}>
+        <summary class="agent-sidebar-group-head"><span>Recent edits</span><span class="agent-sidebar-group-count">${shownTransactions.length}</span><span class="agent-sidebar-group-chevron" aria-hidden="true">▾</span></summary>
+        <div class="agent-sidebar-group-body">${shownTransactions.map((tx) => `
+          <div class="account-card" title="${escapeHtml(tx.summary)}">
+            <span class="acct-dot ${tx.undone ? 'signedout' : 'used'}" aria-hidden="true"></span>
+            <div class="acct-main">
+              <span class="acct-name">${escapeHtml(tx.summary)}</span>
+              <span class="status-tag ${tx.undone ? 'signedout' : 'fresh'}">${tx.undone ? 'Undone' : plural(tx.doneCount, 'change')}</span>
+            </div>
+            ${!tx.undone ? `<button class="inline-action-btn" data-agent-undo-tx="${escapeHtml(tx.id)}" type="button">Undo</button>` : ''}
           </div>
-          ${!tx.undone ? `<button class="inline-action-btn" data-agent-undo-tx="${escapeHtml(tx.id)}" type="button">Undo</button>` : ''}
-        </div>
-      `).join('');
+        `).join('')}</div>
+      </details>`;
+    }
+    if (!sideHtml) {
+      sideHtml = '';
     }
     setHtml(agentSidebarListEl, sideHtml);
+    agentSidebarListEl.classList.toggle('hidden', !sideHtml);
+    renderAgentSidebarProjects(st);
 
     if (!vis.showWorkspace) return;
 
     // 4. Main Workspace Header (Split panel or API BYOK mode)
     agentSwitchDirectBtn.classList.toggle('hidden', st.transport === 'api');
-    const splitThreadBytes = Number(st.activeThreadBytes) || 0;
-    const showSplitFresh = st.transport === 'webview' && splitThreadBytes >= 1500;
-    agentFreshChatBtn.classList.toggle('hidden', !showSplitFresh);
-    agentFreshChatBtn.classList.toggle('warn', Boolean(st.activeThreadHeavy));
-    if (showSplitFresh) {
-      agentFreshChatBtn.textContent = st.activeThreadHeavy
-        ? `Reset chat (${formatBytesShort(splitThreadBytes)})`
-        : `Fresh chat · ${formatBytesShort(splitThreadBytes)}`;
-    }
+    agentSwitchDirectBtn.classList.toggle('seg-active', st.layoutMode !== 'split');
     agentHeaderFolderEl.textContent = hasDir ? (st.workspaceName || st.workspaceDir) : 'No project folder selected';
     agentHeaderPathEl.textContent = hasDir ? st.workspaceDir : '';
     agentHeaderPathEl.title = st.workspaceDir || '';
-    agentActivityBadgeEl.textContent = st.activity || 'Ready';
-    agentActivityBadgeEl.classList.toggle('busy', Boolean(st.busy));
-    agentToggleSplitBtn.textContent = agentSplitWebView ? 'Hide AI tab' : 'Split AI tab';
+    agentHeaderFolderEl.title = st.workspaceDir || '';
+    agentToggleSplitBtn.title = agentSplitWebView ? 'Hide the live AI tab' : 'Show the live AI tab side-by-side';
+      agentToggleSplitBtn.setAttribute('aria-label', agentSplitWebView ? 'Hide AI tab' : 'Split AI tab');
+      agentToggleSplitBtn.setAttribute('aria-pressed', String(Boolean(agentSplitWebView)));
+
     agentOutgoingToggleBtn.textContent = `Sent: ${formatBytesShort(st.totalBytesSent)}`;
+    agentOutgoingToggleBtn.classList.toggle('hidden', !st.totalBytesSent && !agentOutgoingOpen);
     agentOutgoingDrawerEl.classList.toggle('hidden', !agentOutgoingOpen);
 
     // 4b. Multi-AI Roster bar + toggles
     chkAgentTokenSaver.checked = st.tokenSaver !== false;
-    chkAgentAutoApply.checked = Boolean(st.autoApplySafeEdits);
     chkAgentWatchDirect.checked = st.watchDirectChat !== false;
-    // One line of plain text, grouped by state, instead of a chip per AI
-    const rosterReady = [];
-    const rosterResting = [];
-    const rosterSignedOut = [];
-    for (const pid of PROVIDER_IDS) {
-      const r = liveRoster[pid];
-      if (r.readyCount > 0) rosterReady.push(`${escapeHtml(r.name)} (${r.readyCount})`);
-      else if (r.restingCount > 0) rosterResting.push(escapeHtml(r.name));
-      else rosterSignedOut.push(escapeHtml(r.name));
-    }
-    const rosterGroup = (label, names) => (names.length
-      ? `<span><span class="roster-label">${label}</span>${names.join(', ')}</span>`
-      : '');
-    setHtml(agentRosterPillsEl, [
-      rosterGroup('Ready:', rosterReady),
-      rosterGroup('Resting:', rosterResting),
-      rosterGroup('Signed out:', rosterSignedOut)
-    ].join(''));
-
     if (agentOutgoingOpen) {
       const logHtml = (st.outgoingLog && st.outgoingLog.length > 0)
         ? [...st.outgoingLog].reverse().map((rep) => {
@@ -1935,25 +2661,91 @@
       const emptyHtml = !hasDir
         ? `
           <div class="agent-empty-state">
+            <h3>Project Agent</h3>
+            <p>Select a local folder on your computer. The agent can summarize code, search files, and propose validated diffs and folder cleanups that you review before anything touches disk.</p>
             <button class="banner-btn primary" data-agent-action="pick-dir" type="button">Choose a project folder</button>
           </div>`
         : `
-          <div class="agent-suggestions">
-            <button class="agent-suggestion" data-agent-starter="Summarize this project structure and main files." type="button">Summarize this project</button>
-            <button class="agent-suggestion" data-agent-starter="Find the largest files in this folder." type="button">Find the largest files</button>
-            <button class="agent-suggestion" data-agent-starter="Check for dead code or obvious bugs in the main source files." type="button">Look for obvious bugs</button>
+          <div class="agent-empty-state">
+            <h3>Ready to work</h3>
+            <div class="agent-empty-folder" title="${escapeHtml(st.workspaceName)}"><svg class="agent-empty-folder-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg><span>${escapeHtml(st.workspaceName)}</span></div>
+            <p>Ask questions about this folder or request edits. Every change is previewed first and can be undone.</p>
+            <div class="agent-starter-grid">
+              <button class="agent-starter-btn" data-agent-starter="Create a simple landing page for a random local business. Use Gemini for image creation (or ChatGPT if Gemini is busy) and let Claude (or the best ready AI) do the HTML/CSS/JS coding." type="button"><span class="agent-starter-icon" aria-hidden="true">❖</span><span class="agent-starter-title">Landing page (Multi-AI)</span><span class="agent-starter-desc">Gemini for images, Claude for code</span></button>
+              <button class="agent-starter-btn" data-agent-starter="Summarize this project structure and main files." type="button"><span class="agent-starter-icon" aria-hidden="true">▤</span><span class="agent-starter-title">Summarize project</span><span class="agent-starter-desc">Map the structure and key files</span></button>
+              <button class="agent-starter-btn" data-agent-starter="Find the largest files in this folder." type="button"><span class="agent-starter-icon" aria-hidden="true">◧</span><span class="agent-starter-title">Find largest files</span><span class="agent-starter-desc">Spot what is taking up space</span></button>
+              <button class="agent-starter-btn" data-agent-starter="Check for dead code or obvious bugs in the main source files." type="button"><span class="agent-starter-icon" aria-hidden="true">⌕</span><span class="agent-starter-title">Quick code audit</span><span class="agent-starter-desc">Look for dead code and obvious bugs</span></button>
+            </div>
           </div>`;
       setHtml(agentChatFeedEl, emptyHtml);
     } else {
-      let feedHtml = msgs.map((m) => {
+      const orderedMsgs = [];
+      let deferredSummaries = [];
+      for (const m of msgs) {
+        if (m.role === 'user') {
+          if (deferredSummaries.length) {
+            orderedMsgs.push(...deferredSummaries);
+            deferredSummaries = [];
+          }
+          orderedMsgs.push(m);
+        } else if (m.role === 'plan_result') {
+          deferredSummaries.push(m);
+        } else {
+          orderedMsgs.push(m);
+        }
+      }
+      if (deferredSummaries.length) orderedMsgs.push(...deferredSummaries);
+
+      let userOrdinalCounter = 0;
+      let feedHtml = orderedMsgs.map((m) => {
+        if (m.role === 'user') {
+          const userOrdinal = userOrdinalCounter++;
+          const msgId = typeof m.id === 'string' ? m.id : '';
+          const editKey = msgId || `ord_${userOrdinal}`;
+          const isEditing = Boolean(editingUserMsg && editingUserMsg.key === editKey);
+          if (isEditing) {
+            return `
+              <div class="agent-user-turn is-editing" data-user-turn-key="${escapeHtml(editKey)}">
+                <div class="agent-user-edit-box">
+                  <textarea class="agent-user-edit-input" data-user-edit-input rows="1" aria-label="Edit prompt">${escapeHtml(editingUserMsg.draft)}</textarea>
+                  <div class="agent-user-edit-foot">
+                    <span class="agent-user-edit-hint">Ctrl+Enter to send · Esc to cancel</span>
+                    <span class="agent-user-edit-btns">
+                      <button class="agent-user-edit-cancel" type="button" data-user-edit-cancel>Cancel</button>
+                      <button class="agent-user-edit-save" type="button" data-user-edit-save ${editingUserMsg.saving || st.busy ? 'disabled' : ''}>Save &amp; Send</button>
+                    </span>
+                  </div>
+                </div>
+              </div>`;
+          }
+          const copyBtn = `<button class="agent-msg-copy-btn" type="button" data-msg-copy="${escapeHtml(m.text || '')}" title="Copy prompt" aria-label="Copy prompt"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" stroke="currentColor" stroke-width="1.8"/></svg></button>`;
+          const editBtn = `<button class="agent-msg-edit-btn" type="button" data-user-edit-btn data-user-msg-id="${escapeHtml(msgId)}" data-user-ordinal="${userOrdinal}" data-user-msg-text="${escapeHtml(m.text || '')}" title="${st.busy ? 'Wait for the current response to finish' : 'Edit prompt'}" aria-label="Edit prompt" ${st.busy ? 'disabled' : ''}><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 20h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></button>`;
+          return `<div class="agent-user-turn"><div class="agent-msg user">${escapeHtml(m.text)}</div><div class="agent-user-actions">${copyBtn}${editBtn}</div></div>`;
+        }
         if (m.role === 'plan_result') {
-          return `
-            <div class="agent-msg plan_result">
-              <span>${escapeHtml(m.text)}</span>
-              ${!m.undone && m.transactionId
-                ? `<button class="banner-btn small" data-agent-undo-tx="${escapeHtml(m.transactionId)}" type="button">Undo</button>`
-                : '<span class="sso-pill">Undone</span>'}
-            </div>`;
+          const added = Math.max(0, Number(m.linesAdded) || 0);
+          const removed = Math.max(0, Number(m.linesRemoved) || 0);
+          const hasLineStats = added > 0 || removed > 0;
+          const files = Array.isArray(m.files) ? m.files : [];
+          const statsHtml = hasLineStats
+            ? `<span class="agent-diff-stats mono-num"><span class="agent-diff-add-count">+${added}</span> <span class="agent-diff-del-count">-${removed}</span></span>`
+            : '';
+          const headingText = files.length > 0
+            ? `${plural(files.length, 'file')} changed`
+            : m.text;
+          const actionHtml = `<span class="agent-summary-actions">${!m.undone && m.transactionId ? `<button class="agent-summary-action" data-agent-undo-tx="${escapeHtml(m.transactionId)}" type="button">Undo</button>` : '<span class="agent-summary-pill">Undone</span>'}${files.length > 0 && m.transactionId ? `<button class="agent-summary-review" data-agent-review-tx="${escapeHtml(m.transactionId)}" type="button"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 2v6h6M9 14h6M12 11v6M9 18h6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><span>Review</span></button>` : ''}</span>`;
+          if (files.length > 0) {
+            const fileRowsHtml = files.map((f) => {
+              const fa = Math.max(0, Number(f.linesAdded) || 0);
+              const fr = Math.max(0, Number(f.linesRemoved) || 0);
+              const fStats = (fa > 0 || fr > 0)
+                ? `<span class="agent-diff-stats mono-num"><span class="agent-diff-add-count">+${fa}</span> <span class="agent-diff-del-count">-${fr}</span></span>`
+                : `<span class="agent-summary-op">${escapeHtml(String(f.op || '').replace(/_/g, ' '))}</span>`;
+              return `<button class="agent-summary-file-row" type="button" data-agent-review-tx="${escapeHtml(m.transactionId || '')}" data-agent-review-file="${escapeHtml(f.relativePath)}" title="Preview changes in ${escapeHtml(f.relativePath)}">${fileBadgeHtml(f.relativePath)}<span class="agent-summary-file-path">${escapeHtml(f.relativePath)}</span>${fStats}</button>`;
+            }).join('');
+            return `<details class="agent-msg plan_result agent-summary-card ${m.undone ? 'is-undone' : ''}"><summary class="agent-summary-bar"><span class="agent-summary-text" title="${escapeHtml(m.text)}">${escapeHtml(headingText)}</span>${statsHtml}<svg class="agent-summary-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 18 6-6-6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>${actionHtml}</summary><div class="agent-summary-files">${fileRowsHtml}</div></details>`;
+          }
+          return `<div class="agent-msg plan_result agent-summary-bar ${m.undone ? 'is-undone' : ''}"><span class="agent-summary-text">${escapeHtml(headingText)}</span>${statsHtml}${actionHtml}</div>`;
         }
         if (m.role === 'image_result') {
           return `
@@ -1963,14 +2755,29 @@
             </div>`;
         }
         if (m.role === 'command_result') {
+          const ck = cmdCardKey(m);
+          const cmdText = String(m.command || '').trim();
+          const cmdLines = cmdText.split(/\r?\n/).filter((l) => l.trim());
+          const firstLine = (cmdLines[0] || '').replace(/\s+/g, ' ').trim();
+          const shortCmd = firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine;
+          const moreTag = cmdLines.length > 1 ? `<span class="agent-cmd-more">+${cmdLines.length - 1} lines</span>` : '';
+          const exitPill = `<span class="sso-pill ${m.exitCode === 0 ? 'provider-ok' : 'warn'}">${m.timedOut ? 'Timed out' : `exit ${m.exitCode}`}</span>`;
+          const showFull = cmdLines.length > 1 || firstLine.length > 80;
           return `
-            <div class="agent-msg command_result">
-              <div class="agent-cmd-head">
-                <span>$ ${escapeHtml(m.command || '')}</span>
-                <span class="sso-pill ${m.exitCode === 0 ? 'provider-ok' : 'warn'}">${m.timedOut ? 'Timed out' : `exit ${m.exitCode}`}</span>
-              </div>
-              ${m.output ? `<pre class="agent-diff-block">${escapeHtml(m.output)}</pre>` : ''}
-            </div>`;
+            <details class="agent-msg command_result agent-cmd-box" data-cmd-key="${escapeHtml(ck)}" ${agentOpenCmds.has(ck) ? 'open' : ''}>
+              <summary class="agent-cmd-head">
+                <svg class="agent-cmd-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
+                <span class="agent-cmd-prompt">$</span>
+                <span class="agent-cmd-text">${highlightShellCommand(shortCmd)}</span>
+                ${moreTag}
+                <button class="agent-cmd-copy-btn" type="button" data-cmd-copy="${escapeHtml(cmdText)}" title="Copy command" aria-label="Copy command">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" stroke="currentColor" stroke-width="1.8"/></svg>
+                </button>
+                ${exitPill}
+              </summary>
+              ${showFull ? `<pre class="agent-cmd-full">${highlightShellCommand(cmdText)}</pre>` : ''}
+              ${m.output ? `<pre class="agent-diff-block agent-cmd-out">${highlightCommandOutput(m.output)}</pre>` : '<div class="agent-cmd-empty">No output</div>'}
+            </details>`;
         }
         const cls = m.isError ? 'system error' : m.role;
         const metaParts = [];
@@ -1978,15 +2785,47 @@
         if (m.usage && (m.usage.promptTokens || m.usage.completionTokens)) {
           metaParts.push(`${m.usage.promptTokens || 0} in / ${m.usage.completionTokens || 0} out tok`);
         }
+        const isAssistantReply = m.role === 'assistant' && !m.isError;
+        const footerHtml = (metaParts.length || isAssistantReply)
+          ? `<div class="agent-msg-foot">${metaParts.length ? `<span class="agent-msg-meta">${escapeHtml(metaParts.join(' · '))}</span>` : ''}${isAssistantReply ? `<button class="agent-msg-copy-btn" type="button" data-msg-copy="${escapeHtml(m.text || '')}" title="Copy message" aria-label="Copy message"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" stroke="currentColor" stroke-width="1.8"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" stroke="currentColor" stroke-width="1.8"/></svg></button>` : ''}</div>`
+          : '';
         return `
-          <div class="agent-msg ${cls}">${escapeHtml(m.text)}${metaParts.length ? `<div class="agent-msg-meta">${escapeHtml(metaParts.join(' · '))}</div>` : ''}</div>`;
+          <div class="agent-msg ${cls}">${isAssistantReply ? renderRichMessage(m.text, false) : escapeHtml(m.text)}${footerHtml}</div>`;
       }).join('');
 
       if (st.busy && agentStreamingText) {
-        feedHtml += `<div class="agent-msg assistant">${escapeHtml(agentStreamingText)}</div>`;
+        feedHtml += `<div class="agent-msg assistant">${renderRichMessage(agentStreamingText, true)}</div>`;
       }
+      feedHtml += renderAgentConsoleHtml(st);
+      const wasNearBottom = agentStickToBottom || (agentFeedScrollEl.scrollHeight - agentFeedScrollEl.scrollTop - agentFeedScrollEl.clientHeight) <= 80;
+      const activeEditEl = agentChatFeedEl.querySelector('[data-user-edit-input]');
+      const hadEditFocus = Boolean(activeEditEl && document.activeElement === activeEditEl);
+      const savedSelStart = hadEditFocus ? activeEditEl.selectionStart : null;
+      const savedSelEnd = hadEditFocus ? activeEditEl.selectionEnd : null;
       setHtml(agentChatFeedEl, feedHtml);
-      agentChatFeedEl.scrollTop = agentChatFeedEl.scrollHeight;
+      if (editingUserMsg) {
+        const nextEditEl = agentChatFeedEl.querySelector('[data-user-edit-input]');
+        if (nextEditEl) {
+          nextEditEl.style.height = 'auto';
+          nextEditEl.style.height = `${Math.min(220, Math.max(44, nextEditEl.scrollHeight))}px`;
+          if (hadEditFocus) {
+            nextEditEl.focus();
+            if (savedSelStart != null && savedSelEnd != null) {
+              try { nextEditEl.setSelectionRange(savedSelStart, savedSelEnd); } catch (_) {}
+            }
+          }
+        }
+      }
+      if (wasNearBottom) {
+        agentFeedScrollEl.scrollTop = agentFeedScrollEl.scrollHeight;
+        agentStickToBottom = true;
+      }
+      if (agentScrollBottomBtn) {
+        const distFromBottom = agentFeedScrollEl.scrollHeight - agentFeedScrollEl.scrollTop - agentFeedScrollEl.clientHeight;
+        agentScrollBottomBtn.classList.toggle('hidden', distFromBottom <= 80);
+      }
+      const consoleBodyEl = agentChatFeedEl.querySelector('.agent-console-body');
+      if (consoleBodyEl && wasNearBottom) consoleBodyEl.scrollTop = consoleBodyEl.scrollHeight;
     }
 
     // 6. Pending Plan Preview Card
@@ -1994,14 +2833,23 @@
       agentPlanCardEl.classList.remove('hidden');
       agentPlanSummaryEl.textContent = st.pendingPlan.summary || 'Proposed changes';
       const opCount = (st.pendingPlan.operations || []).length;
-      agentPlanBadgeEl.textContent = `${plural(opCount, 'step')}${st.pendingPlan.isDestructive ? ' · edits existing files' : ''}`;
+      const planAdded = Math.max(0, Number(st.pendingPlan.linesAdded) || 0);
+      const planRemoved = Math.max(0, Number(st.pendingPlan.linesRemoved) || 0);
+      const planDiffTxt = (planAdded > 0 || planRemoved > 0) ? ` · +${planAdded} -${planRemoved}` : '';
+      agentPlanBadgeEl.textContent = `${plural(opCount, 'step')}${planDiffTxt}${st.pendingPlan.isDestructive ? ' · edits existing files' : ''}`;
       agentPlanBadgeEl.className = `sso-pill ${st.pendingPlan.isDestructive ? 'warn' : 'provider-ok'}`;
-      setHtml(agentPlanOpsEl, (st.pendingPlan.operations || []).map((op) => `
+      setHtml(agentPlanOpsEl, (st.pendingPlan.operations || []).map((op) => {
+        const oa = Math.max(0, Number(op.linesAdded) || 0);
+        const or = Math.max(0, Number(op.linesRemoved) || 0);
+        const oStats = (oa > 0 || or > 0)
+          ? ` <span class="agent-diff-stats mono-num"><span class="agent-diff-add-count">+${oa}</span> <span class="agent-diff-del-count">-${or}</span></span>`
+          : '';
+        return `
         <div class="agent-plan-op ${op.destructive ? 'destructive' : ''}">
-          <div class="agent-plan-op-label">${escapeHtml(op.label)}</div>
+          <div class="agent-plan-op-label">${escapeHtml(op.label)}${oStats}</div>
           ${op.diffPreview ? `<pre class="agent-diff-block">${renderDiffHtml(op.diffPreview)}</pre>` : ''}
-        </div>
-      `).join(''));
+        </div>`;
+      }).join(''));
     } else {
       agentPlanCardEl.classList.add('hidden');
     }
@@ -2010,7 +2858,7 @@
     if (st.pendingCommand) {
       agentCmdCardEl.classList.remove('hidden');
       agentCmdReasonEl.textContent = `${st.pendingCommand.reason || 'Run command'} · cwd: ${st.pendingCommand.cwd || ''}`;
-      agentCmdCodeEl.textContent = st.pendingCommand.command || '';
+      setHtml(agentCmdCodeEl, highlightShellCommand(st.pendingCommand.command || ''));
       renderCommandRisk(agentCmdRiskEl, st.pendingCommand.risk);
     } else {
       agentCmdCardEl.classList.add('hidden');
@@ -2026,53 +2874,475 @@
     }
 
     // 7. Composer controls
-    agentPromptInputEl.disabled = !hasDir || Boolean(st.busy);
-    agentPromptInputEl.placeholder = hasDir
-      ? `Ask about or change files in ${st.workspaceName || 'this folder'}`
-      : 'Choose a project folder to start';
+    const queuedAttachments = Array.isArray(st.queuedAttachments) ? st.queuedAttachments : [];
+    const hasConversation = Boolean(st.conversationId);
+    agentComposerPermissionSelect.value = permissionMode;
+    syncPermissionMenuUi(permissionMode, {
+      wrapEl: agentComposerPermWrapEl,
+      iconEl: agentComposerPermIconEl,
+      triggerEl: agentComposerPermTriggerEl,
+      menuEl: agentComposerPermMenuEl,
+      attrName: 'composer-perm'
+    });
+    agentComposerModeBtn.classList.toggle('is-active', directAgentEnabled);
+    agentComposerModeBtn.setAttribute('aria-pressed', String(directAgentEnabled));
+    agentComposerModeBtn.setAttribute('aria-label', directAgentEnabled
+      ? 'Pause Agent for direct chats'
+      : 'Resume Agent for direct chats');
+    agentComposerModeBtn.title = directAgentEnabled
+      ? 'Local Agent is on for direct AI chats. Click to pause it.'
+      : 'Local Agent is paused for direct AI chats. Click to resume it.';
+    agentPromptInputEl.disabled = !hasDir || !hasConversation; // stays enabled while busy so follow-ups can be queued
+    agentPromptInputEl.placeholder = !hasDir
+      ? 'Import a project folder to start...'
+      : (!hasConversation
+        ? 'Start a new conversation to chat...'
+        : (st.busy ? 'Queue a follow-up message...' : `Ask anything about ${st.workspaceName || 'this project'}...`));
+    const canAttachFiles = hasDir && hasConversation && !st.busy && st.transport !== 'api';
+    if (agentCtxFilesBtn) {
+      agentCtxFilesBtn.disabled = !canAttachFiles;
+      agentCtxFilesBtn.title = st.transport === 'api'
+        ? 'File uploads are available in Web AI mode'
+        : 'Attach files or paste images';
+    }
+    agentAttachBtn.title = 'Add context';
+    agentAttachmentListEl.classList.toggle('hidden', queuedAttachments.length === 0);
+    setHtml(agentAttachmentListEl, queuedAttachments.map((item) => {
+      const sizeLabel = formatBytesShort(item.bytes);
+      const label = `${item.filename} (${sizeLabel})`;
+      if (item.previewDataUrl) {
+        return `
+          <div class="agent-attachment-thumb" title="${escapeHtml(label)}">
+            <button class="agent-attachment-preview" type="button" data-agent-preview-attachment="${escapeHtml(item.id)}" aria-label="Preview ${escapeHtml(label)}">
+              <img src="${escapeHtml(item.previewDataUrl)}" alt="${escapeHtml(item.filename)}" />
+            </button>
+            <button class="agent-attachment-thumb-remove" type="button" data-agent-remove-attachment="${escapeHtml(item.id)}" aria-label="Remove ${escapeHtml(item.filename)}" title="Remove"${st.busy ? ' disabled' : ''}>
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>
+            </button>
+          </div>`;
+      }
+      return `
+        <div class="agent-attachment-pill" title="${escapeHtml(label)}">
+          <button class="agent-attachment-pill-open" type="button" data-agent-preview-attachment="${escapeHtml(item.id)}" aria-label="Preview ${escapeHtml(label)}">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3.75h8l4 4v12.5H6z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14 4v4h4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            <span class="agent-attachment-name">${escapeHtml(item.filename)}</span>
+          </button>
+          <button class="agent-attachment-remove" type="button" data-agent-remove-attachment="${escapeHtml(item.id)}" aria-label="Remove ${escapeHtml(item.filename)}" title="Remove"${st.busy ? ' disabled' : ''}>
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"/></svg>
+          </button>
+        </div>`;
+    }).join(''));
+    agentSendBtn.title = st.busy ? 'Queue message' : 'Send message';
+    agentSendBtn.setAttribute('aria-label', st.busy ? 'Queue message' : 'Send message');
     agentStopBtn.classList.toggle('hidden', !st.busy);
-    syncAgentSendButton();
+    const queuedMessages = Array.isArray(st.queuedMessages) ? st.queuedMessages : [];
+    if (agentQueueCardEl) {
+      agentQueueCardEl.classList.toggle('hidden', queuedMessages.length === 0);
+    }
+    if (agentQueueCountEl) {
+      agentQueueCountEl.textContent = String(queuedMessages.length);
+    }
+    setHtml(agentQueueListEl, queuedMessages.map((item) => `
+      <div class="agent-queue-row" title="${escapeHtml(item.text)}">
+        <span class="agent-queue-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none"><path d="M5 12h14M13 6l6 6-6 6" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <span class="agent-queue-text">${escapeHtml(String(item.text || ''))}</span>
+        <div class="agent-queue-actions">
+          <button class="agent-queue-icon-btn" type="button" data-agent-edit-queued="${escapeHtml(item.id)}" aria-label="Edit queued message" title="Edit in composer">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="m15 5 4 4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>
+          </button>
+          <button class="agent-queue-icon-btn" type="button" data-agent-remove-queued="${escapeHtml(item.id)}" aria-label="Delete queued message" title="Delete from queue">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3 6h18M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </button>
+        </div>
+      </div>
+    `).join(''));
+    if (agentComposerTrayEl) {
+      agentComposerTrayEl.classList.toggle('hidden', queuedAttachments.length === 0);
+    }
+    if (agentComposerBusyDotEl) {
+      agentComposerBusyDotEl.classList.toggle('hidden', !st.busy);
+    }
+    agentComposerHintEl.textContent = !hasDir
+      ? 'No folder'
+      : (!hasConversation
+        ? 'New chat needed'
+        : (st.busy ? (st.activity || 'Running...') : 'Enter'));
+    syncComposerSendState();
+  }
+
+  function syncComposerSendState() {
+    const hasDir = Boolean(agentState && agentState.workspaceDir);
+    const hasConversation = Boolean(agentState && agentState.conversationId);
+    const hasAttachments = Boolean(agentState && Array.isArray(agentState.queuedAttachments) && agentState.queuedAttachments.length > 0);
+    const hasText = Boolean(agentPromptInputEl && agentPromptInputEl.value.trim().length > 0);
+    const ready = hasDir && hasConversation && (hasText || hasAttachments);
+    agentSendBtn.disabled = !ready;
+    agentSendBtn.classList.toggle('is-ready', ready);
+  }
+
+  function formatRelativeAge(timestamp, now = Date.now()) {
+    const ts = Number(timestamp);
+    if (!Number.isFinite(ts) || ts <= 0) return '';
+    const diffSec = Math.max(0, Math.floor((now - ts) / 1000));
+    if (diffSec < 60) return 'now';
+    const diffMin = Math.floor(diffSec / 60);
+    if (diffMin < 60) return `${diffMin}m`;
+    const diffHr = Math.floor(diffMin / 60);
+    if (diffHr < 24) return `${diffHr}h`;
+    const diffDay = Math.floor(diffHr / 24);
+    if (diffDay < 30) return `${diffDay}d`;
+    const diffMo = Math.floor(diffDay / 30);
+    if (diffMo < 12) return `${diffMo}mo`;
+    return `${Math.floor(diffDay / 365)}y`;
+  }
+
+  function closeAgentRowMenus(exceptEl = null) {
+    if (!sidebarPaneAgent) return;
+    sidebarPaneAgent.querySelectorAll('details.agent-conversation-menu[open]').forEach((menu) => {
+      if (menu !== exceptEl) menu.open = false;
+    });
+  }
+
+  function renderAgentConversationRowHtml(c, p, st, { showProjectInTitle = false } = {}) {
+    const isActive = Boolean(p.active && c.id === st.conversationId);
+    const title = c.title || 'New conversation';
+    const isPinned = Boolean(c.pinned);
+    const count = Number(c.messageCount) || 0;
+    const age = formatRelativeAge(c.updatedAt);
+    const tooltip = [
+      title,
+      showProjectInTitle ? p.name : '',
+      count ? plural(count, 'message') : 'No messages yet'
+    ].filter(Boolean).join(' · ');
+    const badgeHtml = isActive
+      ? '<span class="agent-conv-active-dot" aria-label="Active"></span>'
+      : (age ? `<span class="agent-conv-age mono-num">${escapeHtml(age)}</span>` : '');
+    return `
+      <div class="agent-project-conversation ${isActive ? 'active' : ''}">
+        <button class="agent-conversation-row ${isActive ? 'active' : ''}" data-agent-open-conversation="${escapeHtml(c.id)}" data-agent-conversation-dir="${escapeHtml(p.dir)}" type="button" title="${escapeHtml(tooltip)}" aria-current="${isActive ? 'page' : 'false'}" ${st.busy || !p.exists ? 'disabled' : ''}>
+          <span class="agent-conversation-title">${escapeHtml(title)}</span>
+          ${badgeHtml}
+        </button>
+        <div class="agent-row-actions">
+          <details class="agent-conversation-menu">
+            <summary class="agent-row-icon-btn" title="Conversation actions" aria-label="Conversation actions">${ICONS.dotsVertical}</summary>
+            <div class="agent-conversation-menu-items">
+              <button type="button" data-agent-pin-conversation="${escapeHtml(c.id)}" data-agent-conversation-dir="${escapeHtml(p.dir)}" data-agent-pin-next="${isPinned ? '0' : '1'}">${isPinned ? 'Unpin' : 'Pin'}</button>
+              <button type="button" data-agent-rename-conversation="${escapeHtml(c.id)}" data-agent-conversation-dir="${escapeHtml(p.dir)}" data-agent-conversation-title="${escapeHtml(title)}" ${st.busy ? 'disabled' : ''}>Rename</button>
+              <button class="danger" type="button" data-agent-delete-conversation="${escapeHtml(c.id)}" data-agent-conversation-dir="${escapeHtml(p.dir)}" data-agent-conversation-title="${escapeHtml(title)}" ${st.busy ? 'disabled' : ''}>Delete</button>
+            </div>
+          </details>
+        </div>
+      </div>`;
+  }
+
+  function getCollapsedProjects() {
+    try { return new Set(JSON.parse(localStorage.getItem('aihub.collapsedProjects') || '[]')); } catch (_) { return new Set(); }
+  }
+
+  function saveCollapsedProjects(set) {
+    try { localStorage.setItem('aihub.collapsedProjects', JSON.stringify([...set])); } catch (_) {}
+  }
+
+  let agentFolderDialogOpen = false;
+  function renderAgentSidebarProjects(st) {
+    // The engine card is an empty bar in plain direct mode, so hide it unless it has controls
+    const treeEl = $('agent-projects-tree');
+    const pinnedSectionEl = $('agent-pinned-section');
+    const pinnedListEl = $('agent-pinned-list');
+    const pinnedSortBtn = $('btn-agent-pinned-sort');
+    if (!treeEl) return;
+
+    const projects = Array.isArray(st.projects) ? st.projects : [];
+    const query = agentSidebarSearch.trim().toLowerCase();
+
+    if (pinnedSortBtn) {
+      pinnedSortBtn.title = agentPinnedSort === 'alpha' ? 'Sort pinned: A–Z (click for Recent)' : 'Sort pinned: Recent (click for A–Z)';
+    }
+
+    // Pinned section across all projects
+    if (pinnedSectionEl && pinnedListEl) {
+      const pinnedItems = [];
+      for (const p of projects) {
+        for (const c of (p.conversations || [])) {
+          if (!c.pinned) continue;
+          if (query) {
+            const hay = `${c.title || ''} ${p.name || ''}`.toLowerCase();
+            if (!hay.includes(query)) continue;
+          }
+          pinnedItems.push({ c, p });
+        }
+      }
+      if (agentPinnedSort === 'alpha') {
+        pinnedItems.sort((a, b) => String(a.c.title || '').localeCompare(String(b.c.title || '')));
+      } else {
+        pinnedItems.sort((a, b) => (Number(b.c.updatedAt) || 0) - (Number(a.c.updatedAt) || 0));
+      }
+      pinnedSectionEl.classList.toggle('hidden', pinnedItems.length === 0);
+      setHtml(
+        pinnedListEl,
+        pinnedItems.map(({ c, p }) => renderAgentConversationRowHtml(c, p, st, { showProjectInTitle: true })).join('')
+      );
+    }
+
+    if (projects.length === 0) {
+      setHtml(treeEl, '<div class="agent-conversations-empty">No project folders yet. Click the folder icon above to import one.</div>');
+      return;
+    }
+
+    const collapsed = getCollapsedProjects();
+    const filteredProjects = query
+      ? projects.map((p) => {
+        const nameMatch = String(p.name || '').toLowerCase().includes(query);
+        const matchingConvs = (p.conversations || []).filter((c) => String(c.title || '').toLowerCase().includes(query));
+        if (!nameMatch && matchingConvs.length === 0) return null;
+        return { ...p, _visibleConvs: nameMatch ? (p.conversations || []) : matchingConvs, _forceOpen: true };
+      }).filter(Boolean)
+      : projects.map((p) => ({ ...p, _visibleConvs: p.conversations || [], _forceOpen: false }));
+
+    if (filteredProjects.length === 0) {
+      setHtml(treeEl, '<div class="agent-conversations-empty">No matching projects or conversations.</div>');
+      return;
+    }
+
+    setHtml(treeEl, filteredProjects.map((p) => {
+      const isOpen = p._forceOpen || !collapsed.has(p.dir);
+      const visibleConvs = p._visibleConvs;
+      const rows = visibleConvs.length === 0
+        ? '<div class="agent-conversations-empty agent-conversations-empty-indent">No conversations yet.</div>'
+        : visibleConvs.map((c) => renderAgentConversationRowHtml(c, p, st)).join('');
+      return `
+        <div class="agent-project ${isOpen ? 'open' : ''} ${p.active ? 'active' : ''}">
+          <div class="agent-project-head">
+            <button class="agent-project-toggle" data-agent-toggle-project="${escapeHtml(p.dir)}" type="button" aria-expanded="${isOpen}" title="${escapeHtml(p.dir)}">
+              <span class="agent-project-icon" aria-hidden="true">${isOpen ? ICONS.folderOpen : ICONS.folder}</span>
+              <span class="agent-project-name">${escapeHtml(p.name)}</span>
+              ${p.exists ? '' : '<span class="status-tag signedout">Missing</span>'}
+            </button>
+            <div class="agent-row-actions">
+              <details class="agent-conversation-menu">
+                <summary class="agent-row-icon-btn" title="Project actions" aria-label="Project actions">${ICONS.dotsVertical}</summary>
+                <div class="agent-conversation-menu-items">
+                  <button type="button" data-agent-project-new="${escapeHtml(p.dir)}" ${st.busy || !p.exists ? 'disabled' : ''}>New conversation</button>
+                  ${p.active && p.exists ? '<button type="button" data-agent-action="open-explorer">Open folder</button>' : ''}
+                  ${p.active ? '<button type="button" data-agent-action="refresh">Rescan project</button><button type="button" data-agent-action="close-dir">Close project</button>' : ''}
+                  <button class="danger" type="button" data-agent-remove-dir="${escapeHtml(p.dir)}">Remove project</button>
+                </div>
+              </details>
+              <button class="agent-row-icon-btn" data-agent-project-new="${escapeHtml(p.dir)}" type="button" title="New conversation in ${escapeHtml(p.name)}" aria-label="New conversation in ${escapeHtml(p.name)}" ${st.busy || !p.exists ? 'disabled' : ''}>${ICONS.plus}</button>
+            </div>
+          </div>
+          <div class="agent-project-body">${rows}</div>
+        </div>`;
+    }).join(''));
+  }
+
+  async function handleProjectTreeClick(e) {
+    const toggleEl = e.target.closest('[data-agent-toggle-project]');
+    if (toggleEl) {
+      const dir = toggleEl.dataset.agentToggleProject;
+      const collapsed = getCollapsedProjects();
+      if (collapsed.has(dir)) collapsed.delete(dir); else collapsed.add(dir);
+      saveCollapsedProjects(collapsed);
+      if (agentState) renderAgentSidebarProjects(agentState);
+      return true;
+    }
+
+    const pinEl = e.target.closest('[data-agent-pin-conversation]');
+    if (pinEl) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeAgentRowMenus();
+      const nextPinned = pinEl.dataset.agentPinNext === '1';
+      const res = await window.aiHub.agentPinConversation(
+        pinEl.dataset.agentPinConversation,
+        pinEl.dataset.agentConversationDir,
+        nextPinned
+      );
+      if (res && res.state) agentState = res.state;
+      renderAgentUi();
+      showToast(
+        res && res.ok ? (nextPinned ? 'Conversation pinned' : 'Conversation unpinned') : ((res && res.error) || 'Could not update pin state.'),
+        res && res.ok ? 'success' : 'warning'
+      );
+      return true;
+    }
+
+    const renameEl = e.target.closest('[data-agent-rename-conversation]');
+    if (renameEl) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeAgentRowMenus();
+      if (renameEl.disabled) return true;
+      const currentTitle = renameEl.dataset.agentConversationTitle || '';
+      const title = window.prompt('Rename conversation', currentTitle);
+      if (title === null) return true;
+      const res = await window.aiHub.agentRenameConversation(
+        renameEl.dataset.agentRenameConversation,
+        renameEl.dataset.agentConversationDir,
+        title
+      );
+      if (res && res.state) agentState = res.state;
+      renderAgentUi();
+      showToast(res && res.ok ? 'Conversation renamed' : ((res && res.error) || 'Could not rename conversation.'), res && res.ok ? 'success' : 'warning');
+      return true;
+    }
+
+    const deleteEl = e.target.closest('[data-agent-delete-conversation]');
+    if (deleteEl) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeAgentRowMenus();
+      if (deleteEl.disabled) return true;
+      const title = deleteEl.dataset.agentConversationTitle || 'this conversation';
+      if (!window.confirm(`Delete "${title}"? This cannot be undone.`)) return true;
+      const res = await window.aiHub.agentDeleteConversation(
+        deleteEl.dataset.agentDeleteConversation,
+        deleteEl.dataset.agentConversationDir
+      );
+      if (res && res.state) agentState = res.state;
+      agentStreamingText = '';
+      renderAgentUi();
+      showToast(res && res.ok ? 'Conversation deleted' : ((res && res.error) || 'Could not delete conversation.'), res && res.ok ? 'success' : 'warning');
+      return true;
+    }
+
+    const newEl = e.target.closest('[data-agent-project-new]');
+    const openEl = newEl ? null : e.target.closest('[data-agent-open-conversation]');
+    if (!newEl && !openEl) return false;
+    closeAgentRowMenus();
+    if ((newEl || openEl).disabled) return true;
+    const dir = newEl ? newEl.dataset.agentProjectNew : openEl.dataset.agentConversationDir;
+    if (newEl) {
+      const collapsed = getCollapsedProjects();
+      collapsed.delete(dir);
+      saveCollapsedProjects(collapsed);
+    }
+    try {
+      const res = newEl
+        ? await window.aiHub.agentNewConversation(dir)
+        : await window.aiHub.agentSelectConversation(openEl.dataset.agentOpenConversation, dir);
+      if (res && res.state) agentState = res.state;
+      agentStreamingText = '';
+      renderAgentUi();
+      if (!res || !res.ok) {
+        showToast((res && res.error) || 'Could not open that project conversation.', 'warning');
+      } else if (res.warning) {
+        showToast(res.warning, 'warning');
+      } else if (newEl) {
+        agentPromptInputEl.focus();
+      }
+    } catch (err) {
+      showToast(`Could not switch conversation: ${err instanceof Error ? err.message : String(err)}`, 'warning');
+    }
+    return true;
   }
 
   async function pickAgentDirectory() {
-    const res = await window.aiHub.agentPickDirectory();
-    if (res && !res.canceled) {
+    if (agentFolderDialogOpen) return;
+    agentFolderDialogOpen = true;
+    const importButton = $('btn-agent-pick-dir');
+    if (importButton) importButton.disabled = true;
+    try {
+      const res = await window.aiHub.agentPickDirectory();
+      if (!res || res.canceled) return;
       if (res.ok && res.state) {
         agentState = res.state;
         agentStreamingText = '';
         renderAgentUi();
-        showToast(`Project folder set to ${res.state.workspaceName}`, 'success');
-      } else if (res.error) {
-        showToast(res.error, 'warning');
+        showToast(res.warning || `Project folder set to ${res.state.workspaceName}`, res.warning ? 'warning' : 'success');
+      } else {
+        showToast((res && res.error) || 'Could not import that project folder.', 'warning');
       }
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      showToast(`Could not import project folder: ${message}`, 'warning');
+    } finally {
+      agentFolderDialogOpen = false;
+      if (importButton) importButton.disabled = false;
     }
   }
 
-  // Send shows only when there is something to send
-  function syncAgentSendButton() {
-    const st = agentState || {};
-    const canSend = Boolean(st.workspaceDir) && !st.busy && agentPromptInputEl.value.trim().length > 0;
-    agentSendBtn.classList.toggle('hidden', !canSend);
+  function readBlobAsDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(reader.error || new Error('Could not read the pasted image.'));
+      reader.readAsDataURL(blob);
+    });
   }
 
-  function fitAgentPromptHeight() {
+  function createPastedImagePreview(dataUrl) {
+    return new Promise((resolve) => {
+      const image = new Image();
+      image.onload = () => {
+        try {
+          const maxBytes = 512 * 1024;
+          let scale = Math.min(1, 960 / image.naturalWidth, 720 / image.naturalHeight);
+          const canvas = document.createElement('canvas');
+          const context = canvas.getContext('2d');
+          if (!context || !image.naturalWidth || !image.naturalHeight) {
+            resolve(null);
+            return;
+          }
+          for (let attempt = 0; attempt < 4; attempt++) {
+            canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+            canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+            context.clearRect(0, 0, canvas.width, canvas.height);
+            context.drawImage(image, 0, 0, canvas.width, canvas.height);
+            const pngUrl = canvas.toDataURL('image/png');
+            if (pngUrl.length <= maxBytes) {
+              resolve(pngUrl);
+              return;
+            }
+            const jpegUrl = canvas.toDataURL('image/jpeg', attempt === 0 ? 0.84 : 0.72);
+            if (jpegUrl.length <= maxBytes) {
+              resolve(jpegUrl);
+              return;
+            }
+            scale *= 0.72;
+          }
+          resolve(null);
+        } catch (err) {
+          console.warn(`[Agent] Could not create a pasted image preview: ${err.message}`);
+          resolve(null);
+        }
+      };
+      image.onerror = () => resolve(null);
+      image.src = dataUrl;
+    });
+  }
+
+  function resizeComposerInput() {
+    if (!agentPromptInputEl) return;
     agentPromptInputEl.style.height = 'auto';
-    agentPromptInputEl.style.height = `${Math.min(agentPromptInputEl.scrollHeight, 160)}px`;
+    const next = Math.min(160, Math.max(44, agentPromptInputEl.scrollHeight));
+    agentPromptInputEl.style.height = `${next}px`;
   }
 
   async function sendAgentPrompt(overrideText = null) {
-    const text = (overrideText != null ? overrideText : agentPromptInputEl.value).trim();
+    const queuedAttachments = (agentState && Array.isArray(agentState.queuedAttachments))
+      ? agentState.queuedAttachments
+      : [];
+    const draft = (overrideText != null ? overrideText : agentPromptInputEl.value).trim();
+    const text = draft || (queuedAttachments.length > 0
+      ? `Please review the attached file${queuedAttachments.length === 1 ? '' : 's'}: ${queuedAttachments.map((item) => item.filename).join(', ')}.`
+      : '');
     if (!text) return;
     if (overrideText == null) {
       agentPromptInputEl.value = '';
-      fitAgentPromptHeight();
-      syncAgentSendButton();
+      resizeComposerInput();
+      syncComposerSendState();
     }
+    agentStickToBottom = true;
     agentStreamingText = '';
     const res = await window.aiHub.agentSendPrompt(text);
     if (res && res.state) agentState = res.state;
     agentStreamingText = '';
     renderAgentUi();
+    if (res && res.queued) showToast('Queued - it will send when the agent finishes.', 'info');
     if (res && !res.ok && res.error && res.error !== 'Cancelled') {
       showToast(res.error, 'warning');
     }
@@ -2163,16 +3433,431 @@
   });
 
   $('btn-agent-pick-dir').addEventListener('click', pickAgentDirectory);
+  $('btn-agent-configure-api').addEventListener('click', openAgentApiModal);
+  btnAgentUseWebAi.addEventListener('click', async () => {
+    agentState = await window.aiHub.agentUpdateConfig({ transport: 'webview' });
+    agentSplitWebView = true;
+    renderAgentUi();
+    requestAnimationFrame(syncStageBounds);
+  });
+
+  $('btn-agent-new-conversation').addEventListener('click', async () => {
+    closeAgentRowMenus();
+    const projects = agentState && Array.isArray(agentState.projects) ? agentState.projects : [];
+    const target = projects.find((p) => p.active && p.exists) || projects.find((p) => p.exists) || null;
+    if (!target) {
+      await pickAgentDirectory();
+      return;
+    }
+    if (agentState && agentState.busy) {
+      showToast('Wait for the current conversation to finish first.', 'info');
+      return;
+    }
+    const collapsed = getCollapsedProjects();
+    collapsed.delete(target.dir);
+    saveCollapsedProjects(collapsed);
+    try {
+      const res = await window.aiHub.agentNewConversation(target.dir);
+      if (res && res.state) agentState = res.state;
+      agentStreamingText = '';
+      renderAgentUi();
+      if (!res || !res.ok) {
+        showToast((res && res.error) || 'Could not start a new conversation.', 'warning');
+      } else {
+        if (res.warning) showToast(res.warning, 'warning');
+        agentPromptInputEl.focus();
+      }
+    } catch (err) {
+      showToast(`Could not start conversation: ${err instanceof Error ? err.message : String(err)}`, 'warning');
+    }
+  });
+
+  const agentSearchToggleBtn = $('btn-agent-search-toggle');
+  const agentSearchWrapEl = $('agent-sidebar-search-wrap');
+  const agentSearchInputEl = $('agent-sidebar-search');
+  if (agentSearchToggleBtn && agentSearchWrapEl && agentSearchInputEl) {
+    agentSearchToggleBtn.addEventListener('click', () => {
+      const opening = agentSearchWrapEl.classList.contains('hidden');
+      agentSearchWrapEl.classList.toggle('hidden', !opening);
+      agentSearchToggleBtn.setAttribute('aria-expanded', String(opening));
+      agentSearchToggleBtn.classList.toggle('active', opening);
+      if (opening) {
+        agentSearchInputEl.focus();
+      } else if (agentSidebarSearch) {
+        agentSidebarSearch = '';
+        agentSearchInputEl.value = '';
+        if (agentState) renderAgentSidebarProjects(agentState);
+      }
+    });
+    agentSearchInputEl.addEventListener('input', () => {
+      agentSidebarSearch = agentSearchInputEl.value;
+      if (agentState) renderAgentSidebarProjects(agentState);
+    });
+    agentSearchInputEl.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        agentSidebarSearch = '';
+        agentSearchInputEl.value = '';
+        agentSearchWrapEl.classList.add('hidden');
+        agentSearchToggleBtn.setAttribute('aria-expanded', 'false');
+        agentSearchToggleBtn.classList.remove('active');
+        if (agentState) renderAgentSidebarProjects(agentState);
+        agentSearchToggleBtn.focus();
+      }
+    });
+  }
+
+  $('btn-agent-pinned-sort').addEventListener('click', () => {
+    agentPinnedSort = agentPinnedSort === 'recent' ? 'alpha' : 'recent';
+    try { localStorage.setItem('aihub.agentPinnedSort', agentPinnedSort); } catch (_) {}
+    if (agentState) renderAgentSidebarProjects(agentState);
+  });
+
+  $('btn-agent-open-settings').addEventListener('click', () => {
+    $('btn-open-settings').click();
+  });
+
+  sidebarPaneAgent.addEventListener('toggle', (e) => {
+    const target = e.target;
+    if (target && target.matches && target.matches('details.agent-conversation-menu') && target.open) {
+      closeAgentRowMenus(target);
+    }
+  }, true);
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('details.agent-conversation-menu')) closeAgentRowMenus();
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeAgentRowMenus();
+  });
+  if (agentContextMenuEl) {
+    agentContextMenuEl.addEventListener('toggle', () => {
+      if (agentContextMenuEl.open && agentComposerPermMenuEl) agentComposerPermMenuEl.open = false;
+    });
+    agentContextMenuEl.addEventListener('click', async (event) => {
+      const actionBtn = event.target.closest('[data-context-action]');
+      if (!actionBtn || actionBtn.disabled) return;
+      const action = actionBtn.dataset.contextAction;
+      agentContextMenuEl.open = false;
+      if (action === 'files') {
+        const res = await window.aiHub.agentPickAttachments();
+        if (res && res.state) agentState = res.state;
+        renderAgentUi();
+        if (res && !res.canceled && !res.ok && res.error) showToast(res.error, 'warning');
+      } else if (action === 'folder') {
+        await pickAgentDirectory();
+      }
+    });
+    document.addEventListener('click', (e) => {
+      if (agentContextMenuEl.open && !e.target.closest('#agent-context-menu')) {
+        agentContextMenuEl.open = false;
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && agentContextMenuEl.open) {
+        agentContextMenuEl.open = false;
+      }
+    });
+  }
+  agentAttachmentListEl.addEventListener('click', async (event) => {
+    const previewBtn = event.target.closest('[data-agent-preview-attachment]');
+    if (previewBtn) {
+      const attachment = (agentState && agentState.queuedAttachments || [])
+        .find((item) => item.id === previewBtn.dataset.agentPreviewAttachment);
+      if (!attachment) return;
+      agentAttachmentPreviewDetailsEl.textContent = `${attachment.filename} · ${formatBytesShort(attachment.bytes)}`;
+      const hasImagePreview = Boolean(attachment.previewDataUrl);
+      agentAttachmentPreviewImageEl.classList.toggle('hidden', !hasImagePreview);
+      agentAttachmentPreviewFileEl.classList.toggle('hidden', hasImagePreview);
+      agentAttachmentPreviewImageEl.src = hasImagePreview ? attachment.previewDataUrl : '';
+      agentAttachmentPreviewFileEl.innerHTML = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3.75h8l4 4v12.5H6z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M14 4v4h4M9 13h6M9 16h6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
+      agentAttachmentPreviewRemoveBtn.dataset.attachmentId = attachment.id;
+      agentAttachmentPreviewRemoveBtn.disabled = Boolean(agentState.busy);
+      openModal('modal-agent-attachment-preview');
+      return;
+    }
+    const removeBtn = event.target.closest('[data-agent-remove-attachment]');
+    if (!removeBtn) return;
+    const res = await window.aiHub.agentRemoveAttachment(removeBtn.dataset.agentRemoveAttachment);
+    if (res && res.state) agentState = res.state;
+    renderAgentUi();
+  });
+  agentAttachmentPreviewRemoveBtn.addEventListener('click', async () => {
+    const id = agentAttachmentPreviewRemoveBtn.dataset.attachmentId;
+    closeModal();
+    const res = await window.aiHub.agentRemoveAttachment(id);
+    if (res && res.state) agentState = res.state;
+    renderAgentUi();
+  });
+  async function attachImageFiles(images) {
+    if (!images || images.length === 0) return;
+    if (!agentState || !agentState.workspaceDir) {
+      showToast('Select a project folder before attaching images.', 'warning');
+      return;
+    }
+    if (agentState.transport === 'api') {
+      showToast('Image uploads are available in Web AI mode.', 'warning');
+      return;
+    }
+    if (images.length > 8 || images.reduce((sum, image) => sum + image.size, 0) > 25 * 1024 * 1024) {
+      showToast('Attach up to 8 images with a combined size of 25 MB or less.', 'warning');
+      return;
+    }
+
+    try {
+      const imagePayloads = await Promise.all(images.map(async (image) => {
+        const dataUrl = await readBlobAsDataUrl(image);
+        const match = dataUrl.match(/^data:(image\/[a-z0-9.+-]+);base64,(.+)$/i);
+        if (!match) throw new Error('Could not read one of the images.');
+        return {
+          mimeType: match[1].toLowerCase(),
+          base64Data: match[2],
+          previewDataUrl: await createPastedImagePreview(dataUrl)
+        };
+      }));
+      const res = await window.aiHub.agentQueuePastedImages(imagePayloads);
+      if (res && res.state) agentState = res.state;
+      renderAgentUi();
+      if (res && !res.ok && res.error) showToast(res.error, 'warning');
+      if (res && res.ok) {
+        const queuedImages = (agentState && agentState.queuedAttachments || []).slice(-imagePayloads.length);
+        if (queuedImages.some((item) => !item.previewDataUrl)) {
+          showToast('Image attached, but its preview could not be generated.', 'warning');
+        }
+      }
+    } catch (err) {
+      showToast(err.message || 'Could not attach the image.', 'warning');
+    }
+  }
+
+  agentPromptInputEl.addEventListener('paste', async (event) => {
+    const items = Array.from((event.clipboardData && event.clipboardData.items) || []);
+    let images = items
+      .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+    if (images.length === 0 && event.clipboardData && event.clipboardData.files) {
+      images = Array.from(event.clipboardData.files).filter((file) => file && String(file.type || '').startsWith('image/'));
+    }
+    if (images.length === 0) return;
+
+    event.preventDefault();
+    await attachImageFiles(images);
+  });
+
+  const agentComposerBoxEl = document.querySelector('.agent-composer-box');
+  if (agentComposerBoxEl) {
+    let dragDepth = 0;
+    const hasFiles = (e) => Boolean(e.dataTransfer && Array.from(e.dataTransfer.types || []).includes('Files'));
+    agentComposerBoxEl.addEventListener('dragenter', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth += 1;
+      agentComposerBoxEl.classList.add('is-dragover');
+    });
+    agentComposerBoxEl.addEventListener('dragover', (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+      agentComposerBoxEl.classList.add('is-dragover');
+    });
+    agentComposerBoxEl.addEventListener('dragleave', () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) agentComposerBoxEl.classList.remove('is-dragover');
+    });
+    agentComposerBoxEl.addEventListener('drop', async (e) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      dragDepth = 0;
+      agentComposerBoxEl.classList.remove('is-dragover');
+      const dropped = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+      const images = dropped.filter((f) => f && String(f.type || '').startsWith('image/'));
+      const nonImages = dropped.filter((f) => f && !String(f.type || '').startsWith('image/'));
+      if (images.length > 0) await attachImageFiles(images);
+      if (nonImages.length > 0) {
+        showToast('Use + → Files to attach non-image files.', 'info');
+      }
+    });
+  }
   agentSendBtn.addEventListener('click', () => sendAgentPrompt());
   agentStopBtn.addEventListener('click', async () => {
     agentState = await window.aiHub.agentStopRun();
     agentStreamingText = '';
     renderAgentUi();
   });
-  $('btn-agent-reset').addEventListener('click', async () => {
-    agentState = await window.aiHub.agentResetChat();
-    agentStreamingText = '';
+  {
+    const gearBtn = $('btn-agent-settings-gear');
+    const togglesPanel = document.querySelector('.agent-roster-toggles');
+    if (gearBtn && togglesPanel) {
+      const setOpen = (on) => {
+        togglesPanel.classList.toggle('open', on);
+        gearBtn.setAttribute('aria-expanded', String(on));
+      };
+      gearBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        setOpen(!togglesPanel.classList.contains('open'));
+      });
+      document.addEventListener('click', (e) => {
+        if (!togglesPanel.contains(e.target)) setOpen(false);
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') setOpen(false);
+      });
+    }
+  }
+  agentChatFeedEl.addEventListener('toggle', (e) => {
+    const d = e.target;
+    if (!d || !d.classList || !d.classList.contains('agent-cmd-box')) return;
+    const k = d.getAttribute('data-cmd-key');
+    if (d.open) agentOpenCmds.add(k); else agentOpenCmds.delete(k);
+  }, true);
+  agentFeedScrollEl.addEventListener('scroll', () => {
+    const dist = agentFeedScrollEl.scrollHeight - agentFeedScrollEl.scrollTop - agentFeedScrollEl.clientHeight;
+    agentStickToBottom = dist <= 80;
+    if (agentScrollBottomBtn) {
+      agentScrollBottomBtn.classList.toggle('hidden', agentStickToBottom);
+    }
+  });
+  if (agentScrollBottomBtn) {
+    agentScrollBottomBtn.addEventListener('click', () => {
+      agentStickToBottom = true;
+      agentFeedScrollEl.scrollTop = agentFeedScrollEl.scrollHeight;
+      agentScrollBottomBtn.classList.add('hidden');
+    });
+  }
+  async function submitEditedUserPrompt() {
+    if (!editingUserMsg || editingUserMsg.saving) return;
+    if (!window.aiHub.agentEditMessage) return;
+    const text = String(editingUserMsg.draft || '').trim();
+    if (!text) {
+      showToast('Prompt cannot be empty', 'warning');
+      return;
+    }
+    const target = {
+      messageId: editingUserMsg.messageId || null,
+      userOrdinal: editingUserMsg.userOrdinal,
+      text
+    };
+    editingUserMsg = { ...editingUserMsg, saving: true };
     renderAgentUi();
+    agentStickToBottom = true;
+    agentStreamingText = '';
+    try {
+      const res = await window.aiHub.agentEditMessage(target);
+      if (res && res.state) agentState = res.state;
+      if (res && res.ok) {
+        editingUserMsg = null;
+      } else {
+        editingUserMsg = editingUserMsg ? { ...editingUserMsg, saving: false } : null;
+        const rawErr = res && res.error ? res.error : 'Could not edit prompt.';
+        const errMsg = /No handler registered for 'agent:edit-message'/i.test(rawErr)
+          ? 'Editing prompts needs a full app restart (close and run npm start).'
+          : rawErr;
+        showToast(errMsg, 'warning');
+      }
+    } catch (err) {
+      editingUserMsg = editingUserMsg ? { ...editingUserMsg, saving: false } : null;
+      const rawErr = err instanceof Error ? err.message : String(err);
+      const errMsg = /No handler registered for 'agent:edit-message'/i.test(rawErr)
+        ? 'Editing prompts needs a full app restart (close and run npm start).'
+        : rawErr;
+      showToast(errMsg, 'warning');
+    }
+    renderAgentUi();
+  }
+
+  agentChatFeedEl.addEventListener('input', (e) => {
+    const editInput = e.target.closest('[data-user-edit-input]');
+    if (!editInput || !editingUserMsg) return;
+    editingUserMsg.draft = editInput.value;
+    editInput.style.height = 'auto';
+    editInput.style.height = `${Math.min(220, Math.max(44, editInput.scrollHeight))}px`;
+  });
+  agentChatFeedEl.addEventListener('keydown', (e) => {
+    const editInput = e.target.closest('[data-user-edit-input]');
+    if (!editInput || !editingUserMsg) return;
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      editingUserMsg = null;
+      renderAgentUi();
+      return;
+    }
+    if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      e.stopPropagation();
+      submitEditedUserPrompt();
+    }
+  });
+  agentChatFeedEl.addEventListener('click', (e) => {
+    const editBtn = e.target.closest('[data-user-edit-btn]');
+    if (editBtn) {
+      e.preventDefault();
+      if (agentState && agentState.busy) {
+        showToast('Wait for the current response to finish before editing', 'warning');
+        return;
+      }
+      const msgId = editBtn.getAttribute('data-user-msg-id') || '';
+      const ordRaw = editBtn.getAttribute('data-user-ordinal');
+      const userOrdinal = ordRaw !== null && ordRaw !== '' ? Number(ordRaw) : null;
+      const draft = editBtn.getAttribute('data-user-msg-text') || '';
+      editingUserMsg = {
+        key: msgId || `ord_${userOrdinal}`,
+        messageId: msgId || null,
+        userOrdinal: Number.isInteger(userOrdinal) ? userOrdinal : null,
+        draft,
+        saving: false
+      };
+      renderAgentUi();
+      const inputEl = agentChatFeedEl.querySelector('[data-user-edit-input]');
+      if (inputEl) {
+        inputEl.style.height = 'auto';
+        inputEl.style.height = `${Math.min(220, Math.max(44, inputEl.scrollHeight))}px`;
+        inputEl.focus();
+        try { inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length); } catch (_) {}
+      }
+      return;
+    }
+    if (e.target.closest('[data-user-edit-cancel]')) {
+      e.preventDefault();
+      editingUserMsg = null;
+      renderAgentUi();
+      return;
+    }
+    if (e.target.closest('[data-user-edit-save]')) {
+      e.preventDefault();
+      submitEditedUserPrompt();
+      return;
+    }
+    const cmdCopyBtn = e.target.closest('[data-cmd-copy]');
+    if (cmdCopyBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const text = cmdCopyBtn.getAttribute('data-cmd-copy') || '';
+      navigator.clipboard.writeText(text).then(() => {
+        cmdCopyBtn.classList.add('is-copied');
+        setTimeout(() => cmdCopyBtn.classList.remove('is-copied'), 1200);
+      }).catch(() => {});
+      return;
+    }
+    const msgCopyBtn = e.target.closest('[data-msg-copy]');
+    if (msgCopyBtn) {
+      e.preventDefault();
+      const text = msgCopyBtn.getAttribute('data-msg-copy') || '';
+      navigator.clipboard.writeText(text).then(() => {
+        msgCopyBtn.classList.add('is-copied');
+        setTimeout(() => msgCopyBtn.classList.remove('is-copied'), 1200);
+      }).catch(() => {});
+      return;
+    }
+    const btn = e.target.closest('[data-code-copy]');
+    if (!btn) return;
+    const codeEl = btn.closest('.code-box') && btn.closest('.code-box').querySelector('code');
+    if (!codeEl) return;
+    navigator.clipboard.writeText(codeEl.textContent).then(() => {
+      btn.textContent = 'Copied';
+      setTimeout(() => { btn.textContent = 'Copy'; }, 1200);
+    }).catch(() => {});
   });
   agentToggleSplitBtn.addEventListener('click', () => {
     agentSplitWebView = !agentSplitWebView;
@@ -2184,20 +3869,16 @@
     renderAgentUi();
     requestAnimationFrame(syncStageBounds);
   });
-  async function handleAgentFreshChatClick() {
-    const res = await window.aiHub.agentFreshChat();
-    if (res && res.state) agentState = res.state;
-    agentStreamingText = '';
-    renderAgentUi();
-    showToast('Started fresh chat — next turn re-syncs files from disk with minimal tokens', 'success');
-  }
-  agentFreshChatBtn.addEventListener('click', handleAgentFreshChatClick);
-  btnAgentTopFreshChat.addEventListener('click', handleAgentFreshChatClick);
-  btnAgentTopSwitchLayout.addEventListener('click', async () => {
-    agentSplitWebView = true;
-    agentState = await window.aiHub.agentUpdateConfig({ layoutMode: 'split' });
-    renderAgentUi();
-    requestAnimationFrame(syncStageBounds);
+  agentChatModeToggleBtn.addEventListener('click', async () => {
+    try {
+      agentSplitWebView = false;
+      agentState = await window.aiHub.agentUpdateConfig({ layoutMode: 'split' });
+      renderAgentUi();
+      requestAnimationFrame(syncStageBounds);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      showToast(`Could not open Agent chat: ${message}`, 'warning');
+    }
   });
   agentOutgoingToggleBtn.addEventListener('click', () => {
     agentOutgoingOpen = !agentOutgoingOpen;
@@ -2234,13 +3915,43 @@
     agentState = await window.aiHub.agentUpdateConfig({ tokenSaver: chkAgentTokenSaver.checked });
     renderAgentUi();
   });
-  chkAgentAutoApply.addEventListener('change', async () => {
-    agentState = await window.aiHub.agentUpdateConfig({ autoApplySafeEdits: chkAgentAutoApply.checked });
-    renderAgentUi();
-  });
   chkAgentWatchDirect.addEventListener('change', async () => {
     agentState = await window.aiHub.agentUpdateConfig({ watchDirectChat: chkAgentWatchDirect.checked });
     renderAgentUi();
+  });
+  agentComposerPermissionSelect.addEventListener('change', async () => {
+    agentState = await window.aiHub.agentUpdateConfig({ permissionMode: agentComposerPermissionSelect.value });
+    renderAgentUi();
+  });
+  if (agentComposerPermMenuEl) {
+    agentComposerPermMenuEl.addEventListener('toggle', () => {
+      if (agentComposerPermMenuEl.open && agentContextMenuEl) agentContextMenuEl.open = false;
+    });
+    agentComposerPermMenuEl.addEventListener('click', async (e) => {
+      const opt = e.target.closest('[data-composer-perm]');
+      if (!opt) return;
+      const nextMode = opt.dataset.composerPerm;
+      agentComposerPermMenuEl.open = false;
+      agentComposerPermissionSelect.value = nextMode;
+      agentState = await window.aiHub.agentUpdateConfig({ permissionMode: nextMode });
+      renderAgentUi();
+    });
+    document.addEventListener('click', (e) => {
+      if (agentComposerPermMenuEl.open && !e.target.closest('#agent-composer-perm-menu')) {
+        agentComposerPermMenuEl.open = false;
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && agentComposerPermMenuEl.open) {
+        agentComposerPermMenuEl.open = false;
+      }
+    });
+  }
+  agentComposerModeBtn.addEventListener('click', async () => {
+    const nextEnabled = !(agentState && agentState.directAgentEnabled !== false);
+    agentState = await window.aiHub.agentUpdateConfig({ directAgentEnabled: nextEnabled });
+    renderAgentUi();
+    showToast(nextEnabled ? 'Local Agent active in direct chat' : 'Local Agent paused', 'info');
   });
 
   // Slim Direct-Chat Top Bar & Drop-down Dock Controls
@@ -2249,15 +3960,56 @@
     agentState = await window.aiHub.agentUpdateConfig({ tokenSaver: chkAgentTopTokenSaver.checked });
     renderAgentUi();
   });
-  chkAgentTopAutoApply.addEventListener('change', async () => {
-    agentState = await window.aiHub.agentUpdateConfig({ autoApplySafeEdits: chkAgentTopAutoApply.checked });
+  selAgentTopPermission.addEventListener('change', async () => {
+    agentState = await window.aiHub.agentUpdateConfig({ permissionMode: selAgentTopPermission.value });
     renderAgentUi();
   });
+  const agentTopSettingsMenuEl = document.querySelector('.agent-top-settings-menu');
+  const openNativeTopMenu = async (kind, anchorEl) => {
+    if (!window.aiHub.agentShowTopMenu || !anchorEl) return false;
+    const rect = anchorEl.getBoundingClientRect();
+    const res = await window.aiHub.agentShowTopMenu({
+      kind,
+      x: Math.round(rect.left),
+      y: Math.round(rect.bottom + 4)
+    });
+    if (res && res.state) {
+      agentState = res.state;
+      renderAgentUi();
+    }
+    return true;
+  };
+  if (agentTopPermTriggerEl) {
+    agentTopPermTriggerEl.addEventListener('click', (e) => {
+      if (!window.aiHub.agentShowTopMenu) return;
+      e.preventDefault();
+      if (agentTopPermMenuEl) agentTopPermMenuEl.open = false;
+      if (agentTopSettingsMenuEl) agentTopSettingsMenuEl.open = false;
+      openNativeTopMenu('permission', agentTopPermTriggerEl);
+    });
+  }
+  if (agentTopSettingsMenuEl) {
+    const gearSummary = agentTopSettingsMenuEl.querySelector('summary');
+    if (gearSummary) {
+      gearSummary.addEventListener('click', (e) => {
+        if (!window.aiHub.agentShowTopMenu) return;
+        e.preventDefault();
+        if (agentTopPermMenuEl) agentTopPermMenuEl.open = false;
+        agentTopSettingsMenuEl.open = false;
+        openNativeTopMenu('settings', gearSummary);
+      });
+    }
+  }
   btnAgentTopToggle.addEventListener('click', async () => {
     const nextEnabled = !(agentState && agentState.directAgentEnabled !== false);
-    agentState = await window.aiHub.agentUpdateConfig({ directAgentEnabled: nextEnabled });
-    renderAgentUi();
-    showToast(nextEnabled ? 'Local Agent active in direct chat' : 'Local Agent paused', 'info');
+    try {
+      agentState = await window.aiHub.agentUpdateConfig({ directAgentEnabled: nextEnabled });
+      renderAgentUi();
+      showToast(nextEnabled ? 'Local Agent active in direct chat' : 'Local Agent paused', 'info');
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      showToast(`Could not update Agent mode: ${message}`, 'warning');
+    }
   });
   btnAgentTopStop.addEventListener('click', async () => {
     agentState = await window.aiHub.agentStopRun();
@@ -2267,10 +4019,7 @@
   btnAgentTopUndo.addEventListener('click', async () => {
     const txId = btnAgentTopUndo.dataset.txId;
     if (!txId) return;
-    const res = await window.aiHub.agentUndoTransaction(txId);
-    if (res && res.state) agentState = res.state;
-    renderAgentUi();
-    showToast(res && res.ok ? 'Changes undone' : ((res && res.error) || 'Could not undo'), res && res.ok ? 'success' : 'warning');
+    await requestAgentUndo(txId);
   });
   $('btn-agent-top-plan-approve').addEventListener('click', async () => {
     if (agentState && agentState.pendingPlan) {
@@ -2303,9 +4052,31 @@
     agentState = await window.aiHub.agentDismissActivityCards();
     renderAgentUi();
   });
+  agentQueueListEl.addEventListener('click', async (e) => {
+    const editBtn = e.target.closest('[data-agent-edit-queued]');
+    if (editBtn) {
+      const id = editBtn.dataset.agentEditQueued;
+      const item = (agentState && Array.isArray(agentState.queuedMessages))
+        ? agentState.queuedMessages.find((q) => q.id === id)
+        : null;
+      if (!item) return;
+      const next = await window.aiHub.agentRemoveQueued(id);
+      if (next) agentState = next;
+      const existing = agentPromptInputEl.value.trim();
+      agentPromptInputEl.value = existing ? `${item.text}\n${existing}` : item.text;
+      renderAgentUi();
+      agentPromptInputEl.focus();
+      return;
+    }
+    const btn = e.target.closest('[data-agent-remove-queued]');
+    if (!btn) return;
+    const next = await window.aiHub.agentRemoveQueued(btn.dataset.agentRemoveQueued);
+    if (next) agentState = next;
+    renderAgentUi();
+  });
   agentPromptInputEl.addEventListener('input', () => {
-    fitAgentPromptHeight();
-    syncAgentSendButton();
+    resizeComposerInput();
+    syncComposerSendState();
   });
   agentPromptInputEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -2314,21 +4085,67 @@
     }
   });
 
+  if (agentDiffCloseBtn) {
+    agentDiffCloseBtn.addEventListener('click', closeAgentDiffPanel);
+  }
+  if (agentDiffUndoBtn) {
+    agentDiffUndoBtn.addEventListener('click', async () => {
+      const txId = agentDiffUndoBtn.dataset.txId;
+      if (!txId) return;
+      const res = await requestAgentUndo(txId);
+      if (res && res.ok && agentDiffState && agentDiffState.txId === txId) {
+        await openAgentDiffPanel(txId, agentDiffState.activeFile);
+      }
+    });
+  }
+  if (agentDiffPanelTabsEl) {
+    agentDiffPanelTabsEl.addEventListener('click', (e) => {
+      const tab = e.target.closest('[data-diff-file]');
+      if (!tab || !agentDiffState) return;
+      agentDiffState = { ...agentDiffState, activeFile: tab.dataset.diffFile };
+      renderAgentDiffPanel();
+    });
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && editingUserMsg && !activeModalId) {
+      editingUserMsg = null;
+      renderAgentUi();
+      return;
+    }
+    if (e.key === 'Escape' && agentDiffState && !activeModalId) {
+      closeAgentDiffPanel();
+    }
+  });
+
   async function handleAgentActionClick(e) {
+    const reviewEl = e.target.closest('[data-agent-review-tx]');
+    if (reviewEl) {
+      e.preventDefault();
+      e.stopPropagation();
+      const txId = reviewEl.dataset.agentReviewTx;
+      const focusFile = reviewEl.dataset.agentReviewFile || null;
+      await openAgentDiffPanel(txId, focusFile);
+      return;
+    }
+    if (await handleProjectTreeClick(e)) return;
     const actionEl = e.target.closest('[data-agent-action]');
     if (actionEl) {
       const act = actionEl.dataset.agentAction;
       if (act === 'pick-dir') await pickAgentDirectory();
-      else if (act === 'open-explorer') await window.aiHub.agentOpenInExplorer();
+      else if (act === 'open-explorer') { closeAgentRowMenus(); await window.aiHub.agentOpenInExplorer(); }
       else if (act === 'close-dir') {
-        agentState = await window.aiHub.agentCloseDirectory();
+        const res = await window.aiHub.agentCloseDirectory();
+        if (res && res.ok === false) {
+          showToast(res.error || 'Could not close the project folder.', 'warning');
+          return;
+        }
+        agentState = res && res.state ? res.state : res;
         agentStreamingText = '';
         renderAgentUi();
       } else if (act === 'refresh') {
         agentState = await window.aiHub.agentRefreshWorkspace();
         renderAgentUi();
-      } else if (act === 'open-api-modal') openAgentApiModal();
-      else if (act === 'stop-run') {
+      } else if (act === 'stop-run') {
         agentState = await window.aiHub.agentStopRun();
         agentStreamingText = '';
         renderAgentUi();
@@ -2341,39 +4158,18 @@
       return;
     }
 
-    const layoutEl = e.target.closest('[data-agent-layout]');
-    if (layoutEl) {
-      const nextLayout = layoutEl.dataset.agentLayout;
-      if (nextLayout === 'split') agentSplitWebView = true;
-      agentState = await window.aiHub.agentUpdateConfig({ layoutMode: nextLayout });
-      renderAgentUi();
-      requestAnimationFrame(syncStageBounds);
-      return;
-    }
-
-    const transportEl = e.target.closest('[data-agent-transport]');
-    if (transportEl) {
-      const nextTransport = transportEl.dataset.agentTransport;
-      agentState = await window.aiHub.agentUpdateConfig({ transport: nextTransport });
-      agentSplitWebView = nextTransport === 'webview';
-      renderAgentUi();
-      requestAnimationFrame(syncStageBounds);
-      return;
-    }
-
     const undoEl = e.target.closest('[data-agent-undo-tx]');
     if (undoEl) {
+      e.preventDefault();
       e.stopPropagation();
-      const res = await window.aiHub.agentUndoTransaction(undoEl.dataset.agentUndoTx);
-      if (res && res.state) agentState = res.state;
-      renderAgentUi();
-      showToast(res && res.ok ? 'Changes undone' : ((res && res.error) || 'Could not undo'), res && res.ok ? 'success' : 'warning');
+      await requestAgentUndo(undoEl.dataset.agentUndoTx);
       return;
     }
 
     const rmDirEl = e.target.closest('[data-agent-remove-dir]');
     if (rmDirEl) {
       e.stopPropagation();
+      closeAgentRowMenus();
       agentState = await window.aiHub.agentRemoveRecentDir(rmDirEl.dataset.agentRemoveDir);
       renderAgentUi();
       return;
@@ -2386,7 +4182,7 @@
         agentState = res.state;
         agentStreamingText = '';
         renderAgentUi();
-        showToast(`Switched project folder to ${res.state.workspaceName}`, 'success');
+        showToast(res.warning || `Switched project folder to ${res.state.workspaceName}`, res.warning ? 'warning' : 'success');
       } else if (res && res.error) {
         showToast(res.error, 'warning');
       }
@@ -3283,7 +5079,7 @@
   const MIN_SIDEBAR_WIDTH = 210;
   const MAX_SIDEBAR_WIDTH = 520;
   const DEFAULT_SPLIT_PCT = 48;
-  const MIN_SPLIT_PCT = 25;
+  const MIN_SPLIT_PCT = 35;
   const MAX_SPLIT_PCT = 75;
 
   let resizeBoundsRaf = 0;
@@ -3316,7 +5112,9 @@
   try {
     const savedSidebar = Number(localStorage.getItem('aihub.sidebarWidth'));
     if (Number.isFinite(savedSidebar) && savedSidebar >= MIN_SIDEBAR_WIDTH && savedSidebar <= MAX_SIDEBAR_WIDTH) {
+      sidebarEl.classList.add('resizing');
       applySidebarWidth(savedSidebar, false);
+      requestAnimationFrame(() => sidebarEl.classList.remove('resizing'));
     }
     const savedSplit = Number(localStorage.getItem('aihub.webviewSplitPct'));
     if (Number.isFinite(savedSplit) && savedSplit >= MIN_SPLIT_PCT && savedSplit <= MAX_SPLIT_PCT) {
@@ -3382,9 +5180,17 @@
     onReset: () => applyWebViewSplitPct(DEFAULT_SPLIT_PCT, true)
   });
 
-  // Keep the page view lined up with the window on every resize or banner change
-  new ResizeObserver(syncStageBounds).observe(stageEl);
-  window.addEventListener('resize', syncStageBounds);
+  // Keep the page view lined up with the window on every resize, split toggle, or sidebar change
+  const boundsObserver = new ResizeObserver(scheduleBoundsSync);
+  boundsObserver.observe(stageEl);
+  boundsObserver.observe(stageSplitEl);
+  boundsObserver.observe(agentSplitResizerEl);
+  boundsObserver.observe(sidebarEl);
+  boundsObserver.observe(agentWorkspaceEl);
+  sidebarEl.addEventListener('transitionend', (e) => {
+    if (e.propertyName === 'width' || e.propertyName === 'min-width') scheduleBoundsSync();
+  });
+  window.addEventListener('resize', scheduleBoundsSync);
 
   // Refresh countdowns. setHtml skips the DOM when nothing visible changed.
   setInterval(() => {
@@ -3401,6 +5207,9 @@
       const nextCount = (nextAgentState && nextAgentState.messages) ? nextAgentState.messages.length : 0;
       const prevAct = agentState && agentState.activity;
       const nextAct = nextAgentState && nextAgentState.activity;
+      const prevBusy = Boolean(agentState && agentState.busy);
+      const nextBusy = Boolean(nextAgentState && nextAgentState.busy);
+      if (prevBusy !== nextBusy) agentConsoleOpen = nextBusy;
       agentState = nextAgentState;
       if (
         !nextAgentState ||
@@ -3418,7 +5227,8 @@
   if (window.aiHub.onAgentDelta) {
     window.aiHub.onAgentDelta((delta) => {
       if (typeof delta === 'string' && delta.length > 0) {
-        agentStreamingText += delta;
+        if (delta.startsWith('\u0001RESET\u0001')) agentStreamingText = delta.slice(7);
+        else agentStreamingText += delta;
         renderAgentUi();
       }
     });
@@ -3444,8 +5254,16 @@
   if (window.aiHub.agentGetState) {
     window.aiHub.agentGetState().then((st) => {
       agentState = st;
+      agentStateLoaded = true;
       agentSplitWebView = Boolean(st && st.transport !== 'api');
+      renderProjectsTab();
       renderAgentUi();
-    }).catch(() => {});
+      requestAnimationFrame(syncStageBounds);
+    }).catch(() => {
+      agentStateLoaded = true;
+      requestAnimationFrame(syncStageBounds);
+    });
+  } else {
+    agentStateLoaded = true;
   }
 })();
