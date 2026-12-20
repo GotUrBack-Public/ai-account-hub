@@ -97,7 +97,30 @@ img { max-width: 100%; height: auto; display: block; }
 figure { margin: 0; min-width: 0; }
 a { color: var(--link); text-underline-offset: 0.2em; text-decoration-thickness: 1px; }
 a:hover { color: var(--link-hover); }
-:where(a, button, summary):focus-visible { outline: 2px solid var(--link); outline-offset: 3px; }
+:where(a, button, summary):focus-visible { outline: 2px solid var(--link); outline-offset: 3px; border-radius: 3px; }
+:where(.button, .nav-cta):focus-visible { outline-color: var(--ink); }
+
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 1000;
+  padding: 10px 16px;
+  background: var(--fill);
+  color: var(--on-fill);
+  font-weight: 600;
+  text-decoration: none;
+  border-radius: 0 0 6px 0;
+}
+.skip-link:focus,
+.skip-link:focus-visible {
+  position: fixed;
+  left: 12px;
+  top: 12px;
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  color: var(--on-fill);
+}
 
 h1, h2, h3, h4 {
   margin: 0;
