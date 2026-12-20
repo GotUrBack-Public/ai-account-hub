@@ -41,7 +41,7 @@ Save your work as a **Project** to come back to it any day, on any account. [See
 
 ## What else it does
 
-- **Local Project Agent.** Pick a folder on your computer and let Claude, ChatGPT or Gemini edit code, generate images into your folder, and run approved commands — with a right-side Diff Review panel, `+added -removed` line counts, one-click Undo, pinned conversations, inline prompt edit/copy, image/file attachments, **Supervised / Allow some / Turbo** permission modes, Token-Saver, and interchangeable Direct chat / Split panel layouts. [See how Agent Mode works](docs/AGENT-MODE.md).
+- **Let the AI work on a folder.** Choose a folder on your computer and let Claude, ChatGPT or Gemini read and change the files in it, save pictures into it, and run commands you allow. You see every change first and can undo it in one click. Choose how much it may do on its own: **Ask first**, **Auto-edit** or **Full auto**. Chat on the AI website like always, or open **Agent chat** for a chat just for your folder. [See how the Agent works](docs/AGENT-MODE.md).
 - **Keeps your accounts together.** Work, school, personal. Each one stays signed in.
 - **Switches in one click.** Or press `Ctrl` + `Tab` ([all keyboard shortcuts](docs/HOW-TO-USE.md#keys-you-can-press)).
 - **Shows which accounts are ready.** If one is out of messages, you see how long to wait.

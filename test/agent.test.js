@@ -1867,3 +1867,31 @@ test('OpenAiCompatibleClient lists models, streams SSE, and retries rate limits'
   });
   await assert.rejects(() => failClient.completeStreaming([{ role: 'user', content: 'hi' }], []));
 });
+
+test('Commands on Windows return non-English text without garbling it', { skip: process.platform !== 'win32' }, async () => {
+  const { executeShellCommand } = require('../src/agent/agent-session');
+  const res = await executeShellCommand('Write-Output "café – ✓ 日本"', os.tmpdir());
+  assert.equal(res.exit_code, 0);
+  assert.equal(res.stdout, 'café – ✓ 日本');
+});
+
+test('Agent folders are ordered by the last real work, not by opening them', () => {
+  const { AgentController } = require('../src/agent/agent-controller');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-hub-order-'));
+  const a = path.join(root, 'a'); const b = path.join(root, 'b'); const c = path.join(root, 'c');
+  for (const d of [a, b, c]) fs.mkdirSync(d);
+  const agent = new AgentController({ dataDir: path.join(root, 'data'), getRoster: () => ({}), getActiveWebViewLabel: () => 'x' });
+  for (const d of [a, b, c]) agent.selectDirectory(d);          // added a, b, c (c is on top)
+  const names = () => agent.getState().projects.map((p) => p.name);
+  assert.deepEqual(names(), ['c', 'b', 'a']);
+  agent.selectDirectory(a);                                        // opening a does not move it
+  assert.deepEqual(names(), ['c', 'b', 'a']);
+  agent.selectDirectory(b);
+  agent.messages = [{ role: 'user', text: 'hello' }];
+  agent._persistActiveConversation();                              // real work in b
+  assert.equal(names()[0], 'b');
+  agent.selectDirectory(a);                                        // switching away must not bump a
+  agent.selectDirectory(c);
+  assert.equal(names()[0], 'b');
+  fs.rmSync(root, { recursive: true, force: true });
+});

@@ -85,7 +85,7 @@ $env:AI_HUB_DATA_DIR="C:\path\to\folder"; npm start
 
 Inside that data folder, the **Project Agent** stores:
 
-- `agent-config.json` — linked workspace path, recent folders, layout/Token-Saver settings, and encrypted BYOK API key (protected with Electron `safeStorage` when available).
+- `agent-config.json` — linked workspace path, recent folders, Token-Saver settings, and an encrypted personal API key (protected with Electron `safeStorage` when available).
 - `agent-journal/` — per-transaction backups used for one-click Undo.
 
 ## Tests and packages
@@ -101,4 +101,4 @@ npm run typecheck
 npm run dist:win
 ```
 
-For Linux (`npm run dist:linux`) or macOS (`npm run dist:mac`), run the matching package script. See [Project Agent](AGENT-MODE.md) for local workspace tools, Direct chat vs. Split panel layouts, and Token-Saver options. Detailed testing, packaging, and guide-image instructions are in [CONTRIBUTING.md](../CONTRIBUTING.md#running-tests).
+For Linux (`npm run dist:linux`) or macOS (`npm run dist:mac`), run the matching package script. See [the Agent guide](AGENT-MODE.md) for working on a folder, website chat vs. Agent chat, and Token-Saver options. Detailed testing, packaging, and guide-image instructions are in [CONTRIBUTING.md](../CONTRIBUTING.md#running-tests).

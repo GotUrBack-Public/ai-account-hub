@@ -65,7 +65,7 @@
           <span id="tab-projects-count" class="count-chip mono-num">0</span>
         </button>
         <button id="tab-btn-agent" class="sidebar-mode-tab" role="tab" aria-selected="false" aria-controls="sidebar-pane-agent" tabindex="-1" title="Let an AI read and edit files in a project folder">
-          <span>Agent</span> <span class="count-chip beta-chip charlie-chip">Charlie</span>
+          <span>Agent</span>
         </button>
       </div>
 
@@ -73,7 +73,6 @@
         <div id="sso-connect-callout" class="active-context-box hidden">
           <div class="active-ctx-top">
             <div class="active-ctx-title">
-              <span class="provider-dot" style="background:#3b82f6"></span>
               <span id="sso-connect-title">Connect more AIs</span>
             </div>
             <span id="sso-pending-chip" class="sso-pill mono-num">0 pending</span>
@@ -121,17 +120,17 @@
 
       <div id="sidebar-pane-agent" role="tabpanel" aria-labelledby="tab-btn-agent" class="sidebar-pane hidden">
         <div class="agent-panel-top">
-          <button id="btn-agent-new-conversation" class="agent-new-conv-btn" type="button" title="Start a new conversation">
+          <button id="btn-agent-new-conversation" class="agent-new-conv-btn" type="button" title="Start a new Agent chat in the open folder">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>
-            <span>New Conversation</span>
+            <span>New chat</span>
           </button>
-          <button id="btn-agent-search-toggle" class="agent-panel-icon-btn" type="button" title="Filter projects and conversations" aria-label="Filter projects and conversations" aria-expanded="false" aria-controls="agent-sidebar-search-wrap">
+          <button id="btn-agent-search-toggle" class="agent-panel-icon-btn" type="button" title="Find a folder or chat" aria-label="Find a folder or chat" aria-expanded="false" aria-controls="agent-sidebar-search-wrap">
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
           </button>
         </div>
         <div id="agent-sidebar-search-wrap" class="agent-sidebar-search-wrap hidden">
           <svg class="search-icon" aria-hidden="true" viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          <input id="agent-sidebar-search" type="text" placeholder="Filter projects or chats..." aria-label="Filter projects or chats" autocomplete="off" />
+          <input id="agent-sidebar-search" type="text" placeholder="Find a folder or chat..." aria-label="Find a folder or chat" autocomplete="off" />
         </div>
         <div class="agent-panel-scroll">
           <section id="agent-pinned-section" class="agent-sidebar-section hidden" aria-label="Pinned conversations">
@@ -143,10 +142,10 @@
             </div>
             <div id="agent-pinned-list" class="agent-pinned-list"></div>
           </section>
-          <section class="agent-sidebar-section agent-conversation-section" aria-label="Projects">
+          <section class="agent-sidebar-section agent-conversation-section" aria-label="Your folders">
             <div class="agent-conversation-heading">
-              <span>Projects</span>
-              <button id="btn-agent-pick-dir" class="agent-heading-icon-btn" type="button" title="Import project folder" aria-label="Import project folder">
+              <span>Your folders</span>
+              <button id="btn-agent-pick-dir" class="agent-heading-icon-btn" type="button" title="Add a folder" aria-label="Add a folder">
                 <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
               </button>
             </div>
@@ -197,7 +196,6 @@
             </button>
 
             <div class="active-context-pill">
-              <span id="top-provider-dot" class="provider-dot"></span>
               <strong id="top-provider-name">Claude</strong>
               <span class="sep">/</span>
               <span id="top-account-name" class="top-account-name">Account 1</span>
@@ -205,7 +203,6 @@
             </div>
 
             <button id="top-project-pill" class="chip-btn top-project-pill" type="button" title="Open project workspace, files, scripts, uploads, and handoff prompt">
-              <span id="top-project-dot" class="provider-dot"></span>
               <span id="top-project-name">Project</span>
               <span id="top-project-badge" class="top-project-badge mono-num hidden">0</span>
               <svg class="top-project-chevron" viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -224,9 +221,8 @@
               <span id="top-google-sso-label">Sign in</span>
             </button>
 
-            <button id="btn-agent-top-toggle" class="agent-top-icon-btn agent-top-mode-btn hidden" type="button" title="Pause Agent for direct chats" aria-label="Pause Agent for direct chats" aria-pressed="true">
-              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
-              <span class="agent-top-mode-dot" aria-hidden="true"></span>
+            <button id="btn-agent-top-toggle" class="chip-btn ghost agent-top-mode-btn hidden" type="button" title="Pause the Agent" aria-pressed="true">
+              <span id="agent-top-toggle-label">Agent on</span>
             </button>
             <button id="btn-agent-chat-mode-toggle" class="chip-btn ghost hidden" type="button" title="Switch to Agent chat" aria-label="Switch to Agent chat">
               <svg viewBox="0 0 24 24" width="13.5" height="13.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -387,9 +383,9 @@
 
         <div id="agent-top-bar" class="agent-top-bar hidden">
           <div class="agent-top-left">
-            <span id="agent-top-dot" class="provider-dot" role="img" aria-label="Agent ready"></span>
-            <button id="agent-top-folder" class="agent-top-folder-btn" type="button" title="Open project folder in Explorer">project</button>
+            <button id="agent-top-folder" class="agent-top-folder-btn" type="button" title="Open this folder">project</button>
             <span id="agent-top-stats" class="agent-top-stats mono-num"></span>
+            <span id="agent-top-status" class="agent-top-status" role="status" aria-live="polite">Ready</span>
           </div>
           <div class="agent-top-right">
             <button id="btn-agent-top-undo" class="agent-top-icon-btn hidden" type="button" title="Undo the last file edit" aria-label="Undo the last file edit">
@@ -400,22 +396,23 @@
             </button>
             <div id="agent-top-perm-wrap" class="agent-top-perm-wrap" data-mode="supervised">
               <details id="agent-top-perm-menu" class="agent-top-perm-menu">
-                <summary id="agent-top-perm-trigger" class="agent-top-perm-trigger" aria-label="Permission mode" title="Permission mode: Supervised">
+                <summary id="agent-top-perm-trigger" class="agent-top-perm-trigger" aria-label="What the Agent may do: Ask first" title="What the Agent may do on its own">
                   <span id="agent-top-perm-icon" class="agent-composer-perm-icon" aria-hidden="true"></span>
+                  <span class="agent-perm-label">Ask first</span>
                   <svg class="agent-composer-perm-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                 </summary>
-                <div class="agent-top-perm-pop" role="menu" aria-label="Choose permission mode">
+                <div class="agent-top-perm-pop" role="menu" aria-label="What the Agent may do">
                   <button type="button" role="menuitemradio" data-top-perm="supervised" aria-checked="true">
                     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
-                    <span>Supervised</span>
+                    <span class="agent-perm-item-text"><span class="agent-perm-item-name">Ask first</span><span class="agent-perm-item-desc">Asks before it changes a file or runs anything</span></span>
                   </button>
                   <button type="button" role="menuitemradio" data-top-perm="allow_some" aria-checked="false">
                     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                    <span>Allow some</span>
+                    <span class="agent-perm-item-text"><span class="agent-perm-item-name">Auto-edit</span><span class="agent-perm-item-desc">Changes files on its own, asks before most commands</span></span>
                   </button>
                   <button type="button" role="menuitemradio" data-top-perm="turbo" aria-checked="false">
                     <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
-                    <span>Turbo</span>
+                    <span class="agent-perm-item-text"><span class="agent-perm-item-name">Full auto</span><span class="agent-perm-item-desc">Does everything on its own, still asks before risky steps</span></span>
                   </button>
                 </div>
               </details>
@@ -429,9 +426,9 @@
                   <input type="checkbox" id="chk-agent-top-tokensaver" checked />
                   <span>Token-Saver</span>
                 </label>
-                <label class="inline-toggle agent-mini-toggle" title="Supervised: ask for every edit and command. Allow some: auto-apply edits and run safe test/read-only commands. Turbo: auto-apply everything and run commands; high-risk commands always ask.">
-                  <select id="sel-agent-top-permission" class="agent-perm-select"><option value="supervised">Supervised</option><option value="allow_some">Allow some</option><option value="turbo">Turbo</option></select>
-                  <span>Permissions</span>
+                <label class="inline-toggle agent-mini-toggle" title="Ask first: asks before every change. Auto-edit: changes files on its own and asks before most commands. Full auto: does everything on its own, but risky commands still ask.">
+                  <select id="sel-agent-top-permission" class="agent-perm-select"><option value="supervised">Ask first</option><option value="allow_some">Auto-edit</option><option value="turbo">Full auto</option></select>
+                  <span>What the Agent may do</span>
                 </label>
               </div>
             </details>
@@ -513,24 +510,23 @@
           <section id="agent-workspace" class="agent-workspace hidden" aria-label="Project Agent">
             <div class="agent-header">
               <div class="agent-header-left">
-                <span class="count-chip beta-chip charlie-chip">Charlie</span>
                 <strong id="agent-header-folder">No project folder selected</strong>
                 <span id="agent-header-path" class="agent-header-path mono-num"></span>
               </div>
               <div class="agent-header-right">
-                <button id="btn-agent-switch-direct" class="chip-btn" type="button" title="Direct chat (full-width inside Claude, ChatGPT, or Gemini)" aria-label="Direct chat"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"></path></svg></button>
-                <button id="btn-agent-toggle-split" class="chip-btn accent" type="button" title="Show or hide the live AI tab side-by-side" aria-label="Hide AI tab" aria-pressed="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M12 3v18"></path></svg></button>
+                <button id="btn-agent-switch-direct" class="chip-btn" type="button" title="Close Agent chat and go back to chatting on the AI website"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg><span id="agent-switch-direct-label">Back to website chat</span></button>
+                <button id="btn-agent-toggle-split" class="chip-btn accent" type="button" title="Show or hide the AI website next to this chat" aria-pressed="true"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M12 3v18"></path></svg><span id="agent-toggle-split-label">Hide website</span></button>
                 <div class="gear-menu"><button id="btn-agent-settings-gear" class="chip-btn gear-btn" type="button" title="Agent settings" aria-label="Agent settings" aria-expanded="false"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
               <div class="agent-roster-toggles">
-                <button id="btn-agent-configure-api" class="agent-mini-action" type="button">Configure API (BYOK)</button>
-                <button id="btn-agent-use-web-ai" class="agent-mini-action hidden" type="button">Switch to Web AI</button>
+                <button id="btn-agent-configure-api" class="agent-mini-action" type="button">Use my own API key</button>
+                <button id="btn-agent-use-web-ai" class="agent-mini-action hidden" type="button">Use the AI website instead</button>
                 <label class="inline-toggle agent-mini-toggle" title="Pre-load small/mentioned files on Turn 1, skip redundant confirmation turns after apply, and trim tool outputs to save free quota">
                   <input type="checkbox" id="chk-agent-tokensaver" checked />
                   <span>Token-Saver</span>
                 </label>
-                <label class="inline-toggle agent-mini-toggle" title="Watch normal chats on the left AI tab and offer 1-click Apply when code files appear">
+                <label class="inline-toggle agent-mini-toggle" title="When the AI website writes code files, offer to save them into your folder">
                   <input type="checkbox" id="chk-agent-watch-direct" checked />
-                  <span>Bridge direct chat</span>
+                  <span>Offer to save code from the website</span>
                 </label>
               </div></div>
                 <details class="bar-menu"><summary class="chip-btn bar-menu-btn" title="More actions" aria-label="More actions"><svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor"><circle cx="5" cy="12" r="1.8"></circle><circle cx="12" cy="12" r="1.8"></circle><circle cx="19" cy="12" r="1.8"></circle></svg></summary><div class="bar-menu-pop">
@@ -566,7 +562,7 @@
                 </div>
                 <div class="agent-plan-actions">
                   <button id="btn-agent-plan-reject" class="banner-btn" type="button">Reject</button>
-                  <button id="btn-agent-plan-approve" class="banner-btn primary" type="button">Apply plan</button>
+                  <button id="btn-agent-plan-approve" class="banner-btn primary" type="button">Apply changes</button>
                 </div>
               </div>
               <div id="agent-plan-ops" class="agent-plan-ops"></div>
@@ -583,7 +579,7 @@
                 </div>
                 <div class="agent-plan-actions">
                   <button id="btn-agent-cmd-reject" class="banner-btn" type="button">Reject</button>
-                  <button id="btn-agent-cmd-approve" class="banner-btn primary" type="button">Run command</button>
+                  <button id="btn-agent-cmd-approve" class="banner-btn primary" type="button">Run</button>
                 </div>
               </div>
               <div class="agent-plan-ops">
@@ -606,7 +602,7 @@
             <div class="agent-composer-wrap">
               <details id="agent-queue-card" class="agent-queue-card hidden" open>
                 <summary class="agent-queue-head">
-                  <span class="agent-queue-title">Queued Messages</span>
+                  <span class="agent-queue-title">Waiting to send</span>
                   <span id="agent-queue-count" class="agent-queue-count mono-num">0</span>
                   <span class="agent-queue-sub">Sends after agent finishes working</span>
                   <svg class="agent-queue-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
@@ -617,15 +613,15 @@
                 <div id="agent-composer-tray" class="agent-composer-tray hidden">
                   <div id="agent-attachment-list" class="agent-attachment-list hidden" aria-live="polite" aria-label="Attached files"></div>
                 </div>
-                <textarea id="agent-prompt-input" rows="2" placeholder="Import a project folder to start..."></textarea>
+                <textarea id="agent-prompt-input" rows="2" placeholder="Choose a folder on the left to start..."></textarea>
                 <div class="agent-composer-actions">
                   <div class="agent-composer-controls" aria-label="Agent controls">
                     <details id="agent-context-menu" class="agent-composer-popover-wrap">
-                      <summary id="btn-agent-attach" class="agent-composer-icon-btn agent-attach-btn" aria-label="Add context" title="Add context">
+                      <summary id="btn-agent-attach" class="agent-composer-icon-btn agent-attach-btn" aria-label="Attach files or a folder" title="Attach files or a folder">
                         <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>
                       </summary>
                       <div class="agent-context-pop" role="menu" aria-label="Add Context">
-                        <div class="agent-context-pop-head">Add Context</div>
+                        <div class="agent-context-pop-head">Attach</div>
                         <button type="button" role="menuitem" id="btn-agent-ctx-files" data-context-action="files">
                           <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m20.5 11.5-9 9a6 6 0 0 1-8.5-8.5l9-9a4 4 0 0 1 5.7 5.7l-9 9a2 2 0 0 1-2.8-2.8l8.5-8.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
                           <span>Files</span>
@@ -636,42 +632,39 @@
                         </button>
                       </div>
                     </details>
-                    <button id="btn-agent-composer-mode" class="agent-composer-mode agent-composer-icon-btn" type="button" aria-label="Toggle Agent for direct chats" aria-pressed="true" title="Local Agent is on for direct AI chats. Click to pause it.">
-                      <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8L19 16z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>
-                      <span class="agent-composer-mode-dot" aria-hidden="true"></span>
-                    </button>
                     <div id="agent-composer-perm-wrap" class="agent-composer-perm-wrap" data-mode="supervised">
                       <details id="agent-composer-perm-menu" class="agent-composer-perm-menu">
-                        <summary id="agent-composer-perm-trigger" class="agent-composer-perm-trigger" aria-label="Permission mode" title="Permission mode: Supervised">
+                        <summary id="agent-composer-perm-trigger" class="agent-composer-perm-trigger" aria-label="What the Agent may do: Ask first" title="What the Agent may do on its own">
                           <span id="agent-composer-perm-icon" class="agent-composer-perm-icon" aria-hidden="true"></span>
+                  <span class="agent-perm-label">Ask first</span>
                           <svg class="agent-composer-perm-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
                         </summary>
-                        <div class="agent-composer-perm-pop" role="menu" aria-label="Choose permission mode">
+                        <div class="agent-composer-perm-pop" role="menu" aria-label="What the Agent may do">
                           <button type="button" role="menuitemradio" data-composer-perm="supervised" aria-checked="true">
                             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
-                            <span>Supervised</span>
+                            <span class="agent-perm-item-text"><span class="agent-perm-item-name">Ask first</span><span class="agent-perm-item-desc">Asks before it changes a file or runs anything</span></span>
                           </button>
                           <button type="button" role="menuitemradio" data-composer-perm="allow_some" aria-checked="false">
                             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
-                            <span>Allow some</span>
+                            <span class="agent-perm-item-text"><span class="agent-perm-item-name">Auto-edit</span><span class="agent-perm-item-desc">Changes files on its own, asks before most commands</span></span>
                           </button>
                           <button type="button" role="menuitemradio" data-composer-perm="turbo" aria-checked="false">
                             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
-                            <span>Turbo</span>
+                            <span class="agent-perm-item-text"><span class="agent-perm-item-name">Full auto</span><span class="agent-perm-item-desc">Does everything on its own, still asks before risky steps</span></span>
                           </button>
                         </div>
                       </details>
                       <select id="sel-agent-composer-permission" class="sr-only" tabindex="-1" aria-hidden="true">
-                        <option value="supervised">Supervised</option>
-                        <option value="allow_some">Allow some</option>
-                        <option value="turbo">Turbo</option>
+                        <option value="supervised">Ask first</option>
+                        <option value="allow_some">Auto-edit</option>
+                        <option value="turbo">Full auto</option>
                       </select>
                     </div>
                   </div>
                   <div class="agent-composer-right">
                     <span class="agent-composer-status">
-                      <span id="agent-composer-busy-dot" class="agent-composer-busy-dot hidden" aria-hidden="true"></span>
-                      <span id="agent-composer-hint" class="agent-composer-hint">Import a project folder to start.</span>
+                      <span id="agent-composer-busy-dot" class="mini-spinner hidden" aria-hidden="true"></span>
+                      <span id="agent-composer-hint" class="agent-composer-hint">Choose a folder first</span>
                     </span>
                     <div class="agent-composer-btns">
                       <button id="btn-agent-stop" class="agent-composer-icon-btn agent-stop-btn hidden" type="button" aria-label="Stop agent" title="Stop agent">

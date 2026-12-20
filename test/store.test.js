@@ -316,7 +316,11 @@ test('UI contract: every getElementById in renderer.js exists in index.html', ()
   const composerEnd = html.indexOf('</section>', composerStart);
   const composerMarkup = html.slice(composerStart, composerEnd);
   assert.ok(composerMarkup.includes('id="sel-agent-composer-permission"'));
-  assert.ok(composerMarkup.includes('id="btn-agent-composer-mode"'));
+  // The Agent on/off switch is for website chats, so it lives in the top bar, not in Agent chat
+  assert.ok(!composerMarkup.includes('btn-agent-composer-mode'));
+  assert.ok(html.includes('id="btn-agent-top-toggle"'));
+  // Permission choices are shown in words, not as a bare icon
+  assert.match(composerMarkup, /class="agent-perm-label"/);
   assert.match(composerMarkup, /M12 19V5M5 12l7-7 7 7/);
 });
 
@@ -1200,7 +1204,7 @@ test('UI contract: sidebar avoids duplicate folder and transport cards but retai
   assert.doesNotMatch(renderer, /data-agent-(?:transport|layout)=/);
   assert.match(html, /id="btn-agent-configure-api"/);
   assert.match(html, /id="btn-agent-use-web-ai"/);
-  assert.match(renderer, /data-agent-action="close-dir">Close project/);
+  assert.match(renderer, /data-agent-action="close-dir">Close folder/);
   assert.match(css, /\.agent-mini-action\s*\{[^}]*background:\s*transparent/);
 });
 

@@ -1727,7 +1727,6 @@ function performSmartSwitch({ providerId = null, markCurrentLimitHit = false, re
     }
     showActiveProviderAccount();
     broadcastSnapshot();
-    sendToast(`Now using ${result.account.label} on ${providerName}`, 'success');
   } else if (result.tier === 'already_on_only_available' || result.tier === 'empty') {
     broadcastSnapshot();
     sendToast(`No other ${providerName} account to switch to. Add another account first.`, 'warning');
@@ -1768,7 +1767,6 @@ function stepAccount(direction) {
   store.setActiveAccount(target.id, pid);
   showActiveProviderAccount();
   broadcastSnapshot();
-  sendToast(`Now using ${target.label} on ${PROVIDERS[pid].name}`, 'success');
 }
 
 /** Ctrl+Shift+Tab: jump back to the account this AI was on before, and back again on a second press. */
@@ -1782,7 +1780,6 @@ function switchToPreviousAccount() {
   store.setActiveAccount(back.id, pid);
   showActiveProviderAccount();
   broadcastSnapshot();
-  sendToast(`Now using ${back.label} on ${PROVIDERS[pid].name}`, 'success');
 }
 
 function switchToNextAccount() {

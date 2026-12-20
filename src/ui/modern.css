@@ -100,10 +100,11 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .agent-top-icon-btn svg { width: 15px; height: 15px; }
 .agent-top-icon-btn:hover, .agent-top-settings-menu[open] > .agent-top-icon-btn { background: var(--bg-surface-hover); color: var(--text-primary); }
 .agent-top-icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.agent-top-mode-btn { color: var(--text-muted); }
+.agent-top-mode-btn { color: var(--status-cooldown-text, #fca5a5); }
 .agent-top-mode-btn.is-active { color: var(--text-primary); }
-.agent-top-mode-dot { position: absolute; right: 3px; bottom: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--status-cooldown-dot, #ef4444); }
-.agent-top-mode-btn.is-active .agent-top-mode-dot { background: var(--status-ready-dot, #10b981); }
+.agent-top-status { font-size: 11px; color: var(--text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; }
+.agent-top-status[data-state="paused"] { color: var(--status-cooldown-text, #fca5a5); }
+.agent-top-status[data-state="busy"] { color: var(--text-secondary); }
 .agent-top-perm-wrap { position: relative; display: inline-flex; align-items: center; }
 .agent-top-perm-menu { position: relative; }
 .agent-top-perm-trigger { display: inline-flex; align-items: center; gap: 3px; height: 28px; padding: 0 6px; border: 0; border-radius: 7px; background: transparent; color: var(--text-secondary); cursor: pointer; list-style: none; transition: background 0.12s ease, color 0.12s ease; }
@@ -250,7 +251,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .tool-box[open] > summary { border-bottom: 1px solid var(--border-subtle); }
 .tool-box > summary::after { content: '\25B8'; margin-left: auto; color: var(--text-muted); }
 .tool-box[open] > summary::after { content: '\25BE'; }
-.code-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted); flex: none; }
 .code-title { color: var(--text-primary); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .code-size { color: var(--text-muted); margin-left: 6px; flex: none; }
 .tok-c { color: #8b949e; font-style: italic; }
@@ -272,7 +272,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 /* ===== Compact agent panel ===== */
 .agent-header { min-height: 34px; padding: 4px 10px; gap: 6px; }
 .agent-header-path { display: none; }
-.agent-header-left .beta-chip { font-size: 9px; padding: 1px 5px; opacity: 0.7; }
 .agent-header-right { gap: 6px; }
 .agent-header-right .chip-btn { padding: 3px 9px; font-size: 11.5px; }
 .agent-empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 10px; padding: 20px 16px; max-width: 560px; width: 100%; box-sizing: border-box; animation: agent-empty-in 0.28s ease-out both; }
@@ -461,13 +460,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .agent-conversation-title { flex: 1; min-width: 0; overflow: hidden; font-size: 12.5px; font-weight: 400; text-overflow: ellipsis; white-space: nowrap; }
 .agent-conversation-row.active .agent-conversation-title { font-weight: 500; }
 .agent-conv-age { flex: none; font-size: 11px; color: var(--text-muted); transition: opacity 0.1s ease; }
-.agent-conv-active-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--status-used-dot, #3b82f6); transition: opacity 0.1s ease; }
 .agent-project-conversation:hover .agent-conv-age,
 .agent-project-conversation:focus-within .agent-conv-age,
 .agent-project-conversation:has(details[open]) .agent-conv-age,
-.agent-project-conversation:hover .agent-conv-active-dot,
-.agent-project-conversation:focus-within .agent-conv-active-dot,
-.agent-project-conversation:has(details[open]) .agent-conv-active-dot { opacity: 0; }
 
 .agent-row-actions { position: absolute; right: 2px; top: 0; bottom: 0; display: flex; align-items: center; gap: 1px; padding-left: 18px; background: linear-gradient(to left, var(--bg-surface-hover) 68%, transparent); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; opacity: 0; pointer-events: none; transition: opacity 0.1s ease; }
 .agent-project-head:hover .agent-row-actions,
@@ -677,6 +672,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .agent-composer-perm-icon { display: inline-flex; width: 15px; height: 15px; align-items: center; justify-content: center; color: inherit; }
 .agent-composer-perm-icon svg { width: 15px; height: 15px; }
 .agent-composer-perm-chevron { width: 11px; height: 11px; color: var(--text-muted); }
+.agent-perm-label { font-size: 11.5px; font-weight: 500; white-space: nowrap; }
+.agent-perm-item-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.agent-perm-item-name { color: inherit; }
+.agent-perm-item-desc { color: var(--text-muted); font-size: 11px; font-weight: 400; white-space: normal; line-height: 1.35; }
+.agent-composer-perm-pop, .agent-top-perm-pop { min-width: 250px; max-width: 280px; }
+.agent-composer-perm-pop button, .agent-top-perm-pop button { align-items: flex-start; white-space: normal; padding: 7px 9px; }
+.agent-composer-perm-pop button svg, .agent-top-perm-pop button svg { margin-top: 2px; }
 .agent-composer-perm-pop,
 .agent-context-pop { position: absolute; left: 0; bottom: calc(100% + 8px); z-index: 60; display: flex; min-width: 162px; flex-direction: column; gap: 1px; padding: 5px; border: 1px solid var(--border-default); border-radius: 11px; background: var(--bg-surface); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.48); }
 .agent-context-pop { min-width: 176px; }
@@ -693,13 +695,6 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .agent-context-pop button:disabled { opacity: 0.42; cursor: not-allowed; }
 .agent-composer-perm-pop button.is-selected { background: var(--bg-surface-active, var(--bg-surface-hover)); color: var(--text-primary); font-weight: 500; }
 .agent-composer-perm-pop button.is-selected svg { color: var(--text-primary); }
-.agent-composer-mode { position: relative; display: inline-grid; flex: none; width: 28px; height: 28px; place-items: center; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--text-muted); cursor: pointer; transition: background 0.12s ease, color 0.12s ease; }
-.agent-composer-mode svg { width: 15px; height: 15px; }
-.agent-composer-mode:hover { background: var(--bg-surface-hover); color: var(--text-primary); }
-.agent-composer-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.agent-composer-mode.is-active { color: var(--text-primary); }
-.agent-composer-mode-dot { position: absolute; right: 3px; bottom: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--status-cooldown-dot, #ef4444); opacity: 1; }
-.agent-composer-mode.is-active .agent-composer-mode-dot { background: var(--status-ready-dot, #10b981); opacity: 1; }
 .agent-attach-btn { display: grid; width: 28px; height: 28px; min-height: 28px; place-items: center; padding: 0; border: 0; border-radius: 7px; background: transparent; color: var(--text-secondary); cursor: pointer; list-style: none; transition: background 0.12s ease, color 0.12s ease; }
 .agent-attach-btn::-webkit-details-marker { display: none; }
 .agent-attach-btn svg { width: 16px; height: 16px; }
@@ -711,10 +706,9 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
 .agent-composer-icon-btn:active:not(:disabled) { transform: scale(0.94); }
 .agent-composer-icon-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .agent-composer-icon-btn:disabled { cursor: not-allowed; opacity: 0.45; }
-.agent-composer-mode, .agent-attach-btn { border-radius: 7px; }
+.agent-attach-btn { border-radius: 7px; }
 .agent-composer-right { display: flex; flex: 1; min-width: 0; align-items: center; justify-content: flex-end; gap: 8px; }
 .agent-composer-status { display: inline-flex; min-width: 0; align-items: center; gap: 6px; }
-.agent-composer-busy-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--text-secondary); animation: agentComposerPulse 1.2s ease-in-out infinite; }
 @keyframes agentComposerPulse { 0%, 100% { opacity: 0.4; } 50% { opacity: 1; } }
 .agent-composer-hint { overflow: hidden; color: var(--text-muted); font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
 .agent-composer-btns { display: flex; flex: none; align-items: center; gap: 5px; }
@@ -786,3 +780,21 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {
   .agent-composer-hint { display: none; }
   .agent-composer-btns { gap: 4px; }
 }
+
+/* ===== Plain-language controls ===== */
+.agent-header-right .chip-btn span { white-space: nowrap; }
+.agent-conversations-empty .agent-empty-pick { display: flex; width: 100%; justify-content: center; margin-top: 8px; }
+.sidebar-list-heading { padding: 10px 4px 4px; color: var(--text-muted); font-size: 11.5px; font-weight: 500; }
+/* "Back to Claude" and "Hide Claude" say what they do, so they are sized to their words */
+.agent-header-right #btn-agent-switch-direct,
+.agent-header-right #btn-agent-toggle-split { width: auto; min-width: 0; gap: 6px; padding: 0 10px !important; line-height: normal; font-size: 12px; }
+.agent-header-right #btn-agent-switch-direct { order: 0; border: 1px solid var(--border-default) !important; color: var(--text-primary); }
+.agent-header-right #btn-agent-toggle-split { order: 1; color: var(--text-secondary); }
+.agent-header-right #btn-agent-toggle-split[aria-pressed='true'] { color: var(--text-secondary); }
+/* The Agent switch in the top bar: a real button, not floating text */
+#topbar .agent-top-mode-btn { border: 1px solid var(--border-default); background: transparent; }
+#topbar .agent-top-mode-btn:not(.is-active) { border-color: color-mix(in srgb, var(--status-cooldown-dot) 45%, transparent); }
+/* When the top bar is tight, shorten the message count before the account name */
+#topbar .active-context-pill { flex-shrink: 1; }
+#topbar .top-account-name { flex-shrink: 0; }
+#topbar .top-usage-badge { min-width: 0; overflow: hidden; text-overflow: ellipsis; }

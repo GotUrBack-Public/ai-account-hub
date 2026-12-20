@@ -146,7 +146,7 @@ ai-account-hub/
 │   │   ├── tool-schemas.js      # Local tool definitions & live bridge protocol prompt builder
 │   │   └── workspace-tools.js   # Path-jailed read/search/inspect workspace utilities
 │   └── ui/
-│       ├── index.html        # App layout, modals, slim Agent dock, and Split panel
+│       ├── index.html        # App layout, modals, Agent dock, and Agent chat view
 │       ├── styles.css        # UI styles and horizontal panel resizers
 │       └── renderer.js       # State rendering, layout switching, and UI handlers
 └── test/
@@ -185,8 +185,11 @@ node -e "const fs=require('fs'),cp=require('child_process');for(const dir of['sr
 # Check the selectors against the AI sites' public pages (needs internet; opens hidden windows)
 npm run canary:selectors
 
-# Remake the pictures in docs/images/ and site/images/ from the current UI (sample data only)
+# Remake the pictures in docs/images/ and site/images/ from the current UI (sample data only).
+# Then rebuild the site and retake the download page picture, which shows the new app pictures.
 npm run screenshots
+node site/build.mjs
+npm run screenshots -- windows-1
 
 # Build installers (only when changing packaging or icons)
 npm run dist:win
@@ -260,7 +263,7 @@ git commit -m "update"
 2. Open a Pull Request against `hubforge-labs/ai-account-hub:main`.
 3. Fill in **Type**, **Changes**, and **Checklist** in the PR template, and add `Closes #<issue-number>` if it resolves an issue.
 4. Confirm CI passes on Ubuntu and Windows.
-5. If you changed something users see, update the docs: `README.md` for the short overview, `docs/HOW-TO-USE.md` for steps and shortcuts, `docs/CONTINUE-YOUR-WORK.md` for Projects, `docs/AGENT-MODE.md` for the agent, `docs/ADVANCED-SETUP.md` for technical install steps, `site/index.html` for the download site. Keep the user guides in simple English. If the change shows in a picture, run `npm run screenshots` and look over the new pictures before you commit them.
+5. If you changed something users see, update the docs: `README.md` for the short overview, `docs/HOW-TO-USE.md` for steps and shortcuts, `docs/CONTINUE-YOUR-WORK.md` for Projects, `docs/AGENT-MODE.md` for the agent, `docs/ADVANCED-SETUP.md` for technical install steps, `site/index.html` for the download site. Keep the user guides in simple English. If the change shows in a picture, remake the pictures (see [Running tests](#running-tests)) and look over them before you commit them. If you work on Linux or macOS, ask someone to click through the change on Windows too: CI runs the tests on Windows, but it cannot check how the app looks or behaves there.
 
 ## Good First Issues
 

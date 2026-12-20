@@ -287,6 +287,10 @@ class AgentController {
   _persistActiveConversation() {
     const conversation = this._getConversation(this.activeConversationId);
     if (!conversation) return;
+    // Saving is also done when you merely switch away, which is not new work and must not reorder the list
+    const lastOf = (list) => { const m = list && list[list.length - 1]; return m ? String(m.text || '').length : 0; };
+    const changed = (conversation.messages || []).length !== this.messages.length
+      || lastOf(conversation.messages) !== lastOf(this.messages);
     conversation.messages = this._copyConversationMessages(this.messages);
     if (this.session && this.session.workspaceRoot === conversation.workspaceDir) {
       conversation.sessionMessages = this._copyConversationMessages(this.session.messages);
@@ -299,7 +303,7 @@ class AgentController {
       const title = String(firstUserMessage.text).replace(/\s+/g, ' ').trim();
       if (title) conversation.title = title.length > 56 ? `${title.slice(0, 53)}...` : title;
     }
-    conversation.updatedAt = Date.now();
+    if (changed) conversation.updatedAt = Date.now();
   }
 
   _writeConversationData() {
@@ -350,13 +354,27 @@ class AgentController {
 
   _getProjectTree() {
     const activeKey = this.config.workspaceDir ? this._workspaceConversationKey(this.config.workspaceDir) : null;
-    return this.config.recentDirs.map((dir) => ({
-      dir,
-      name: path.basename(dir) || dir,
-      exists: fs.existsSync(dir),
-      active: activeKey !== null && this._workspaceConversationKey(dir) === activeKey,
-      conversations: this._getConversationsForDir(dir)
-    }));
+    const tree = this.config.recentDirs.map((dir) => {
+      const conversations = this._getConversationsForDir(dir);
+      // Only real work moves a folder up: a chat with at least one message you sent.
+      // Opening a folder or starting an empty chat does not.
+      const lastWorkedAt = conversations
+        .filter((c) => c.messageCount > 0)
+        .reduce((latest, c) => Math.max(latest, c.updatedAt || 0), 0);
+      return {
+        dir,
+        name: path.basename(dir) || dir,
+        exists: fs.existsSync(dir),
+        active: activeKey !== null && this._workspaceConversationKey(dir) === activeKey,
+        conversations,
+        lastWorkedAt
+      };
+    });
+    // Most recently worked on first, then folders with no work yet in the order they were added
+    return tree
+      .map((item, index) => ({ item, index }))
+      .sort((a, b) => (b.item.lastWorkedAt - a.item.lastWorkedAt) || (a.index - b.index))
+      .map(({ item }) => item);
   }
 
   _getWorkspaceConversations() {
@@ -989,8 +1007,10 @@ class AgentController {
     }
 
     this.config.workspaceDir = resolved;
-    const prev = this.config.recentDirs.filter((d) => d.toLowerCase() !== resolved.toLowerCase());
-    this.config.recentDirs = [resolved, ...prev].slice(0, 50);
+    // Picking a folder that is already listed keeps its place; only a new folder is added (at the top)
+    if (!this.config.recentDirs.some((d) => d.toLowerCase() === resolved.toLowerCase())) {
+      this.config.recentDirs = [resolved, ...this.config.recentDirs].slice(0, 50);
+    }
     this._saveConfig();
 
     this._refreshSummaryOnly();

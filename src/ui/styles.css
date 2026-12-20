@@ -634,18 +634,6 @@ body.is-resizing * {
   opacity: 0.72;
 }
 
-.acct-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  background: transparent;
-}
-
-.acct-dot.cooldown {
-  background: var(--status-cooldown-dot);
-}
-
 .acct-rail-chip {
   display: none;
   width: 28px;
@@ -659,10 +647,6 @@ body.is-resizing * {
   align-items: center;
   justify-content: center;
   position: relative;
-}
-
-#sidebar.collapsed .acct-dot {
-  display: none;
 }
 
 #sidebar.collapsed .acct-rail-chip {
@@ -996,14 +980,6 @@ body.is-resizing * {
   max-width: 240px;
 }
 
-.provider-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent-claude);
-  flex-shrink: 0;
-}
-
 .sep {
   color: var(--text-muted);
   font-size: 11px;
@@ -1023,12 +999,6 @@ body.is-resizing * {
 
 .top-usage-badge.cooldown {
   color: var(--status-cooldown-text);
-}
-
-/* The provider name already says which AI; a colored dot repeats it */
-#top-provider-dot,
-#agent-top-dot {
-  display: none;
 }
 
 .top-handoff-pill {
@@ -2106,11 +2076,6 @@ kbd {
 
 .acct-main .status-tag {
   align-self: flex-start;
-}
-
-.acct-dot.signedout {
-  background: transparent;
-  border: 1.5px solid var(--text-muted);
 }
 
 .inline-action-btn {

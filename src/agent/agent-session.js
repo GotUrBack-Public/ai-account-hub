@@ -28,6 +28,7 @@ const MAX_ATTACH_FILES = 8;
 const MAX_TOOL_ROUNDS = 10;
 const MAX_HISTORY_BYTES = 20_000;
 const MAX_CMD_OUTPUT_BYTES = 16_000;
+const WIN_UTF8_PREAMBLE = "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding; ";
 
 const SYSTEM_PROMPT = [
   'You are the local Multi-AI Coding Agent inside AI Account Hub (similar to Claude Code / Antigravity).',
@@ -91,8 +92,10 @@ function executeShellCommand(command, cwd, { timeoutMs = 30_000, signal = null }
     const isWin = process.platform === 'win32';
     // Credentials (cloud tokens, API keys) are stripped so an approved command cannot read them
     const { env } = buildSafeCommandEnv(process.env);
+    // Windows PowerShell writes output in the old console code page, so "café" or "日本" came back
+    // garbled. Switching the console to UTF-8 first keeps every language readable.
     const child = isWin
-      ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { cwd, env, windowsHide: true })
+      ? spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `${WIN_UTF8_PREAMBLE}${command}`], { cwd, env, windowsHide: true })
       : spawn('/bin/sh', ['-c', command], { cwd, env });
 
     let stdout = '';

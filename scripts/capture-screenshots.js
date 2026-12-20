@@ -10,8 +10,11 @@
  * Run: npm run screenshots            (all pictures)
  *      npm run screenshots -- step-3  (only pictures whose name contains "step-3")
  *
- * The download page picture (docs/images/windows-1-download.png) comes from the built site, so run
- * `node site/build.mjs` first if the site changed. Without _site/ it is skipped.
+ * The download page picture (docs/images/windows-1-download.png) comes from the built site, and the
+ * site shows the app pictures from site/images/. After a UI change, run it in this order so that
+ * picture shows the new app too:
+ *   npm run screenshots && node site/build.mjs && npm run screenshots -- windows-1
+ * Without _site/ that picture is skipped.
  *
  * Run it again whenever the UI changes, then check the pictures before committing them.
  */
@@ -346,6 +349,7 @@ async function reset(win, { provider = 'claude', tab = 'accounts', stage = 'The 
   await closeModals(win);
   // The agent's folder bar shows on every tab, so only keep a folder open for the agent pictures
   if (tab !== 'agent' && agent && agent.getState().workspaceDir) agent.closeDirectory();
+  if (agent) agent.updateConfig({ layoutMode: 'direct', directAgentEnabled: true });
   store.setActiveProvider(provider);
   await pushSnapshot(win);
   await click(win, `#tab-btn-${tab}`);
@@ -371,8 +375,12 @@ const scenes = [
   }],
   ['docs/images/step-3-pick-ai.png', async (win) => {
     await reset(win);
-    await redBox(win, '#provider-list', 4);
+    // The AI list is a drop-down: open it so the picture shows every choice
+    await run(win, `document.getElementById('provider-picker').open = true;`);
+    await wait(200);
+    await redBox(win, '#provider-picker', 4);
     await save(win, path.join(DOCS_IMAGES, 'step-3-pick-ai.png'));
+    await run(win, `document.getElementById('provider-picker').open = false;`);
   }],
   ['docs/images/step-4-switch-account.png', async (win) => {
     await reset(win);
@@ -411,7 +419,7 @@ const scenes = [
   ['docs/images/agent-1-choose-folder.png', async (win) => {
     clearProject();
     await reset(win, { tab: 'agent' });
-    await redBox(win, '#agent-folder-card [data-agent-action="pick-dir"]');
+    await redBox(win, '#agent-projects-tree [data-agent-action="pick-dir"]');
     await save(win, path.join(DOCS_IMAGES, 'agent-1-choose-folder.png'));
   }],
   ['docs/images/agent-2-direct-chat.png', async (win) => {
@@ -420,6 +428,25 @@ const scenes = [
     await reset(win, { tab: 'agent' });
     await redBox(win, '#agent-top-bar', 0);
     await save(win, path.join(DOCS_IMAGES, 'agent-2-direct-chat.png'));
+  }],
+  ['docs/images/agent-3-agent-chat.png', async (win) => {
+    clearProject();
+    seedAgentFolder();
+    await reset(win, { tab: 'agent' });
+    await click(win, '#btn-agent-chat-mode-toggle');
+    await pushSnapshot(win);
+    await redBox(win, '#btn-agent-switch-direct', 4);
+    await save(win, path.join(DOCS_IMAGES, 'agent-3-agent-chat.png'));
+  }],
+  ['docs/images/agent-4-permissions.png', async (win) => {
+    clearProject();
+    seedAgentFolder();
+    await reset(win, { tab: 'agent' });
+    await run(win, `document.getElementById('agent-top-perm-menu').open = true;`);
+    await wait(200);
+    await redBox(win, '.agent-top-perm-pop', 4);
+    await save(win, path.join(DOCS_IMAGES, 'agent-4-permissions.png'));
+    await run(win, `document.getElementById('agent-top-perm-menu').open = false;`);
   }],
 
   // Install guide: the download page, from the built site in _site/
@@ -485,7 +512,7 @@ const scenes = [
   ['site/images/app-agent.png', async (win) => {
     clearProject();
     seedAgentFolder();
-    await setLayout(win, 1040, 640);
+    await setLayout(win, 1240, 640);
     await reset(win, { tab: 'agent', stage: 'Claude, ChatGPT or Gemini opens here. Chat like you always do.' });
     await save(win, path.join(SITE_IMAGES, 'app-agent.png'));
   }]

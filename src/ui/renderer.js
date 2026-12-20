@@ -82,14 +82,12 @@
   const smartSwitchSubEl = $('smart-switch-sub');
   const limitHitBtn = $('btn-limit-hit-next');
 
-  const topProviderDotEl = $('top-provider-dot');
   const topProviderNameEl = $('top-provider-name');
   const topAccountNameEl = $('top-account-name');
   const agentChatModeToggleBtn = $('btn-agent-chat-mode-toggle');
   const topUsageBadgeEl = $('top-usage-badge');
   const topSignInBtn = $('top-google-sso');
   const topProjectPillBtn = $('top-project-pill');
-  const topProjectDotEl = $('top-project-dot');
   const topProjectNameEl = $('top-project-name');
   const topProjectBadgeEl = $('top-project-badge');
 
@@ -190,7 +188,6 @@ const cmdCardKey = (m) => `${m.command || ''}|${m.exitCode}|${(m.output || '').l
   const agentComposerPermTriggerEl = $('agent-composer-perm-trigger');
   const agentComposerPermIconEl = $('agent-composer-perm-icon');
   const agentComposerPermissionSelect = $('sel-agent-composer-permission');
-  const agentComposerModeBtn = $('btn-agent-composer-mode');
   const agentComposerBusyDotEl = $('agent-composer-busy-dot');
   const btnAgentUseWebAi = $('btn-agent-use-web-ai');
   const agentComposerHintEl = $('agent-composer-hint');
@@ -202,7 +199,10 @@ const cmdCardKey = (m) => `${m.command || ''}|${m.exitCode}|${(m.output || '').l
   const agentAttachmentPreviewRemoveBtn = $('btn-agent-preview-remove');
 
   const agentTopBarEl = $('agent-top-bar');
-  const agentTopDotEl = $('agent-top-dot');
+  const agentTopStatusEl = $('agent-top-status');
+  const agentTopToggleLabelEl = $('agent-top-toggle-label');
+  const agentSwitchDirectLabelEl = $('agent-switch-direct-label');
+  const agentToggleSplitLabelEl = $('agent-toggle-split-label');
   const agentTopFolderBtn = $('agent-top-folder');
   const agentTopStatsEl = $('agent-top-stats');
   const chkAgentTopTokenSaver = $('chk-agent-top-tokensaver');
@@ -542,7 +542,7 @@ function renderCodeBlock(lang, code, streaming) {
       if (names.length) label = `Agent tool call · ${names.join(', ')}`;
       pretty = JSON.stringify(obj, null, 2);
     } catch (e) { /* partial or invalid JSON: show raw */ }
-    return `<details class="code-box tool-box"><summary><span class="code-dot"></span><span class="code-title">${escapeHtml(label)}</span><span class="code-size">${code.length} chars</span></summary><pre class="code-pre"><code>${highlightCode(pretty, 'json')}</code></pre></details>`;
+    return `<details class="code-box tool-box"><summary><span class="code-title">${escapeHtml(label)}</span><span class="code-size">${code.length} chars</span></summary><pre class="code-pre"><code>${highlightCode(pretty, 'json')}</code></pre></details>`;
   }
   return `<div class="code-box"><div class="code-head"><span class="code-lang">${escapeHtml(lang || 'text')}</span><button type="button" class="code-copy" data-code-copy>Copy</button></div><pre class="code-pre"><code>${highlightCode(code, lang)}</code></pre></div>`;
 }
@@ -968,7 +968,6 @@ function escapeHtml(str) {
       return `
         <div class="account-card ${isActive ? 'active' : ''} ${d.kind}" data-account-id="${acct.id}"
              title="${escapeHtml(acct.label)}${showEmail ? ` (${escapeHtml(acct.email)})` : ''}: ${escapeHtml(d.long)}">
-          <span class="acct-dot ${d.kind}" aria-hidden="true"></span>
           <span class="acct-rail-chip" aria-hidden="true">${escapeHtml(getInitials(acct.label))}</span>
           <div class="acct-meta-actions">
             <div class="acct-main">
@@ -992,7 +991,6 @@ function escapeHtml(str) {
     const prov = snapshot.providers[pid];
     const acct = getActiveAccount();
 
-    topProviderDotEl.style.background = prov.color;
     topProviderNameEl.textContent = prov.name;
     topAccountNameEl.textContent = acct ? acct.label : 'No account';
 
@@ -1017,8 +1015,6 @@ function escapeHtml(str) {
     topProjectPillBtn.classList.toggle('is-active-project', isProject);
     if (isProject) {
       const pColor = activeCtx.color || '#5e6ad2';
-      topProjectDotEl.classList.remove('hidden');
-      topProjectDotEl.style.background = pColor;
       topProjectPillBtn.style.setProperty('--project-pill-color', pColor);
       topProjectNameEl.textContent = `Project: ${activeCtx.name}`;
       const viewKey = acct ? `${pid}::${acct.id}` : '';
@@ -1033,21 +1029,17 @@ function escapeHtml(str) {
       topProjectBadgeEl.classList.toggle('hidden', !badgeText);
       topProjectPillBtn.title = `Open "${activeCtx.name}" — Code & files, Scripts, Uploads & history, and Handoff prompt`;
     } else if (hasUnsavedWork) {
-      topProjectDotEl.classList.remove('hidden');
-      topProjectDotEl.style.background = '#71717a';
       topProjectNameEl.textContent = 'Current chat';
       const count = totalSavedItems || (activeCtx ? activeCtx.turnCount || 0 : 0);
       topProjectBadgeEl.textContent = count > 0 ? `${count}` : '';
       topProjectBadgeEl.classList.toggle('hidden', count <= 0);
       topProjectPillBtn.title = 'Inspect or save work from the current chat as a project';
     } else if (projectsList.length > 0) {
-      topProjectDotEl.classList.add('hidden');
       topProjectNameEl.textContent = 'Projects';
       topProjectBadgeEl.textContent = `${projectsList.length}`;
       topProjectBadgeEl.classList.remove('hidden');
       topProjectPillBtn.title = 'Switch to a saved project or inspect current chat';
     } else {
-      topProjectDotEl.classList.add('hidden');
       topProjectNameEl.textContent = '+ Project';
       topProjectBadgeEl.classList.add('hidden');
       topProjectPillBtn.title = 'Create a project to share files, scripts, and handoff prompts across AIs';
@@ -1182,7 +1174,6 @@ function escapeHtml(str) {
     setHtml(activeContextCardEl, `
       <div class="active-ctx-top">
         <div class="active-ctx-title">
-          ${isProject ? `<span class="provider-dot" style="background:${escapeHtml(activeCtx.color || '#475569')}"></span>` : ''}
           <span>${escapeHtml(isProject ? activeCtx.name : 'Current chat')}</span>
         </div>
         ${isProject ? '' : '<span class="sso-pill">Not saved</span>'}
@@ -1196,12 +1187,13 @@ function escapeHtml(str) {
       </div>
     `);
 
-    if (projects.length === 0) {
-      setHtml(projectsSidebarListEl, '<div class="empty-note">No projects yet.</div>');
+    const otherProjects = projects.filter((proj) => !(isProject && ctxSnap.activeProjectId === proj.id));
+    if (otherProjects.length === 0) {
+      setHtml(projectsSidebarListEl, isProject ? '' : '<div class="empty-note">No projects yet.</div>');
       return;
     }
 
-    setHtml(projectsSidebarListEl, projects.map((proj) => {
+    setHtml(projectsSidebarListEl, (isProject ? '<div class="sidebar-list-heading">Other projects</div>' : '') + otherProjects.map((proj) => {
       const isActive = isProject && ctxSnap.activeProjectId === proj.id;
       const statusParts = [];
       if (proj.artifactCount) statusParts.push(plural(proj.artifactCount, 'file'));
@@ -1210,7 +1202,6 @@ function escapeHtml(str) {
       return `
         <div class="account-card project-card ${isActive ? 'active' : ''}" data-select-project-id="${proj.id}"
              title="${escapeHtml(proj.name)}${proj.objective ? `: ${escapeHtml(proj.objective)}` : ''}">
-          <span class="acct-dot" style="background:${escapeHtml(proj.color || '#475569')}" aria-hidden="true"></span>
           <span class="acct-rail-chip" aria-hidden="true">${escapeHtml(getInitials(proj.name))}</span>
           <div class="acct-main">
             <span class="acct-name">${escapeHtml(proj.name)}</span>
@@ -1382,7 +1373,6 @@ function escapeHtml(str) {
         // Native dialog sits above the page view, so no need to hide it
         if (window.confirm(`Remove "${acct.label}"?\n\nIt will be signed out here. You can add it again later.`)) {
           await window.aiHub.removeAccount(accountId);
-          showToast(`Removed ${acct.label}`, 'info');
         }
       }
       return;
@@ -2130,17 +2120,20 @@ function escapeHtml(str) {
       .join('\n');
   }
 
+  // Commands run in PowerShell on Windows and in sh elsewhere; show the prompt people know
+  const SHELL_PROMPT = /^Win/i.test(navigator.platform || '') ? 'PS&gt;' : '$';
+
   function renderCommandResultHtml(result, { compact = false, outputLimit = 2500 } = {}) {
     const output = typeof result.output === 'string' ? result.output : '';
     const command = typeof result.command === 'string' ? result.command : '';
     const exitCode = result.exitCode;
-    const status = result.timedOut ? 'Timed out' : `exit ${exitCode}`;
+    const status = result.timedOut ? 'Took too long' : (exitCode === 0 ? 'Done' : `Failed (code ${exitCode})`);
     const statusClass = !result.timedOut && exitCode === 0 ? 'provider-ok' : 'warn';
     const visibleOutput = output.slice(0, outputLimit);
     return `<div class="agent-command-result${compact ? ' compact' : ''}">
       <div class="agent-command-input">
         <span class="agent-command-label">Input</span>
-        <pre class="agent-command-line"><span class="agent-command-prompt">$</span> ${escapeHtml(command)}</pre>
+        <pre class="agent-command-line"><span class="agent-command-prompt">${SHELL_PROMPT}</span> ${escapeHtml(command)}</pre>
       </div>
       <div class="agent-command-output">
         <div class="agent-command-output-head">
@@ -2241,18 +2234,18 @@ function escapeHtml(str) {
 
   const AGENT_PERM_META = {
     supervised: {
-      label: 'Supervised',
-      title: 'Permission mode: Supervised (ask before edits & commands)',
+      label: 'Ask first',
+      title: 'Ask first: the Agent asks before it changes a file or runs anything. Click to change.',
       icon: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>'
     },
     allow_some: {
-      label: 'Allow some',
-      title: 'Permission mode: Allow some (auto-apply safe edits & tests)',
+      label: 'Auto-edit',
+      title: 'Auto-edit: the Agent changes files on its own and asks before most commands. Click to change.',
       icon: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6l7-3z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="m9 12 2 2 4-4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'
     },
     turbo: {
-      label: 'Turbo',
-      title: 'Permission mode: Turbo (auto-apply edits & run commands; risky commands ask)',
+      label: 'Full auto',
+      title: 'Full auto: the Agent does everything on its own, but still asks before risky steps. Click to change.',
       icon: '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>'
     }
   };
@@ -2263,7 +2256,9 @@ function escapeHtml(str) {
     if (iconEl) setHtml(iconEl, meta.icon);
     if (triggerEl) {
       triggerEl.title = meta.title;
-      triggerEl.setAttribute('aria-label', `Permission mode: ${meta.label}`);
+      triggerEl.setAttribute('aria-label', `What the Agent may do: ${meta.label}`);
+      const labelEl = triggerEl.querySelector('.agent-perm-label');
+      if (labelEl) labelEl.textContent = meta.label;
     }
     if (menuEl) {
       menuEl.querySelectorAll(`[data-${attrName}]`).forEach((btn) => {
@@ -2275,6 +2270,21 @@ function escapeHtml(str) {
   }
 
   let lastStageVisKey = '';
+  // Each Agent chat keeps its own unsent text, so a draft never follows you into another folder or chat
+  const agentDrafts = new Map();
+  let agentDraftKey = null;
+  function syncAgentDraft(st) {
+    const key = st && st.workspaceDir && st.conversationId ? `${st.workspaceDir}::${st.conversationId}` : null;
+    if (key === agentDraftKey) return;
+    if (agentDraftKey) {
+      const text = agentPromptInputEl.value;
+      if (text.trim()) agentDrafts.set(agentDraftKey, text);
+      else agentDrafts.delete(agentDraftKey);
+    }
+    agentDraftKey = key;
+    agentPromptInputEl.value = key ? (agentDrafts.get(key) || '') : '';
+    agentPromptInputEl.dispatchEvent(new Event('input', { bubbles: true }));
+  }
   function closeAgentDiffPanel() {
     agentDiffState = null;
     if (agentDiffPanelEl) agentDiffPanelEl.classList.add('hidden');
@@ -2462,12 +2472,10 @@ function escapeHtml(str) {
     const isDirectAgentEnabled = Boolean(agentState && agentState.directAgentEnabled !== false);
     btnAgentTopToggle.classList.toggle('is-active', isDirectAgentEnabled);
     btnAgentTopToggle.setAttribute('aria-pressed', String(isDirectAgentEnabled));
-    btnAgentTopToggle.setAttribute('aria-label', isDirectAgentEnabled
-      ? 'Pause Agent for direct chats'
-      : 'Resume Agent for direct chats');
     btnAgentTopToggle.title = isDirectAgentEnabled
-      ? 'Agent mode is on for direct chats. Click to pause it.'
-      : 'Agent mode is off for direct chats. Click to resume it.';
+      ? 'The Agent can read and change files in your folder from this chat. Click to pause it.'
+      : 'The Agent is paused: this chat cannot touch your folder. Click to turn it back on.';
+    agentTopToggleLabelEl.textContent = isDirectAgentEnabled ? 'Agent on' : 'Agent paused';
 
     if (!agentState) {
       if (agentDurationTimer) clearInterval(agentDurationTimer);
@@ -2498,21 +2506,20 @@ function escapeHtml(str) {
     const directAgentEnabled = st.directAgentEnabled !== false;
     const permissionMode = st.permissionMode || (st.autoApplySafeEdits ? 'allow_some' : 'supervised');
     if (showTopBar) {
-      agentTopDotEl.style.background = directAgentEnabled ? (st.busy ? '#f59e0b' : '#10b981') : '#ef4444';
       agentTopFolderBtn.textContent = st.workspaceName || st.workspaceDir;
       agentTopFolderBtn.title = `Open ${st.workspaceDir}`;
       agentTopStatsEl.textContent = sum ? `${plural(sum.total_files, 'file')} · ${sum.total_size}` : '';
-      const directStatus = directAgentEnabled ? (st.activity || 'Ready') : 'Paused';
-      agentTopDotEl.title = directStatus;
-      agentTopDotEl.setAttribute('aria-label', directStatus);
+      const directStatus = directAgentEnabled ? (st.busy ? (st.activity || 'Working...') : 'Ready') : 'Paused';
+      agentTopStatusEl.textContent = directStatus;
+      agentTopStatusEl.dataset.state = !directAgentEnabled ? 'paused' : (st.busy ? 'busy' : 'ready');
       btnAgentTopUndo.classList.toggle('hidden', !st.latestUndoableTx);
       btnAgentTopUndo.dataset.txId = st.latestUndoableTx ? st.latestUndoableTx.id : '';
       btnAgentTopStop.classList.toggle('hidden', !st.busy);
       btnAgentTopToggle.classList.toggle('is-active', directAgentEnabled);
       btnAgentTopToggle.setAttribute('aria-pressed', String(directAgentEnabled));
       btnAgentTopToggle.title = directAgentEnabled
-        ? 'Local Agent is ON in direct chat (click to pause)'
-        : 'Local Agent is paused in direct chat (click to resume)';
+        ? `The Agent can read and change files in ${st.workspaceName || 'this folder'} from this chat. Click to pause it.`
+        : 'The Agent is paused: this chat cannot touch your folder. Click to turn it back on.';
       chkAgentTopTokenSaver.checked = st.tokenSaver !== false;
       selAgentTopPermission.value = permissionMode;
       syncPermissionMenuUi(permissionMode, {
@@ -2588,7 +2595,6 @@ function escapeHtml(str) {
         <summary class="agent-sidebar-group-head"><span>Recent folders</span><span class="agent-sidebar-group-count">${recentDirs.length}</span><span class="agent-sidebar-group-chevron" aria-hidden="true">▾</span></summary>
         <div class="agent-sidebar-group-body">${recentDirs.map((r) => `
           <div class="account-card" data-agent-select-dir="${escapeHtml(r.dir)}" title="${escapeHtml(r.dir)}">
-            <span class="acct-dot ${r.exists ? 'fresh' : 'signedout'}" aria-hidden="true"></span>
             <div class="acct-main">
               <span class="acct-name">${escapeHtml(r.name)}</span>
               ${r.exists ? '' : '<span class="status-tag signedout">Missing</span>'}
@@ -2608,7 +2614,6 @@ function escapeHtml(str) {
         <summary class="agent-sidebar-group-head"><span>Recent edits</span><span class="agent-sidebar-group-count">${shownTransactions.length}</span><span class="agent-sidebar-group-chevron" aria-hidden="true">▾</span></summary>
         <div class="agent-sidebar-group-body">${shownTransactions.map((tx) => `
           <div class="account-card" title="${escapeHtml(tx.summary)}">
-            <span class="acct-dot ${tx.undone ? 'signedout' : 'used'}" aria-hidden="true"></span>
             <div class="acct-main">
               <span class="acct-name">${escapeHtml(tx.summary)}</span>
               <span class="status-tag ${tx.undone ? 'signedout' : 'fresh'}">${tx.undone ? 'Undone' : plural(tx.doneCount, 'change')}</span>
@@ -2630,13 +2635,15 @@ function escapeHtml(str) {
     // 4. Main Workspace Header (Split panel or API BYOK mode)
     agentSwitchDirectBtn.classList.toggle('hidden', st.transport === 'api');
     agentSwitchDirectBtn.classList.toggle('seg-active', st.layoutMode !== 'split');
-    agentHeaderFolderEl.textContent = hasDir ? (st.workspaceName || st.workspaceDir) : 'No project folder selected';
+    agentHeaderFolderEl.textContent = hasDir ? (st.workspaceName || st.workspaceDir) : 'No folder chosen yet';
+    const webProviderName = (snapshot && snapshot.providers && snapshot.providers[snapshot.activeProvider] && snapshot.providers[snapshot.activeProvider].name) || 'website';
+    agentSwitchDirectLabelEl.textContent = `Back to ${webProviderName}`;
+    agentToggleSplitLabelEl.textContent = agentSplitWebView ? `Hide ${webProviderName}` : `Show ${webProviderName}`;
     agentHeaderPathEl.textContent = hasDir ? st.workspaceDir : '';
     agentHeaderPathEl.title = st.workspaceDir || '';
     agentHeaderFolderEl.title = st.workspaceDir || '';
-    agentToggleSplitBtn.title = agentSplitWebView ? 'Hide the live AI tab' : 'Show the live AI tab side-by-side';
-      agentToggleSplitBtn.setAttribute('aria-label', agentSplitWebView ? 'Hide AI tab' : 'Split AI tab');
-      agentToggleSplitBtn.setAttribute('aria-pressed', String(Boolean(agentSplitWebView)));
+    agentToggleSplitBtn.title = agentSplitWebView ? `Hide the ${webProviderName} website` : `Show the ${webProviderName} website next to this chat`;
+    agentToggleSplitBtn.setAttribute('aria-pressed', String(Boolean(agentSplitWebView)));
 
     agentOutgoingToggleBtn.textContent = `Sent: ${formatBytesShort(st.totalBytesSent)}`;
     agentOutgoingToggleBtn.classList.toggle('hidden', !st.totalBytesSent && !agentOutgoingOpen);
@@ -2661,9 +2668,9 @@ function escapeHtml(str) {
       const emptyHtml = !hasDir
         ? `
           <div class="agent-empty-state">
-            <h3>Project Agent</h3>
-            <p>Select a local folder on your computer. The agent can summarize code, search files, and propose validated diffs and folder cleanups that you review before anything touches disk.</p>
-            <button class="banner-btn primary" data-agent-action="pick-dir" type="button">Choose a project folder</button>
+            <h3>Work on a folder with AI</h3>
+            <p>Choose a folder on your computer. The AI can read the files in it and suggest changes. You see every change first, and you can undo it.</p>
+            <button class="banner-btn primary" data-agent-action="pick-dir" type="button">Choose a folder</button>
           </div>`
         : `
           <div class="agent-empty-state">
@@ -2761,13 +2768,13 @@ function escapeHtml(str) {
           const firstLine = (cmdLines[0] || '').replace(/\s+/g, ' ').trim();
           const shortCmd = firstLine.length > 80 ? `${firstLine.slice(0, 79)}…` : firstLine;
           const moreTag = cmdLines.length > 1 ? `<span class="agent-cmd-more">+${cmdLines.length - 1} lines</span>` : '';
-          const exitPill = `<span class="sso-pill ${m.exitCode === 0 ? 'provider-ok' : 'warn'}">${m.timedOut ? 'Timed out' : `exit ${m.exitCode}`}</span>`;
+          const exitPill = `<span class="sso-pill ${m.exitCode === 0 ? 'provider-ok' : 'warn'}">${m.timedOut ? 'Took too long' : (m.exitCode === 0 ? 'Done' : `Failed (code ${m.exitCode})`)}</span>`;
           const showFull = cmdLines.length > 1 || firstLine.length > 80;
           return `
             <details class="agent-msg command_result agent-cmd-box" data-cmd-key="${escapeHtml(ck)}" ${agentOpenCmds.has(ck) ? 'open' : ''}>
               <summary class="agent-cmd-head">
                 <svg class="agent-cmd-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
-                <span class="agent-cmd-prompt">$</span>
+                <span class="agent-cmd-prompt">${SHELL_PROMPT}</span>
                 <span class="agent-cmd-text">${highlightShellCommand(shortCmd)}</span>
                 ${moreTag}
                 <button class="agent-cmd-copy-btn" type="button" data-cmd-copy="${escapeHtml(cmdText)}" title="Copy command" aria-label="Copy command">
@@ -2884,19 +2891,12 @@ function escapeHtml(str) {
       menuEl: agentComposerPermMenuEl,
       attrName: 'composer-perm'
     });
-    agentComposerModeBtn.classList.toggle('is-active', directAgentEnabled);
-    agentComposerModeBtn.setAttribute('aria-pressed', String(directAgentEnabled));
-    agentComposerModeBtn.setAttribute('aria-label', directAgentEnabled
-      ? 'Pause Agent for direct chats'
-      : 'Resume Agent for direct chats');
-    agentComposerModeBtn.title = directAgentEnabled
-      ? 'Local Agent is on for direct AI chats. Click to pause it.'
-      : 'Local Agent is paused for direct AI chats. Click to resume it.';
+    if (!editingUserMsg) syncAgentDraft(st);
     agentPromptInputEl.disabled = !hasDir || !hasConversation; // stays enabled while busy so follow-ups can be queued
     agentPromptInputEl.placeholder = !hasDir
-      ? 'Import a project folder to start...'
+      ? 'Choose a folder on the left to start...'
       : (!hasConversation
-        ? 'Start a new conversation to chat...'
+        ? 'Click "New chat" on the left to start...'
         : (st.busy ? 'Queue a follow-up message...' : `Ask anything about ${st.workspaceName || 'this project'}...`));
     const canAttachFiles = hasDir && hasConversation && !st.busy && st.transport !== 'api';
     if (agentCtxFilesBtn) {
@@ -2965,10 +2965,10 @@ function escapeHtml(str) {
       agentComposerBusyDotEl.classList.toggle('hidden', !st.busy);
     }
     agentComposerHintEl.textContent = !hasDir
-      ? 'No folder'
+      ? 'Choose a folder first'
       : (!hasConversation
-        ? 'New chat needed'
-        : (st.busy ? (st.activity || 'Running...') : 'Enter'));
+        ? 'Click New chat first'
+        : (st.busy ? (st.activity || 'Working...') : 'Enter to send'));
     syncComposerSendState();
   }
 
@@ -3007,7 +3007,8 @@ function escapeHtml(str) {
 
   function renderAgentConversationRowHtml(c, p, st, { showProjectInTitle = false } = {}) {
     const isActive = Boolean(p.active && c.id === st.conversationId);
-    const title = c.title || 'New conversation';
+    // Saved chats still carry the old default title; show it as the button says
+    const title = c.title && c.title !== 'New conversation' ? c.title : 'New chat';
     const isPinned = Boolean(c.pinned);
     const count = Number(c.messageCount) || 0;
     const age = formatRelativeAge(c.updatedAt);
@@ -3017,7 +3018,7 @@ function escapeHtml(str) {
       count ? plural(count, 'message') : 'No messages yet'
     ].filter(Boolean).join(' · ');
     const badgeHtml = isActive
-      ? '<span class="agent-conv-active-dot" aria-label="Active"></span>'
+      ? ''
       : (age ? `<span class="agent-conv-age mono-num">${escapeHtml(age)}</span>` : '');
     return `
       <div class="agent-project-conversation ${isActive ? 'active' : ''}">
@@ -3027,7 +3028,7 @@ function escapeHtml(str) {
         </button>
         <div class="agent-row-actions">
           <details class="agent-conversation-menu">
-            <summary class="agent-row-icon-btn" title="Conversation actions" aria-label="Conversation actions">${ICONS.dotsVertical}</summary>
+            <summary class="agent-row-icon-btn" title="Chat options" aria-label="Chat options">${ICONS.dotsVertical}</summary>
             <div class="agent-conversation-menu-items">
               <button type="button" data-agent-pin-conversation="${escapeHtml(c.id)}" data-agent-conversation-dir="${escapeHtml(p.dir)}" data-agent-pin-next="${isPinned ? '0' : '1'}">${isPinned ? 'Unpin' : 'Pin'}</button>
               <button type="button" data-agent-rename-conversation="${escapeHtml(c.id)}" data-agent-conversation-dir="${escapeHtml(p.dir)}" data-agent-conversation-title="${escapeHtml(title)}" ${st.busy ? 'disabled' : ''}>Rename</button>
@@ -3088,7 +3089,7 @@ function escapeHtml(str) {
     }
 
     if (projects.length === 0) {
-      setHtml(treeEl, '<div class="agent-conversations-empty">No project folders yet. Click the folder icon above to import one.</div>');
+      setHtml(treeEl, '<div class="agent-conversations-empty">No folders yet.<button class="banner-btn primary small agent-empty-pick" data-agent-action="pick-dir" type="button">Choose a folder</button></div>');
       return;
     }
 
@@ -3123,15 +3124,15 @@ function escapeHtml(str) {
             </button>
             <div class="agent-row-actions">
               <details class="agent-conversation-menu">
-                <summary class="agent-row-icon-btn" title="Project actions" aria-label="Project actions">${ICONS.dotsVertical}</summary>
+                <summary class="agent-row-icon-btn" title="Folder options" aria-label="Folder options">${ICONS.dotsVertical}</summary>
                 <div class="agent-conversation-menu-items">
-                  <button type="button" data-agent-project-new="${escapeHtml(p.dir)}" ${st.busy || !p.exists ? 'disabled' : ''}>New conversation</button>
+                  <button type="button" data-agent-project-new="${escapeHtml(p.dir)}" ${st.busy || !p.exists ? 'disabled' : ''}>New chat</button>
                   ${p.active && p.exists ? '<button type="button" data-agent-action="open-explorer">Open folder</button>' : ''}
-                  ${p.active ? '<button type="button" data-agent-action="refresh">Rescan project</button><button type="button" data-agent-action="close-dir">Close project</button>' : ''}
-                  <button class="danger" type="button" data-agent-remove-dir="${escapeHtml(p.dir)}">Remove project</button>
+                  ${p.active ? '<button type="button" data-agent-action="refresh">Look for new files</button><button type="button" data-agent-action="close-dir">Close folder</button>' : ''}
+                  <button class="danger" type="button" data-agent-remove-dir="${escapeHtml(p.dir)}">Remove from list</button>
                 </div>
               </details>
-              <button class="agent-row-icon-btn" data-agent-project-new="${escapeHtml(p.dir)}" type="button" title="New conversation in ${escapeHtml(p.name)}" aria-label="New conversation in ${escapeHtml(p.name)}" ${st.busy || !p.exists ? 'disabled' : ''}>${ICONS.plus}</button>
+              <button class="agent-row-icon-btn" data-agent-project-new="${escapeHtml(p.dir)}" type="button" title="New chat in ${escapeHtml(p.name)}" aria-label="New chat in ${escapeHtml(p.name)}" ${st.busy || !p.exists ? 'disabled' : ''}>${ICONS.plus}</button>
             </div>
           </div>
           <div class="agent-project-body">${rows}</div>
@@ -3186,7 +3187,7 @@ function escapeHtml(str) {
       );
       if (res && res.state) agentState = res.state;
       renderAgentUi();
-      showToast(res && res.ok ? 'Conversation renamed' : ((res && res.error) || 'Could not rename conversation.'), res && res.ok ? 'success' : 'warning');
+      if (!(res && res.ok)) showToast((res && res.error) || 'Could not rename conversation.', 'warning');
       return true;
     }
 
@@ -3205,7 +3206,7 @@ function escapeHtml(str) {
       if (res && res.state) agentState = res.state;
       agentStreamingText = '';
       renderAgentUi();
-      showToast(res && res.ok ? 'Conversation deleted' : ((res && res.error) || 'Could not delete conversation.'), res && res.ok ? 'success' : 'warning');
+      if (!(res && res.ok)) showToast((res && res.error) || 'Could not delete conversation.', 'warning');
       return true;
     }
 
@@ -3252,13 +3253,13 @@ function escapeHtml(str) {
         agentState = res.state;
         agentStreamingText = '';
         renderAgentUi();
-        showToast(res.warning || `Project folder set to ${res.state.workspaceName}`, res.warning ? 'warning' : 'success');
+        if (res.warning) showToast(res.warning, 'warning');
       } else {
-        showToast((res && res.error) || 'Could not import that project folder.', 'warning');
+        showToast((res && res.error) || 'Could not open that folder.', 'warning');
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      showToast(`Could not import project folder: ${message}`, 'warning');
+      showToast(`Could not open that folder: ${message}`, 'warning');
     } finally {
       agentFolderDialogOpen = false;
       if (importButton) importButton.disabled = false;
@@ -3592,7 +3593,7 @@ function escapeHtml(str) {
   async function attachImageFiles(images) {
     if (!images || images.length === 0) return;
     if (!agentState || !agentState.workspaceDir) {
-      showToast('Select a project folder before attaching images.', 'warning');
+      showToast('Choose a folder first, then attach images.', 'warning');
       return;
     }
     if (agentState.transport === 'api') {
@@ -3947,12 +3948,6 @@ function escapeHtml(str) {
       }
     });
   }
-  agentComposerModeBtn.addEventListener('click', async () => {
-    const nextEnabled = !(agentState && agentState.directAgentEnabled !== false);
-    agentState = await window.aiHub.agentUpdateConfig({ directAgentEnabled: nextEnabled });
-    renderAgentUi();
-    showToast(nextEnabled ? 'Local Agent active in direct chat' : 'Local Agent paused', 'info');
-  });
 
   // Slim Direct-Chat Top Bar & Drop-down Dock Controls
   agentTopFolderBtn.addEventListener('click', () => window.aiHub.agentOpenInExplorer());
@@ -4005,7 +4000,6 @@ function escapeHtml(str) {
     try {
       agentState = await window.aiHub.agentUpdateConfig({ directAgentEnabled: nextEnabled });
       renderAgentUi();
-      showToast(nextEnabled ? 'Local Agent active in direct chat' : 'Local Agent paused', 'info');
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       showToast(`Could not update Agent mode: ${message}`, 'warning');
@@ -4136,7 +4130,7 @@ function escapeHtml(str) {
       else if (act === 'close-dir') {
         const res = await window.aiHub.agentCloseDirectory();
         if (res && res.ok === false) {
-          showToast(res.error || 'Could not close the project folder.', 'warning');
+          showToast(res.error || 'Could not close the folder.', 'warning');
           return;
         }
         agentState = res && res.state ? res.state : res;
@@ -4153,8 +4147,7 @@ function escapeHtml(str) {
         const nextEnabled = !(agentState && agentState.directAgentEnabled !== false);
         agentState = await window.aiHub.agentUpdateConfig({ directAgentEnabled: nextEnabled });
         renderAgentUi();
-        showToast(nextEnabled ? 'Local Agent active in direct chat' : 'Local Agent paused', 'info');
-      }
+        }
       return;
     }
 
@@ -4182,7 +4175,7 @@ function escapeHtml(str) {
         agentState = res.state;
         agentStreamingText = '';
         renderAgentUi();
-        showToast(res.warning || `Switched project folder to ${res.state.workspaceName}`, res.warning ? 'warning' : 'success');
+        if (res.warning) showToast(res.warning, 'warning');
       } else if (res && res.error) {
         showToast(res.error, 'warning');
       }
@@ -4215,7 +4208,6 @@ function escapeHtml(str) {
     else if (act === 'inspect') openProjectInspectorModal();
     else if (act === 'leave') {
       await window.aiHub.startEphemeralSession({ resetEphemeral: true, startNewChat: true });
-      showToast('Project closed. You are in a normal chat now.', 'info');
     }
   });
 
@@ -4637,7 +4629,6 @@ function escapeHtml(str) {
   $('btn-inspector-close-project').addEventListener('click', async () => {
     await window.aiHub.startEphemeralSession({ resetEphemeral: false, startNewChat: true });
     closeModal();
-    showToast('Project closed. You are in a fresh chat now.', 'info');
   });
 
   $('inspector-pane-artifacts').addEventListener('click', async (e) => {
