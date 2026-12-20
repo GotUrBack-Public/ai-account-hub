@@ -48,6 +48,13 @@ const API_PRESETS = {
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     defaultModel: 'gemini-2.5-flash',
     requiresKey: true
+  },
+  freellmapi: {
+    id: 'freellmapi',
+    name: 'FreeLLMAPI',
+    baseUrl: 'http://127.0.0.1:31415/v1',
+    defaultModel: '',
+    requiresKey: true
   }
 };
 

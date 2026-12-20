@@ -190,6 +190,7 @@ const cmdCardKey = (m) => `${m.command || ''}|${m.exitCode}|${(m.output || '').l
   const agentComposerPermissionSelect = $('sel-agent-composer-permission');
   const agentComposerBusyDotEl = $('agent-composer-busy-dot');
   const btnAgentUseWebAi = $('btn-agent-use-web-ai');
+  const agentTopApiProviderIndicatorEl = $('agent-top-api-provider-indicator');
   const agentComposerHintEl = $('agent-composer-hint');
   const agentSendBtn = $('btn-agent-send');
   const agentStopBtn = $('btn-agent-stop');
@@ -2585,7 +2586,22 @@ function escapeHtml(str) {
 
     requestAnimationFrame(syncStageBounds);
 
-    if (btnAgentUseWebAi) btnAgentUseWebAi.classList.toggle('hidden', st.transport !== 'api');
+    if (btnAgentUseWebAi) {
+      const isApiMode = st.transport === 'api';
+      btnAgentUseWebAi.classList.toggle('hidden', !isApiMode);
+      if (agentTopApiProviderIndicatorEl) {
+        const isApiMode = st.transport === 'api';
+        agentTopApiProviderIndicatorEl.classList.toggle('hidden', !isApiMode);
+        if (isApiMode && st.api && st.api.preset) {
+          const preset = st.api.preset;
+          const presetInfo = (st.presets || {})[preset] || {};
+          const presetName = presetInfo.name || preset;
+          agentTopApiProviderIndicatorEl.textContent = `via ${presetName}`;
+        } else {
+          agentTopApiProviderIndicatorEl.textContent = '';
+        }
+      }
+    }
 
     // 3. Sidebar: Recent folders + Undo history
     const recentDirs = []; // replaced by the collapsible project tree
@@ -3403,6 +3419,26 @@ function escapeHtml(str) {
     }
   });
 
+  $('btn-test-agent-api').addEventListener('click', async () => {
+    const btn = $('btn-test-agent-api');
+    btn.disabled = true;
+    btn.textContent = 'Testing...';
+    try {
+      const res = await window.aiHub.agentListModels({
+        baseUrl: $('agent-api-baseurl').value.trim(),
+        apiKey: $('agent-api-key').value.trim()
+      });
+      if (res && res.ok) {
+        showToast('Connection successful!', 'success');
+      } else {
+        showToast((res && res.error) || 'Connection failed', 'warning');
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Test connection';
+    }
+  });
+
   $('agent-api-model-select').addEventListener('change', () => {
     $('agent-api-model').value = $('agent-api-model-select').value;
   });
@@ -3435,6 +3471,15 @@ function escapeHtml(str) {
 
   $('btn-agent-pick-dir').addEventListener('click', pickAgentDirectory);
   $('btn-agent-configure-api').addEventListener('click', openAgentApiModal);
+
+  // The Settings modal can be opened without ever visiting the Agent tab, so make sure the
+  // agent state (with the presets and the saved API config) is loaded before opening the API modal
+  $('btn-settings-configure-api').addEventListener('click', async () => {
+    if (window.aiHub.agentGetState && !agentState) {
+      agentState = await window.aiHub.agentGetState();
+    }
+    openAgentApiModal();
+  });
   btnAgentUseWebAi.addEventListener('click', async () => {
     agentState = await window.aiHub.agentUpdateConfig({ transport: 'webview' });
     agentSplitWebView = true;

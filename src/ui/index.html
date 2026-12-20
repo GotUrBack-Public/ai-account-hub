@@ -386,6 +386,7 @@
             <button id="agent-top-folder" class="agent-top-folder-btn" type="button" title="Open this folder">project</button>
             <span id="agent-top-stats" class="agent-top-stats mono-num"></span>
             <span id="agent-top-status" class="agent-top-status" role="status" aria-live="polite">Ready</span>
+            <span id="agent-top-api-provider" class="agent-top-api-provider hidden"></span>
           </div>
           <div class="agent-top-right">
             <button id="btn-agent-top-undo" class="agent-top-icon-btn hidden" type="button" title="Undo the last file edit" aria-label="Undo the last file edit">
@@ -519,6 +520,7 @@
                 <div class="gear-menu"><button id="btn-agent-settings-gear" class="chip-btn gear-btn" type="button" title="Agent settings" aria-label="Agent settings" aria-expanded="false"><svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg></button>
               <div class="agent-roster-toggles">
                 <button id="btn-agent-configure-api" class="agent-mini-action" type="button">Use my own API key</button>
+                <span id="agent-top-api-provider-indicator" class="agent-mini-action hidden"></span>
                 <button id="btn-agent-use-web-ai" class="agent-mini-action hidden" type="button">Use the AI website instead</button>
                 <label class="inline-toggle agent-mini-toggle" title="Pre-load small/mentioned files on Turn 1, skip redundant confirmation turns after apply, and trim tool outputs to save free quota">
                   <input type="checkbox" id="chk-agent-tokensaver" checked />
@@ -885,6 +887,13 @@
             <input type="checkbox" id="pref-sync-providers" />
           </label>
         </div>
+        <label class="setting-row">
+          <div>
+            <strong>Custom inference API (FreeLLMAPI, Groq, Ollama, …)</strong>
+            <p>Connect the Agent to an OpenAI-compatible gateway with your own key. Configures base URL, API key and model.</p>
+          </div>
+          <button id="btn-settings-configure-api" class="banner-btn" type="button">Configure</button>
+        </label>
         <details class="advanced-box">
           <summary>Advanced: message limit timing</summary>
           <p class="advanced-help">How long each AI makes you wait before your messages come back. You normally don't need to change this.</p>
@@ -1062,6 +1071,7 @@
             <option value="openai">OpenAI</option>
             <option value="openrouter">OpenRouter</option>
             <option value="gemini_api">Gemini API (OpenAI-compatible)</option>
+            <option value="freellmapi">FreeLLMAPI (OpenAI-compatible gateway)</option>
             <option value="custom">Custom endpoint</option>
           </select>
         </label>
@@ -1085,6 +1095,7 @@
       </div>
       <div class="modal-footer">
         <button class="banner-btn" data-close-modal>Cancel</button>
+        <button id="btn-test-agent-api" class="banner-btn" type="button">Test connection</button>
         <button id="btn-save-agent-api" class="banner-btn primary" type="button">Save &amp; use API</button>
       </div>
     </div>

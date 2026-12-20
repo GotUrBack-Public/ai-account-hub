@@ -14,6 +14,10 @@ This guide covers setup, conventions, testing, and submitting a pull request.
 - [Submitting a Pull Request](#submitting-a-pull-request)
 - [Good First Issues](#good-first-issues)
 
+### For Developers New to the Codebase
+
+Quick reference for understanding the codebase architecture: see [ONBOARDING-GUIDE.md](ONBOARDING-GUIDE.md) for a visual architecture diagram, entry points, and conventions.
+
 ## Code of Conduct
 
 Follow the [Code of Conduct](CODE_OF_CONDUCT.md) in all issues, pull requests, and discussions.

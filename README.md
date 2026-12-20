@@ -24,6 +24,10 @@
   &nbsp;·&nbsp;
   <a href="docs/AGENT-MODE.md">Agent Mode</a>
   &nbsp;·&nbsp;
+  <a href="docs/FREELLMAPI-INSTALL.md">FreeLLMAPI install</a>
+  &nbsp;·&nbsp;
+  <a href="docs/FREELLMAPI-SETUP.md">FreeLLMAPI use</a>
+  &nbsp;·&nbsp;
   <a href="https://github.com/hubforge-labs/ai-account-hub/issues/new?template=bug_report.yml">Report a problem</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/hubforge-labs/ai-account-hub/issues/new?template=feature_request.yml">Suggest an idea</a>
